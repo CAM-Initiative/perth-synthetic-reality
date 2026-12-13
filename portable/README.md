@@ -1,10 +1,14 @@
 # Explore Perth in a browser
 
-A small WebGL 2 companion to the [native film renderer](../README.md). Fly around Elizabeth Quay, look west into the sunset or switch on the city lights. The viewer loads its own copy of the scene from this folder. It needs no API keys, external map service, Node packages or large asset downloads.
+**[Launch the live WebGL 2 demo](https://elcronos.github.io/perth-synthetic-reality/)** · [Explore the original 3D experiment](../README.md) · [Read the prompt](../docs/ORIGINAL-PROMPT.md)
+
+Orbit Elizabeth Quay, look west into the sunset or switch on the city lights. The viewer needs no API keys, external map service or Node packages.
 
 ## Single-file demo
 
-[Download the offline HTML file](https://github.com/elcronos/perth-synthetic-reality/releases/download/v1.0.0/perth-demo.html) and double-click it in a recent browser. No web server is required for the bundled version. With Python 3.10 or later, `python3 portable/bundle.py` regenerates `build/release/perth-demo.html` from this folder and the repository licence. On Windows use `py portable/bundle.py`.
+GitHub Pages serves the same 12 MB file you can [download for offline use](https://github.com/elcronos/perth-synthetic-reality/releases/download/v1.0.0/perth-demo.html). Double-click the downloaded file in a recent browser. Its geometry, shaders, textures and credits are embedded.
+
+To make your own copy with Python 3.10 or later, run `python3 portable/bundle.py` from the repository root. On Windows use `py portable/bundle.py`. Open `build/release/perth-demo.html` to check the result. For static hosting, name the generated file `index.html`. This repository publishes that file from the root of the [gh-pages branch](https://github.com/elcronos/perth-synthetic-reality/tree/gh-pages).
 
 ## Run locally from source
 

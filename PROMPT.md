@@ -1,6 +1,21 @@
-# Reproduce Perth · Synthetic Reality
+# Prompts for Perth · Synthetic Reality
 
-The first prompt is for an agent with a checkout of this repository. The second is a standalone brief for building a similar project from an empty directory. Both are edited for repeatability. Runtime and image quality depend on hardware and the available data. For exact assets, use the [versioned release](https://github.com/elcronos/perth-synthetic-reality/releases/tag/v1.0.0).
+I used **GPT-6.3 Astra Ultra** to explore how far a coding model could take a 3D project, from reading real map data to writing a renderer and moving a camera through the result.
+
+| Goal | Which prompt to use |
+| --- | --- |
+| See exactly what I asked | [Original prompt, verbatim](docs/ORIGINAL-PROMPT.md). It specifies the route, geographic accuracy, cinematography and how to move the camera while the scene stays frozen. |
+| Run the published project | [Run this project](#run-this-project). Start with the repository and the [versioned assets](https://github.com/elcronos/perth-synthetic-reality/releases/tag/v1.0.0). |
+| Build your own version | [Start with an empty folder](#start-with-an-empty-folder). This version includes technical decisions and refinements from later iterations. |
+
+## What changed after the first prompt
+
+- **Geography.** I suggested OpenStreetMap, Overture Maps and Western Australian data sources. The [published inputs](CREDITS.md) use OpenStreetMap for streets and outlines, Microsoft footprints for gaps and Copernicus elevations for terrain.
+- **Visual feedback.** I supplied an aerial photograph from a different city for the quality of the light and haze, then four views of South Perth’s [Civic Heart](README.md#a-closer-look-at-civic-heart) for its geometry. The reference images are excluded from the release.
+- **The reveal.** I asked for a 60-second edit that returns to Elizabeth Quay, stops the simulation and moves the camera from sunset into night. A later request replaced the closing code display with an invitation to try the project on GitHub.
+- **Sharing the result.** I asked for a narrated 4:5 explanation of the map process, open-source code and a [single-file browser viewer](https://elcronos.github.io/perth-synthetic-reality/). The native Metal app runs the flight. The WebGL 2 companion offers five viewpoints and interactive lighting.
+
+The two copyable prompts below are edited for repeatability. The [production report](REPORT.md) records the actual timing, hardware, visual compromises and results.
 
 ## Run this project
 

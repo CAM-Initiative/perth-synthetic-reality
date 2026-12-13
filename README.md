@@ -1,36 +1,58 @@
-# Perth · Synthetic Reality
+<h1 align="center">Perth · Synthetic Reality</h1>
 
-Fly from South Perth across the Swan River, pause over Elizabeth Quay and move the sun below the horizon. The city starts as **OpenStreetMap roads and building outlines**. A Python pipeline turns those outlines into geometry, and a custom C++ and Metal renderer gives the city its glass, shadows and moving water.
+<p align="center">
+  Could <strong>GPT-6.3 Astra Ultra</strong> build a 3D city from open maps, write its own renderer and fly a camera through it?
+</p>
 
-[**Try the offline demo**](https://github.com/elcronos/perth-synthetic-reality/releases/download/v1.0.0/perth-demo.html) · [**Watch the 60-second explainer**](https://github.com/elcronos/perth-synthetic-reality/releases/download/v1.0.0/perth-openstreetmap-4x5.mp4) · [**Get the release**](https://github.com/elcronos/perth-synthetic-reality/releases/tag/v1.0.0) · [**Copy the build prompt**](PROMPT.md) · [**Render in 4K**](docs/RENDER.md)
+<p align="center">
+  <strong><a href="https://elcronos.github.io/perth-synthetic-reality/">Explore Perth in 3D</a></strong> &nbsp;·&nbsp;
+  <a href="https://github.com/elcronos/perth-synthetic-reality/releases/download/v1.0.0/perth-reveal-4k.mp4">Download the 4K film</a> &nbsp;·&nbsp;
+  <a href="docs/ORIGINAL-PROMPT.md">Read my original prompt</a> &nbsp;·&nbsp;
+  <a href="#run-it-yourself">Run it yourself</a>
+</p>
 
-![Perth's skyline and the double-arched Elizabeth Quay bridge seen across the Swan River in the native renderer](docs/images/swan.jpg)
+![A ferry crosses the Swan River towards the camera, with the double arches of Elizabeth Quay Bridge and the Perth skyline behind it](docs/images/swan.jpg)
 
-*Rendered over the Swan River at 15.5 seconds. Map data © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright) · [All data and lighting credits](CREDITS.md)*
+*Over the Swan River, 15.5 seconds into the flight. Rendered in C++ and Metal. Map data © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright) · [Full credits](CREDITS.md)*
 
-## Choose a starting point
+## The experiment
 
-| Goal | What you need | What you get |
-| --- | --- | --- |
-| [Explore in a browser](#run-the-browser-demo) | A recent WebGL 2 browser on Windows, Linux or macOS | Five views, orbit, zoom and a lighting slider. The compact city comes with the code. |
-| [Fly the movie camera](#run-the-native-mac-demo) | Apple silicon Mac, developer tools, Homebrew and the scene download | The full scene, ray-traced reflections, animated traffic, frame stepping and free flight. |
-| [Rebuild the city](docs/RENDER.md#rebuild-the-geography) | Release inputs, uv, FFmpeg and a few GB of working memory | The complete path from vector data to mesh buffers, textures and stereo sound. |
-| [Understand the project](#how-the-city-is-made) | Just this page | A guided tour with source links, a project prompt and four architectural studies. |
+I wanted to explore the 3D capabilities of **GPT-6.3 Astra Ultra**. Perth gave me a way to judge the result. The bend of the Swan River, the spacing of the towers and the shape of the bridge at Elizabeth Quay all have to make sense from more than one angle.
 
-## Run the browser demo
+Here’s how I opened [the original prompt](docs/ORIGINAL-PROMPT.md).
 
-**Fastest option.** [Download perth-demo.html](https://github.com/elcronos/perth-synthetic-reality/releases/download/v1.0.0/perth-demo.html) and open the saved file in Chrome, Edge, Safari or Firefox with hardware acceleration enabled. The 12 MB file includes its own geometry, shaders, textures and credits. It runs offline. Choose **Civic Heart** from the dropdown to inspect the twin towers.
+> Create a breathtaking, 40-second photorealistic cinematic flight over Perth, Western Australia, rendered entirely using a custom GPU-accelerated rendering engine that you develop in C++ or Rust.
 
-### Run from source
+The most revealing instruction came later in the same prompt.
 
-[Download the source ZIP](https://github.com/elcronos/perth-synthetic-reality/archive/refs/heads/main.zip) and extract it, or clone with Git.
+> Separate the camera trajectory from the world simulation so that the footage can be paused at any frame, the camera repositioned and the same moment rendered from an entirely different perspective.
 
-```sh
-git clone https://github.com/elcronos/perth-synthetic-reality.git
-cd perth-synthetic-reality
-```
+You can see that test in the [60-second film](https://github.com/elcronos/perth-synthetic-reality/releases/download/v1.0.0/perth-reveal-4k.mp4). The first 40 seconds follow one continuous flight from South Perth across the river and up through the CBD towards Kings Park. Then the film returns to **00:18**. Watch the clock in the lower left as the camera circles the quay and the lights come on.
 
-Open a terminal in the folder containing this README. Start a local web server with **one** of these commands.
+| 00:42 · Flight paused | 00:53 · Camera detached |
+| --- | --- |
+| ![The waterfront at sunset, paused at simulation time 18 seconds](docs/images/quay-sunset.jpg) | ![A higher view looking west past the lit towers, still at simulation time 18 seconds](docs/images/quay-night.jpg) |
+
+**What came from the prompt?** I specified the route, asked for real geographic data and left the graphics backend open. Astra used Python to turn map features into geometry and built the film renderer in C++ and Metal. In later passes I supplied reference photos for Civic Heart, asked for a visual explanation of the map pipeline and requested a browser version anyone could open.
+
+[Read the full brief verbatim](docs/ORIGINAL-PROMPT.md) · [Reproduce this checkout](PROMPT.md#run-this-project) · [Start from an empty folder](PROMPT.md#start-with-an-empty-folder)
+
+## Run it yourself
+
+### Explore in a browser
+
+**[Open the live demo](https://elcronos.github.io/perth-synthetic-reality/)** on Windows, macOS or Linux in a recent browser with WebGL 2 and hardware acceleration. The whole scene loads in one 12 MB HTML file. No installation or API key is required.
+
+1. Start at **Elizabeth Quay**. Drag to orbit and scroll to zoom. Press **Space** to pause or resume.
+2. Choose **Civic Heart** from the five viewpoints and look up at the sloping glass crown.
+3. Move the **Sunset → Night** slider and watch the windows and river reflections change.
+
+For offline use, [download the same HTML file](https://github.com/elcronos/perth-synthetic-reality/releases/download/v1.0.0/perth-demo.html) and double-click it. The WebGL viewer uses lighter geometry, mirrored water and stationary traffic. The native Mac app adds the film timeline, free flight, moving traffic and ray-traced reflections.
+
+<details>
+<summary><strong>Run the web version from source on Windows, macOS or Linux</strong></summary>
+
+[Download and extract the source ZIP](https://github.com/elcronos/perth-synthetic-reality/archive/refs/heads/main.zip) or clone the repository. Open a terminal in the folder containing this README and start a local server with Python 3.
 
 **Windows PowerShell**
 
@@ -44,77 +66,100 @@ py -m http.server 8080 --bind 127.0.0.1 --directory portable
 python3 -m http.server 8080 --bind 127.0.0.1 --directory portable
 ```
 
-Open **[127.0.0.1:8080](http://127.0.0.1:8080/)**. Select **Civic Heart**, drag to orbit, scroll to zoom, then slide from **Sunset** to **Night**. Space pauses the orbit. Press Ctrl+C in the terminal to stop the server.
+Visit [127.0.0.1:8080](http://127.0.0.1:8080/) and keep the terminal open. Press **Ctrl+C** to stop the server. The [browser guide](portable/README.md) covers rebuilding the single HTML file and troubleshooting. The viewer was tested in Chrome on macOS, including a narrow screen layout. Windows and Linux testing is still pending.
 
-The [browser demo](portable/README.md) uses 804,479 triangles and a mirrored river pass. It runs locally without keys or a map service. Vehicles are static. We tested Chromium on macOS, including mobile-size layouts. Windows and Linux use the same static files. Testing on those operating systems is pending.
+</details>
 
-## Run the native Mac demo
+### Fly the original camera on Mac
 
-The production machine was an M1 Max MacBook Pro. The renderer checks for Metal ray tracing support. Install [Apple Command Line Tools](https://developer.apple.com/documentation/xcode/installing-the-command-line-tools) and [Homebrew](https://brew.sh/) first. If the developer tools are missing, run `xcode-select --install` and let the installer finish. Then, inside the repository, run
+Use an **Apple silicon Mac** with Metal ray tracing support, [Apple Command Line Tools](https://developer.apple.com/documentation/xcode/installing-the-command-line-tools), [Homebrew](https://brew.sh/) and about 2 GB of free disk space. Run `xcode-select --install` first if you need the developer tools.
 
 ```sh
+git clone https://github.com/elcronos/perth-synthetic-reality.git
+cd perth-synthetic-reality
 brew install sdl2-compat jpeg-turbo
 ./View\ Perth.command
 ```
 
-The launcher builds the source locally, downloads the [scene ZIP](https://github.com/elcronos/perth-synthetic-reality/releases/download/v1.0.0/perth-scene.zip) on first use and checks its SHA-256. Allow about 2 GB of free disk for the download and extracted assets. The build also recognises an existing Homebrew SDL2 installation. If an archive lost executable permissions, run `chmod +x ./*.sh ./*.command scripts/*.sh` once.
+The launcher builds the viewer, downloads the [329 MiB scene](https://github.com/elcronos/perth-synthetic-reality/releases/download/v1.0.0/perth-scene.zip) on first use and verifies its SHA-256. On subsequent visits, double-click **View Perth.command**.
 
-**Try the reveal.** Scrub to 18 seconds. Select **Detach camera**, drag to look around, then change the light. The boat wakes remain fixed because the camera and the simulation use separate clocks. Press **R** to rejoin the flight. The viewer is silent. The exported films include stereo audio.
+**Recreate the reveal.** Pause at 18 seconds, choose **Detach camera**, drag to look around and press **N** for night. The ferry wakes stay in place. Press **R** to resume the flight. The app is silent. The films include stereo audio.
+
+<details>
+<summary><strong>Mac controls and first render</strong></summary>
 
 | Control | Action |
 | --- | --- |
-| Space · ← / → | Pause or play · move one frame |
+| Space · ← / → | Play or pause · step one frame |
 | 1 / 2 / 3 / 4 / 5 | Flight, Elizabeth Quay, Kings Park, rooftops, Civic Heart |
 | F · drag · scroll | Detach or rejoin · look around · change lens |
 | W A S D · E / Q · Shift | Move · rise or descend · travel faster |
 | N · [ / ] | Toggle night · adjust lighting gradually |
 | R · Home · Esc | Resume on the path · restart · quit |
 
-For a first still, render frame 432 with four samples. This writes `build/first/0432.jpg`.
+After closing the viewer, render frame 432 (18 seconds at 24 fps) with four samples. Look for `build/first/0432.jpg`.
 
 ```sh
 ./build/perth 1280 720 4 432 432 build/first 1 --still
 ```
 
+If an extracted ZIP lost its executable permissions, run `chmod +x ./*.sh ./*.command scripts/*.sh` in the project folder. The [rendering guide](docs/RENDER.md) covers the full 4K sequence, audio and export.
+
+</details>
+
 ## How the city is made
 
-![A real Perth map progresses from streets to building outlines to a tilted terrain surface and three-dimensional massing](docs/images/map-stages.jpg)
+![Four stages of the Perth map showing streets, building outlines, a tilted terrain surface and extruded buildings](docs/images/map-stages.jpg)
 
-*This teaching diagram uses 1,034 road features and 899 simplified building outlines around the quay. © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright). Heights include estimates.*
+*The diagram follows 1,034 road features and 899 simplified building outlines around Elizabeth Quay. Map data © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright). Some heights are estimates.*
 
-1. **Put Perth on a metre grid.** [The extractor](geo/extract.py) reads a dated OSM extract, selects roads, riverbanks, parks, piers and buildings, and converts longitude and latitude to a local grid. A point 0.001° east of the origin is approximately 94.5 metres east in this scene.
-2. **Separate hills from rooftops.** [The terrain pass](geo/elevation.py) filters Copernicus GLO-30 surface heights and shapes the shore around a common water level. Sampling the result every four metres smooths the mesh while the source resolution remains about 30 metres.
-3. **Give each outline a height.** [Footprint matching](geo/supplement.py) uses Microsoft building data to fill gaps. [The city builder](geo/city.py) prioritises mapped heights or floor counts, then matched predictions, then estimates from building type and context. The regional mesh contains 110,173 buildings and building parts.
-4. **Replace important silhouettes.** [The landmark generator](landmarks/build.py) reserves individual footprints for the Bell Tower, quay bridge, Civic Heart and major CBD towers. [The movement and foliage passes](life/README.md) add 109,924 vegetation instances, vehicles, boats and wakes.
-5. **Render the light.** [Metal shaders](src/perth.metal) rasterise the visible surfaces and trace rays from water and reflective windows into the static scene. Sixteen subexposures per movie frame smooth geometry and motion. Try switching reflections off in the viewer while looking across the water.
-6. **Freeze the world.** [The camera path](src/camera.hpp) supplies the camera position independently of world time. In the reveal, the simulation stays at 18 seconds while the camera circles the quay and the windows light up.
+1. **Trace the city.** [The map extractor](geo/extract.py) reads OpenStreetMap roads, riverbanks, parks, piers and building outlines. It converts latitude and longitude to a local grid in metres so that streets, bridges and buildings line up.
+2. **Shape the ground.** [The elevation pipeline](geo/elevation.py) filters trees and rooftops from the Copernicus GLO-30 surface model and aligns the shore with the water. The source resolution is about 30 metres.
+3. **Raise the buildings.** [Footprint matching](geo/supplement.py) fills gaps with Microsoft building data. [The mesh builder](geo/city.py) uses mapped heights or floor counts first, then matched predictions and local estimates. The regional mesh contains **110,173 buildings and building parts**.
+4. **Add the details that identify Perth.** [Landmark models](landmarks/build.py) replace generic extrusions at sites such as the Bell Tower, the quay bridge and Civic Heart. [The scene generators](life/README.md) add trees, road traffic, ferries and wakes.
+5. **Light the scene.** [Metal shaders](src/perth.metal) draw the visible surfaces and trace rays into the static scene for reflections in glass and water. The renderer combines 16 exposures for each film frame to smooth edges and motion.
+6. **Move the camera independently.** [The camera code](src/camera.hpp) interpolates position, orientation and lens settings along the flight path. Holding the world clock at 18 seconds lets the camera move while every boat stays put.
+
+[Download the narrated 4:5 walkthrough](https://github.com/elcronos/perth-synthetic-reality/releases/download/v1.0.0/perth-openstreetmap-4x5.mp4) to see the map become a city at **00:18**. [Narration](docs/narration.txt) · [Subtitles](docs/narration.srt) · [Ambient version](https://github.com/elcronos/perth-synthetic-reality/releases/download/v1.0.0/perth-ambient-4x5.mp4)
 
 ## A closer look at Civic Heart
+
+A building outline tells you where a tower stands. It leaves out the curve of the glass, the slope of the crown and the way the balconies meet the podium. I supplied four reference angles for this revision. The images below are renders of the [procedural model](landmarks/README.md). The reference photographs remain outside the repository.
 
 | Mill Point and Mends towers | Glazed crown against the CBD |
 | --- | --- |
 | ![Both towers and the shared podium at dusk](docs/images/civic/0000.jpg) | ![Sloped fins, crown glazing, service screens and horizontal bands](docs/images/civic/0001.jpg) |
 | ![South-facing view of the pool deck and lower tower](docs/images/civic/0002.jpg) | ![Looking up at the curved corner and illuminated facade](docs/images/civic/0003.jpg) |
 
-In the [building study](landmarks/README.md), compare the curved front with the flat side. Narrow fins form the sloping crown, and the balcony slabs wrap around the shorter tower. These are original procedural reconstructions informed by several reference views. The photographs are excluded. Render the four views locally with
+Select **Civic Heart** in the [live viewer](https://elcronos.github.io/perth-synthetic-reality/) or press **5** in the Mac app. To render these four views on Mac, run the following after the native setup.
 
 ```sh
 ./build/perth 3072 2304 24 0 3 film/civic-heart 1 --civic
 ```
 
-## Learn, reproduce and contribute
+## Results and limits
 
-- [Reproduction prompt](PROMPT.md) covers a fresh checkout and a new project starting from an empty folder.
-- [Rendering guide](docs/RENDER.md) covers release assets, 4K movies, the portrait map lesson, narration and verification.
-- [Scene buffer layout](FORMAT.md) describes the units, material IDs and vertex layout for other renderers.
-- [Production report](REPORT.md) records the original performance measurements, scene complexity and limitations.
-- [Watch the 4K reveal](https://github.com/elcronos/perth-synthetic-reality/releases/download/v1.0.0/perth-reveal-4k.mp4) or [get the 4:5 ambient cut](https://github.com/elcronos/perth-synthetic-reality/releases/download/v1.0.0/perth-ambient-4x5.mp4) for your own narration.
-- [Narration](docs/narration.txt) and [subtitles](docs/narration.srt) accompany the [4:5 explainer](https://github.com/elcronos/perth-synthetic-reality/releases/download/v1.0.0/perth-openstreetmap-4x5.mp4).
+The original **40-second flight** consists of **960 frames at 3840 × 2160 and 24 fps**. The [render log](docs/evidence/flight-render.log) records **9 minutes 29 seconds** for those frames on an M1 Max MacBook Pro with 64 GB of unified memory.
 
-The skyline combines mapped locations, measured dimensions and inferred details from several development stages. Roof plant, gardens, occupancy and traffic are procedural. This is an aerial visualisation with approximate distances and heights. For changes, include a reproducible camera position, the commands you ran and a before/after view. Keep large scene outputs out of Git and document the rights for any new source.
+The original build and export took about **28 minutes of active work** across two sessions. A usage limit interrupted the run for nearly five hours. The browser viewer, Civic Heart revisions, portrait edits and open-source packaging came later. The [production report](REPORT.md) gives the timeline, repeatability checks and GPU measurements.
+
+Photorealism was the goal. The river crossing holds up best. Repeated roofs, simplified trees and estimated façades are easier to spot up close. The model combines several stages of Perth’s development, and some heights are inferred. The original prompt’s test with a Perth resident is still open.
+
+## Reproduce or contribute
+
+| I want to… | Start here |
+| --- | --- |
+| Repeat the experiment | [Original prompt](docs/ORIGINAL-PROMPT.md) · [Two edited prompts for reruns](PROMPT.md) |
+| Rebuild Perth from source data | [Geography guide](geo/README.md) · [Rebuild commands](docs/RENDER.md#rebuild-the-geography) · [Inputs and checksums](https://github.com/elcronos/perth-synthetic-reality/releases/tag/v1.0.0) |
+| Render the film or change the flight path | [4K production guide](docs/RENDER.md) · [Camera keyframes](src/camera.hpp) |
+| Adapt the scene to another renderer | [Buffer layout and units](FORMAT.md) · [WebGL implementation](portable/README.md) |
+
+For a visual change, include a camera position, the commands you ran and a before-and-after view. Keep large generated files out of Git and document the source and reuse terms of any new data.
 
 ## Licence and attribution
 
-Original code and documentation are [MIT licensed](LICENSE). Retain the copyright and permission notice. Map data © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright), adapted geographic database under [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/). Additional buildings come from [Microsoft](geo/CDLA-Permissive-2.0.txt), terrain from Copernicus and sky from Poly Haven. See [CREDITS.md](CREDITS.md) for the complete notices and [release assets](https://github.com/elcronos/perth-synthetic-reality/releases/tag/v1.0.0) for the database and inputs.
+The original code and documentation use the [MIT licence](LICENSE). Retain the copyright and permission notice. The films, geographic data and third-party assets have separate terms. See [CREDITS.md](CREDITS.md) for the full notices.
+
+Map data © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright). The adapted geographic database is available under [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/). Additional buildings come from [Microsoft](geo/CDLA-Permissive-2.0.txt) and the sky from [Poly Haven](https://polyhaven.com/a/industrial_sunset_puresky).
 
 Terrain produced using Copernicus WorldDEM-30 © DLR e.V. 2010-2014 and © Airbus Defence and Space GmbH 2014-2018 provided under COPERNICUS by the European Union and ESA; all rights reserved.
