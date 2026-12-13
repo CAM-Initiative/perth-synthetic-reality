@@ -1,0 +1,11 @@
+{
+  "terrain_triangles": 376829,
+  "bridge_triangles": 22688,
+  "buildings": 110173,
+  "tagged_heights_or_levels": 4611,
+  "microsoft_infill": 22452,
+  "microsoft_height_estimates": 29291,
+  "modeled_hip_roofs": 3688,
+  "service_roofs": 564,
+  "triangles": 2352918
+}

@@ -1,0 +1,26 @@
+PERTH  /  SYNTHETIC REALITY
+60-second voiceover   •   4:5
+
+00:00  The hype is real! Astra 6.3 is just amazing!
+
+00:04  In about half an hour of active work, it built a 3D model of Perth from scratch and rendered this flight in 4K.
+
+00:12  A usage limit split that into two sessions.
+
+00:14  When I tried this with Claude, it took me several more hours.
+
+00:18  I asked Astra to use OpenStreetMap for Perth’s roads and building footprints.
+
+00:24  Elevation data shaped the terrain. Astra raised the outlines into 3D buildings.
+
+00:29  It even wrote its own renderer in C++ and Metal.
+
+00:33  My M1 Max rendered all 960 frames in nine and a half minutes.
+
+00:40  Here’s my favourite part. Let’s freeze time over Elizabeth Quay.
+
+00:45  Even the ripples stop. But I can still fly around the city.
+
+00:50  And with one slider, I can turn sunset into night.
+
+00:55  Now it’s your turn. Grab the code and demo on GitHub!

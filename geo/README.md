@@ -10,7 +10,7 @@ The release inputs cover central Perth and adjacent suburbs. All coordinates use
 
 > produced using Copernicus WorldDEM-30 © DLR e.V. 2010-2014 and © Airbus Defence and Space GmbH 2014-2018 provided under COPERNICUS by the European Union and ESA; all rights reserved.
 
-The source checksums are in [SHA256SUMS](SHA256SUMS). The terrain and street texture were generated locally. Landgate imagery and the [restricted Perth Metro LiDAR data](https://catalogue.data.wa.gov.au/dataset/perth-metro-lidar-data) were excluded.
+The filtered release retains the geometry and classification tags. [palms.json](palms.json) preserves 126 OSM node IDs with palm or Phoenix species clues from the original snapshot so the planted scene can be regenerated. The ODbL attribution above covers this list. The source checksums, including the HDR light source, are in [SHA256SUMS](SHA256SUMS). The terrain and street texture were generated locally. Landgate imagery and the [restricted Perth Metro LiDAR data](https://catalogue.data.wa.gov.au/dataset/perth-metro-lidar-data) were excluded.
 
 ## Rebuild
 

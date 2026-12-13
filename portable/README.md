@@ -1,0 +1,56 @@
+# Explore Perth in a browser
+
+A small WebGL 2 companion to the [native film renderer](../README.md). Fly around Elizabeth Quay, look west into the sunset or switch on the city lights. The viewer loads its own copy of the scene from this folder. It needs no API keys, external map service, Node packages or large asset downloads.
+
+## Run locally
+
+Open a terminal at the **repository root** with Python 3 installed. Run one command.
+
+**Windows PowerShell**
+
+```powershell
+py -m http.server 8080 --bind 127.0.0.1 --directory portable
+```
+
+**macOS or Linux**
+
+```sh
+python3 -m http.server 8080 --bind 127.0.0.1 --directory portable
+```
+
+Open [http://127.0.0.1:8080/](http://127.0.0.1:8080/) in a recent desktop browser with WebGL 2, hardware acceleration and gzip `DecompressionStream` support. Keep the terminal open. Press **Ctrl+C** to stop the server. If port 8080 is busy, choose a different port in both the command and the URL. When launching inside the portable folder, omit `--directory portable`.
+
+If Python is installed as `python` use that command instead. A local HTTP server lets the browser load JavaScript modules and binary assets from the same origin. Opening the HTML through a file URL can block those requests.
+
+## Try the controls
+
+1. Start with **Elizabeth Quay**. Pause the automatic orbit with the button or **Space**.
+2. Drag across the river to orbit. Drag vertically to raise or lower the camera. Use a mouse wheel or trackpad scroll to zoom. Dragging pauses the animation.
+3. Slide **Sunset** toward **Night**. Notice how the windows and their reflections change while the camera is stationary.
+4. Select **Swan River**, **West sunset** or **Rooftops**. Press **Play** to resume the orbit and animated ripples. The viewer starts paused when the browser requests reduced motion.
+5. Select **Civic Heart** for a closer orbit above South Perth. The Mill Point tower is on the left of the shared podium, with the shorter Mends tower to its right. Drag to inspect the rounded end, then move the light slider to see the façade at night.
+
+## How the scene works
+
+- [export.py](export.py) takes the same baked geometry as the film. It selects triangles by size and distance from central Perth, then replaces fine tree meshes with eight-face crowns. Building outlines, land cover, shoreline and elevation come from the [geographic pipeline](../geo/README.md). Some dimensions and architectural details are estimates.
+- [viewer.js](viewer.js) decompresses the scene and uploads it to the GPU. Each vertex takes 16 bytes, down from 64 in the [native format](../FORMAT.md). The camera uses metre coordinates with east along X, elevation along Y and south along Z.
+- At the scale of the whole city, the horizontal grid measures 12.5 cm. That can swallow a narrow fin or light strip. Civic Heart keeps every original landmark triangle, stores positions relative to the podium on a 1/256 m grid and uses a second shadow map focused on the towers. Bit 4 of the material field identifies these local coordinates.
+- [shaders.js](shaders.js) projects a mirrored copy of the city below river level into an offscreen texture. A full-screen pass intersects the view ray with the water plane and distorts that reflection with moving noise. The regular city pass then draws land, buildings and trees. The time-of-day control blends lighting and illuminates procedural windows.
+- The preview uses rasterisation, lower-resolution textures, simplified scenery and stationary vehicles. Distant scenery fades into haze. Some small geometry can disappear or overlap near buildings. Use the macOS Metal version for ray-traced surfaces, moving traffic, frame-by-frame 4K export and the film's camera path.
+
+## Rebuild the portable files
+
+The repository already contains `city.gz`, `ground.jpg` and `sky.jpg`. To regenerate them after altering the original city, restore the full baked `data/` folder as described in the [main guide](../README.md). Use Python 3.12 with NumPy and Pillow from the project environment. From the repository root run the following on macOS or Linux.
+
+```sh
+.venv/bin/python portable/export.py
+.venv/bin/python portable/verify.py --native data/landmarks.bin
+```
+
+On Windows use `.venv\Scripts\python.exe portable\export.py` with the same packages installed. Reload the browser after the exporter finishes. Rebuilding needs significantly more memory than viewing the scene.
+
+The verifier checks the packed materials, both tower elevations and the image dimensions. With `--native` it also checks that every Civic Heart triangle survived export with the original material and a maximum coordinate error of half a grid step. Omit `--native data/landmarks.bin` to test only the included browser files.
+
+## Credits
+
+Map data © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright). The adapted geographic data are available under [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/). The scene also uses Microsoft Global ML Building Footprints under [CDLA-Permissive 2.0](CDLA-Permissive-2.0.txt), modified Copernicus terrain and the Industrial Sunset panorama from Poly Haven. Keep the [data notices](credits.txt) with the viewer. See the [project credits](../CREDITS.md) for sources and full terms.

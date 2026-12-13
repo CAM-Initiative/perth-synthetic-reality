@@ -30,7 +30,7 @@ The modified terrain notice is in the film credits above. See [Copernicus DEM te
 
 | Files or element | Origin and treatment |
 | --- | --- |
-| `geo/raw/Perth.osm.pbf`, `landmarks/footprints.json`, `landmarks/exclude.json` | Filtered BBBike Perth extract and selected OpenStreetMap API features. © OpenStreetMap contributors, ODbL 1.0. The derived geographic database, including transformed outlines, is offered under the same licence. [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/) |
+| `geo/raw/Perth.osm.pbf`, `geo/palms.json`, `landmarks/footprints.json`, `landmarks/exclude.json` | Filtered BBBike Perth extract and selected OpenStreetMap API features. © OpenStreetMap contributors, ODbL 1.0. The derived geographic database, including transformed outlines, is offered under the same licence. [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/) |
 | `geo/raw/ms.geojsonl.gz` | Microsoft Australia tile 310320100. CDLA-Permissive-2.0. The agreement accompanies the data. |
 | `geo/raw/dem.tif`, `geo/raw/dem2.tif` | Copernicus DEM GLO-30 tiles S32 E115 and S33 E115. See above and the [source links, notices and transformations](geo/README.md). |
 | `data/geo.bin`, `data/ground.jpg` | Derived terrain, buildings, streets, transport infrastructure and land cover from the geographic inputs. The ground atlas is procedurally painted from map features. |
@@ -40,7 +40,7 @@ The modified terrain notice is in the film credits above. See [Copernicus DEM te
 | `data/audio40.wav`, `data/audio.wav` | Original deterministic stereo synthesis of rotor, transmission, airflow, cabin and urban layers. No music or third-party audio samples. |
 | `src/quay-map.json` and `portable/` scene assets | Derived map and geometry © OpenStreetMap contributors, ODbL 1.0. Microsoft building data, Copernicus elevation and Poly Haven sky retain the terms above. |
 | Narrated portrait edition | Synthetic `am_puck` voice from [Kokoro-82M](https://huggingface.co/hexgrad/Kokoro-82M) via [kokoro-onnx](https://github.com/thewh1teagle/kokoro-onnx). Weights downloaded separately. The Claude comparison is the creator’s experience. |
-| Code reveal | Actual lines from `src/perth.metal`, typeset with macOS system fonts. Font binaries stay on the host. |
+| GitHub invitation | An original end card with a QR code generated locally. The typography uses macOS system fonts. No fonts are distributed. |
 
 The supplied reference photograph and the architectural photographs informed the visual comparison only. Government 3D meshes, Landgate aerial tiles and restricted LiDAR are absent from the scene. The raw geographic and baked asset digests are in [geo/SHA256SUMS](geo/SHA256SUMS) and [data/SHA256SUMS](data/SHA256SUMS).
 

@@ -1,0 +1,196 @@
+<!doctype html>
+<html lang="en">
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Perth · Synthetic Reality</title>
+  <link rel="icon" href="data:," />
+  <style>
+    * {
+      box-sizing: border-box;
+    }
+    body {
+      margin: 0;
+      background: #0a1626;
+      color: white;
+      font:
+        15px/1.4 system-ui,
+        sans-serif;
+    }
+    canvas,
+    main {
+      position: fixed;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+    }
+    canvas {
+      cursor: grab;
+      touch-action: none;
+    }
+    canvas:active {
+      cursor: grabbing;
+    }
+    main {
+      pointer-events: none;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      padding: clamp(16px, 3vw, 50px);
+      background: linear-gradient(
+        #070d1e94,
+        transparent 24%,
+        transparent 70%,
+        #030918bc
+      );
+    }
+    header,
+    footer,
+    nav,
+    label {
+      display: flex;
+      align-items: center;
+      gap: 16px;
+    }
+    header,
+    footer {
+      justify-content: space-between;
+    }
+    h1 {
+      font-size: clamp(32px, 4vw, 64px);
+      letter-spacing: -0.05em;
+      line-height: 1;
+      margin: 0 0 7px;
+    }
+    small {
+      font-size: 11px;
+      letter-spacing: 0.21em;
+      text-transform: uppercase;
+    }
+    a,
+    button,
+    select,
+    input {
+      color: white;
+      pointer-events: auto;
+      cursor: pointer;
+    }
+    button,
+    select,
+    label {
+      background: #0b1428b8;
+      border: 1px solid #fff5;
+      border-radius: 24px;
+      font: inherit;
+      padding: 10px 16px;
+      backdrop-filter: blur(12px);
+      height: 46px;
+    }
+    button:hover,
+    select:hover {
+      background: #1f334b;
+    }
+    select {
+      color-scheme: dark;
+    }
+    input {
+      accent-color: #ffbf80;
+      width: 125px;
+    }
+    output {
+      margin: auto;
+      text-align: center;
+      background: #101e35;
+      padding: 22px;
+      border-radius: 10px;
+      max-width: 420px;
+    }
+    footer {
+      margin-top: auto;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+    nav {
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+    label {
+      font-size: 13px;
+      gap: 8px;
+    }
+    a {
+      font-size: 12px;
+      background: #0b142895;
+      padding: 5px 10px;
+      border-radius: 6px;
+    }
+    @media (max-width: 750px) {
+      header span {
+        display: none;
+      }
+      footer {
+        justify-content: center;
+      }
+      nav {
+        justify-content: center;
+      }
+      button,
+      select {
+        padding: 8px 14px;
+      }
+      body {
+        font-size: 14px;
+      }
+    }
+  </style>
+  <canvas
+    aria-label="Interactive three-dimensional Perth, Western Australia"
+  ></canvas>
+  <main>
+    <header>
+      <div>
+        <h1>Perth</h1>
+        <small>Synthetic Reality</small>
+      </div>
+      <span
+        >Drag to orbit &nbsp; · &nbsp; Scroll to zoom &nbsp; · &nbsp; Space to
+        pause</span
+      >
+    </header>
+    <output role="status">Loading Perth…</output>
+    <footer>
+      <nav aria-label="View controls">
+        <button id="play">Pause</button>
+        <select id="view" aria-label="Viewpoint">
+          <option>Elizabeth Quay</option>
+          <option>Swan River</option>
+          <option>West sunset</option>
+          <option>Rooftops</option>
+          <option>Civic Heart</option>
+        </select>
+        <label
+          >Sunset
+          <input
+            id="night"
+            aria-label="Lighting"
+            type="range"
+            min="0"
+            max="1"
+            step=".01"
+            value="0"
+          />
+          Night</label
+        >
+      </nav>
+      <div>
+        <a href="credits.txt" target="_blank" rel="noopener">Data credits</a>
+        <a
+          href="https://www.openstreetmap.org/copyright"
+          target="_blank"
+          rel="noopener"
+          >© OpenStreetMap contributors</a
+        >
+      </div>
+    </footer>
+  </main>
+  <script type="module" src="viewer.js"></script>
+</html>

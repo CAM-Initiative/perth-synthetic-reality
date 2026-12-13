@@ -1,0 +1,7 @@
+Apple M1 Max | 3840x2160
+data/geo.bin 2352918 triangles
+data/landmarks.bin 963446 triangles
+Raster 24342354 triangles, 17 wakes
+Ready in 2.727 s, allocated 3.663 GB
+432 | 1.755 s/frame, GPU 1.689 s/frame, elapsed 4.482 s
+Complete 1 frames in 4.518 s. GPU 1.689 s.

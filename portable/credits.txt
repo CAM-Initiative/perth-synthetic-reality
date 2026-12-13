@@ -1,0 +1,22 @@
+Perth • Synthetic Reality
+
+Map data © OpenStreetMap contributors.
+https://www.openstreetmap.org/copyright
+The adapted geographic database, including the portable city mesh and
+ground atlas, is offered under the Open Database License (ODbL) 1.0.
+https://opendatacommons.org/licenses/odbl/1-0/
+
+Additional outlines and heights from Microsoft Global ML Building Footprints.
+https://github.com/microsoft/GlobalMLBuildingFootprints
+The CDLA-Permissive-2.0.txt agreement accompanies the data.
+
+Modified terrain produced using Copernicus WorldDEM-30 © DLR e.V. 2010-2014
+and © Airbus Defence and Space GmbH 2014-2018 provided under COPERNICUS by
+the European Union and ESA. All rights reserved.
+https://dataspace.copernicus.eu/explore-data/data-collections/copernicus-contributing-missions/collections-description/COP-DEM
+
+Sky adapted from Industrial Sunset (Pure Sky) by Sergej Majboroda and
+Jarod Guest, Poly Haven, CC0.
+https://polyhaven.com/a/industrial_sunset_puresky
+
+See CREDITS.md at the repository root for the source asset manifest.
