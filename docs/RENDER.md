@@ -2,6 +2,8 @@
 
 Use the [browser demo](../portable/README.md) if you want to explore the city without compiling anything. The instructions here target the full offline Metal renderer on an Apple silicon Mac. Run commands in the repository root. The tested machine, timings and limitations are in the [production report](../REPORT.md).
 
+[Open the single-file browser demo](https://github.com/elcronos/perth-synthetic-reality/releases/download/v1.0.0/perth-demo.html) by saving the HTML file and double-clicking it. To build that file, run `python3 portable/bundle.py`. The [4K reveal](https://github.com/elcronos/perth-synthetic-reality/releases/download/v1.0.0/perth-reveal-4k.mp4) shows the higher-detail native renderer.
+
 ## Get the scene
 
 Install the Apple Command Line Tools via `xcode-select --install` if needed. Install [Homebrew](https://brew.sh/) and run
@@ -32,7 +34,7 @@ uv pip install --python .venv/bin/python numpy==2.5.5 pillow==13.0.0 qrcode==8.2
 ffmpeg -hide_banner -encoders | grep libx264
 ```
 
-Look for the `libx264` video encoder. The compositor uses Helvetica Neue and SF Mono from macOS. Keep about 15 GB free if making all versions. The renderer skips existing numbered frames to resume interrupted work. After changing the scene, lighting or camera, use a fresh checkout or move the previous frames and intermediate movies aside. Mixing sequences from different cameras can create visible cuts.
+Look for the `libx264` video encoder. The downloadable 4K demo is a smaller H.264 copy of the full-quality reveal made for convenient playback. The compositor uses Helvetica Neue and SF Mono from macOS. Keep about 15 GB free if making all versions. The renderer skips existing numbered frames to resume interrupted work. After changing the scene, lighting or camera, use a fresh checkout or move the previous frames and intermediate movies aside. Mixing sequences from different cameras can create visible cuts.
 
 ## Render the widescreen films
 

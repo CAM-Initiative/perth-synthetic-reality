@@ -1,0 +1,65 @@
+"""Pack the WebGL demo, data and notices into one offline HTML file."""
+
+import base64
+import html
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+OUT = HERE.parent / "build" / "release" / "perth-demo.html"
+
+
+def read(name):
+    return (HERE / name).read_text(encoding="utf-8")
+
+
+def bundle():
+    page = read("index.html")
+    shaders = read("shaders.js")
+    first, code = read("viewer.js").split("\n", 1)
+    if not first.startswith("import ") or '"./shaders.js"' not in first:
+        raise ValueError("Check the viewer module imports before bundling")
+    for name, mime in [
+        ("city.gz", "application/octet-stream"),
+        ("sky.jpg", "image/jpeg"),
+        ("ground.jpg", "image/jpeg"),
+    ]:
+        key = f'"{name}"'
+        if code.count(key) != 1:
+            raise ValueError(f"Expected one asset reference to {name}")
+        encoded = base64.b64encode((HERE / name).read_bytes()).decode("ascii")
+        code = code.replace(key, f'"data:{mime};base64,{encoded}"')
+    notices = "\n\n".join(
+        [
+            read("credits.txt"),
+            "Source and geographic data: https://github.com/elcronos/perth-synthetic-reality",
+            read("../LICENSE"),
+            read("CDLA-Permissive-2.0.txt"),
+        ]
+    )
+    page = page.replace(
+        '<a href="credits.txt" target="_blank" rel="noopener">Data credits</a>',
+        '<a id="notices" href="#credits">Data credits</a>',
+    )
+    dialog = f"""
+    <dialog id="credits" style="width:min(88vw,650px);max-height:78vh;background:#132437;color:white;border:0;border-radius:12px">
+      <form method="dialog"><button style="color:white;background:#385069">Close</button></form>
+      <pre style="white-space:pre-wrap;overflow-wrap:anywhere">{html.escape(notices)}</pre>
+    </dialog>
+    <script type="module">
+    document.getElementById('notices').addEventListener('click', event => {{
+        event.preventDefault();
+        document.getElementById('credits').showModal();
+    }});
+    {shaders}
+    {code}
+    </script>"""
+    tag = '<script type="module" src="viewer.js"></script>'
+    if page.count(tag) != 1 or 'id="notices"' not in page:
+        raise ValueError("Check the module and credits markup before bundling")
+    OUT.parent.mkdir(parents=True, exist_ok=True)
+    OUT.write_text(page.replace(tag, dialog), encoding="utf-8")
+    print(OUT.name, OUT.stat().st_size, "bytes")
+
+
+if __name__ == "__main__":
+    bundle()

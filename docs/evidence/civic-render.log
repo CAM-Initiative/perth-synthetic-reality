@@ -1,0 +1,135 @@
+Apple M1 Max | 3072x2304
+data/geo.bin 2352918 triangles
+data/landmarks.bin 965979 triangles
+Raster 24344887 triangles, 17 wakes
+Ready in 2.340 s, allocated 3.622 GB
+0 | 0.940 s/frame, GPU 0.890 s/frame, elapsed 3.281 s
+1 | 0.900 s/frame, GPU 0.869 s/frame, elapsed 4.140 s
+2 | 0.855 s/frame, GPU 0.833 s/frame, elapsed 4.906 s
+3 | 0.819 s/frame, GPU 0.798 s/frame, elapsed 5.616 s
+Complete 4 frames in 5.660 s. GPU 3.190 s.
+Apple M1 Max | 1440x1800
+data/geo.bin 2352918 triangles
+data/landmarks.bin 965979 triangles
+Raster 24344887 triangles, 17 wakes
+Ready in 2.295 s, allocated 3.478 GB
+0 | 0.388 s/frame, GPU 0.343 s/frame, elapsed 2.683 s
+1 | 0.357 s/frame, GPU 0.333 s/frame, elapsed 3.009 s
+2 | 0.342 s/frame, GPU 0.325 s/frame, elapsed 3.320 s
+3 | 0.334 s/frame, GPU 0.321 s/frame, elapsed 3.632 s
+9 | 0.324 s/frame, GPU 0.317 s/frame, elapsed 5.540 s
+19 | 0.318 s/frame, GPU 0.313 s/frame, elapsed 8.651 s
+29 | 0.316 s/frame, GPU 0.311 s/frame, elapsed 11.768 s
+39 | 0.315 s/frame, GPU 0.311 s/frame, elapsed 14.894 s
+49 | 0.316 s/frame, GPU 0.312 s/frame, elapsed 18.091 s
+59 | 0.319 s/frame, GPU 0.315 s/frame, elapsed 21.463 s
+69 | 0.322 s/frame, GPU 0.317 s/frame, elapsed 24.803 s
+79 | 0.320 s/frame, GPU 0.315 s/frame, elapsed 27.864 s
+89 | 0.316 s/frame, GPU 0.310 s/frame, elapsed 30.692 s
+99 | 0.311 s/frame, GPU 0.306 s/frame, elapsed 33.408 s
+109 | 0.306 s/frame, GPU 0.301 s/frame, elapsed 36.005 s
+119 | 0.308 s/frame, GPU 0.302 s/frame, elapsed 39.216 s
+Complete 120 frames in 39.228 s. GPU 36.278 s.
+Apple M1 Max | 1440x1800
+data/geo.bin 2352918 triangles
+data/landmarks.bin 965979 triangles
+Raster 24344887 triangles, 17 wakes
+Ready in 2.319 s, allocated 3.478 GB
+776 | 0.373 s/frame, GPU 0.334 s/frame, elapsed 2.693 s
+777 | 0.354 s/frame, GPU 0.329 s/frame, elapsed 3.027 s
+778 | 0.333 s/frame, GPU 0.316 s/frame, elapsed 3.318 s
+779 | 0.324 s/frame, GPU 0.310 s/frame, elapsed 3.615 s
+785 | 0.307 s/frame, GPU 0.299 s/frame, elapsed 5.392 s
+795 | 0.296 s/frame, GPU 0.290 s/frame, elapsed 8.233 s
+805 | 0.288 s/frame, GPU 0.283 s/frame, elapsed 10.966 s
+815 | 0.283 s/frame, GPU 0.277 s/frame, elapsed 13.621 s
+825 | 0.279 s/frame, GPU 0.273 s/frame, elapsed 16.246 s
+835 | 0.275 s/frame, GPU 0.271 s/frame, elapsed 18.848 s
+845 | 0.274 s/frame, GPU 0.270 s/frame, elapsed 21.527 s
+855 | 0.275 s/frame, GPU 0.270 s/frame, elapsed 24.297 s
+865 | 0.275 s/frame, GPU 0.271 s/frame, elapsed 27.057 s
+875 | 0.275 s/frame, GPU 0.271 s/frame, elapsed 29.820 s
+885 | 0.275 s/frame, GPU 0.271 s/frame, elapsed 32.621 s
+895 | 0.276 s/frame, GPU 0.272 s/frame, elapsed 35.453 s
+905 | 0.277 s/frame, GPU 0.273 s/frame, elapsed 38.303 s
+915 | 0.278 s/frame, GPU 0.274 s/frame, elapsed 41.215 s
+925 | 0.279 s/frame, GPU 0.275 s/frame, elapsed 44.141 s
+935 | 0.280 s/frame, GPU 0.276 s/frame, elapsed 47.096 s
+945 | 0.281 s/frame, GPU 0.277 s/frame, elapsed 50.077 s
+955 | 0.282 s/frame, GPU 0.278 s/frame, elapsed 53.104 s
+959 | 0.283 s/frame, GPU 0.279 s/frame, elapsed 54.326 s
+Complete 184 frames in 54.338 s. GPU 51.332 s.
+Apple M1 Max | 3840x2160
+data/geo.bin 2352918 triangles
+data/landmarks.bin 965979 triangles
+Raster 24344887 triangles, 17 wakes
+Ready in 2.938 s, allocated 3.664 GB
+0 | 0.699 s/frame, GPU 0.647 s/frame, elapsed 3.637 s
+1 | 0.660 s/frame, GPU 0.627 s/frame, elapsed 4.259 s
+2 | 0.632 s/frame, GPU 0.608 s/frame, elapsed 4.836 s
+3 | 0.621 s/frame, GPU 0.601 s/frame, elapsed 5.423 s
+9 | 0.593 s/frame, GPU 0.579 s/frame, elapsed 8.868 s
+19 | 0.584 s/frame, GPU 0.573 s/frame, elapsed 14.624 s
+29 | 0.581 s/frame, GPU 0.570 s/frame, elapsed 20.382 s
+39 | 0.584 s/frame, GPU 0.573 s/frame, elapsed 26.287 s
+49 | 0.590 s/frame, GPU 0.580 s/frame, elapsed 32.436 s
+59 | 0.596 s/frame, GPU 0.585 s/frame, elapsed 38.681 s
+69 | 0.595 s/frame, GPU 0.585 s/frame, elapsed 44.622 s
+79 | 0.593 s/frame, GPU 0.583 s/frame, elapsed 50.378 s
+89 | 0.582 s/frame, GPU 0.572 s/frame, elapsed 55.294 s
+99 | 0.566 s/frame, GPU 0.556 s/frame, elapsed 59.554 s
+109 | 0.553 s/frame, GPU 0.543 s/frame, elapsed 63.731 s
+119 | 0.540 s/frame, GPU 0.530 s/frame, elapsed 67.732 s
+Complete 120 frames in 67.766 s. GPU 63.621 s.
+Apple M1 Max | 3840x2160
+data/geo.bin 2352918 triangles
+data/landmarks.bin 965979 triangles
+Raster 24344887 triangles, 17 wakes
+Ready in 2.309 s, allocated 3.664 GB
+752 | 0.626 s/frame, GPU 0.580 s/frame, elapsed 2.935 s
+753 | 0.571 s/frame, GPU 0.540 s/frame, elapsed 3.450 s
+754 | 0.536 s/frame, GPU 0.514 s/frame, elapsed 3.918 s
+755 | 0.520 s/frame, GPU 0.502 s/frame, elapsed 4.391 s
+761 | 0.494 s/frame, GPU 0.482 s/frame, elapsed 7.245 s
+771 | 0.491 s/frame, GPU 0.481 s/frame, elapsed 12.126 s
+781 | 0.494 s/frame, GPU 0.485 s/frame, elapsed 17.125 s
+791 | 0.494 s/frame, GPU 0.486 s/frame, elapsed 22.089 s
+801 | 0.492 s/frame, GPU 0.484 s/frame, elapsed 26.918 s
+811 | 0.489 s/frame, GPU 0.481 s/frame, elapsed 31.653 s
+821 | 0.486 s/frame, GPU 0.478 s/frame, elapsed 36.308 s
+831 | 0.481 s/frame, GPU 0.473 s/frame, elapsed 40.788 s
+841 | 0.476 s/frame, GPU 0.468 s/frame, elapsed 45.139 s
+851 | 0.473 s/frame, GPU 0.465 s/frame, elapsed 49.606 s
+861 | 0.470 s/frame, GPU 0.462 s/frame, elapsed 54.018 s
+871 | 0.469 s/frame, GPU 0.461 s/frame, elapsed 58.587 s
+881 | 0.468 s/frame, GPU 0.460 s/frame, elapsed 63.169 s
+891 | 0.468 s/frame, GPU 0.460 s/frame, elapsed 67.834 s
+901 | 0.469 s/frame, GPU 0.462 s/frame, elapsed 72.710 s
+911 | 0.472 s/frame, GPU 0.464 s/frame, elapsed 77.796 s
+921 | 0.475 s/frame, GPU 0.467 s/frame, elapsed 83.003 s
+931 | 0.477 s/frame, GPU 0.469 s/frame, elapsed 88.175 s
+941 | 0.480 s/frame, GPU 0.472 s/frame, elapsed 93.437 s
+951 | 0.481 s/frame, GPU 0.473 s/frame, elapsed 98.480 s
+959 | 0.482 s/frame, GPU 0.474 s/frame, elapsed 102.545 s
+Complete 208 frames in 102.580 s. GPU 98.623 s.
+Apple M1 Max | 7680x4320
+data/geo.bin 2352918 triangles
+data/landmarks.bin 965979 triangles
+Raster 24344887 triangles, 17 wakes
+Ready in 2.295 s, allocated 4.482 GB
+0 | 5.140 s/frame, GPU 5.061 s/frame, elapsed 7.435 s
+Complete 1 frames in 7.607 s. GPU 5.061 s.
+Apple M1 Max | 7680x4320
+data/geo.bin 2352918 triangles
+data/landmarks.bin 965979 triangles
+Raster 24344887 triangles, 17 wakes
+Ready in 2.441 s, allocated 4.482 GB
+900 | 4.165 s/frame, GPU 4.085 s/frame, elapsed 6.606 s
+Complete 1 frames in 6.760 s. GPU 4.085 s.
+Apple M1 Max | 7680x4320
+data/geo.bin 2352918 triangles
+data/landmarks.bin 965979 triangles
+Raster 24344887 triangles, 17 wakes
+Ready in 2.447 s, allocated 4.482 GB
+959 | 3.432 s/frame, GPU 3.346 s/frame, elapsed 5.879 s
+Complete 1 frames in 6.034 s. GPU 3.346 s.

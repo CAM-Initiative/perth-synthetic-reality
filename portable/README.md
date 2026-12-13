@@ -2,7 +2,11 @@
 
 A small WebGL 2 companion to the [native film renderer](../README.md). Fly around Elizabeth Quay, look west into the sunset or switch on the city lights. The viewer loads its own copy of the scene from this folder. It needs no API keys, external map service, Node packages or large asset downloads.
 
-## Run locally
+## Single-file demo
+
+[Download the offline HTML file](https://github.com/elcronos/perth-synthetic-reality/releases/download/v1.0.0/perth-demo.html) and double-click it in a recent browser. No web server is required for the bundled version. With Python 3.10 or later, `python3 portable/bundle.py` regenerates `build/release/perth-demo.html` from this folder and the repository licence. On Windows use `py portable/bundle.py`.
+
+## Run locally from source
 
 Open a terminal at the **repository root** with Python 3 installed. Run one command.
 

@@ -70,3 +70,5 @@ The original main encoder produced H.264 at approximately 94.8 Mb/s. Both stream
 ## Verification record
 
 The [reference logs](docs/evidence/) preserve the original timings, the [repeatability test](docs/evidence/repeat.json) and the [viewer test](docs/evidence/viewer.log). Follow the [render guide](docs/RENDER.md) to generate fresh checks for a new run. The film check decodes all 960 exposures and both streams. The extended check compares the opening 960 frames, tests the five-second hold, measures the lighting change and checks stability of the invitation. The portrait check samples all captions, the map stages and the stereo mix. A separate verifier decodes the QR at three points in each finished reveal, at two resolutions.
+
+[UHD flight checks](docs/evidence/master.json) · [Reveal edit checks](docs/evidence/reveal.json) · [Portrait film checks](docs/evidence/portrait-checks.json) · [Civic Heart exposures](docs/evidence/civic-heart.json) · [Revision log](docs/evidence/civic-render.log)

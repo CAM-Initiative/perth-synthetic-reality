@@ -2,7 +2,7 @@
 
 Fly from South Perth across the Swan River, pause over Elizabeth Quay and move the sun below the horizon. The city starts as **OpenStreetMap roads and building outlines**. A Python pipeline turns those outlines into geometry, and a custom C++ and Metal renderer gives the city its glass, shadows and moving water.
 
-[**Watch the 60-second explainer**](https://github.com/elcronos/perth-synthetic-reality/releases/download/v1.0.0/perth-openstreetmap-4x5.mp4) · [**Get the release**](https://github.com/elcronos/perth-synthetic-reality/releases/tag/v1.0.0) · [**Copy the build prompt**](PROMPT.md) · [**Render in 4K**](docs/RENDER.md)
+[**Try the offline demo**](https://github.com/elcronos/perth-synthetic-reality/releases/download/v1.0.0/perth-demo.html) · [**Watch the 60-second explainer**](https://github.com/elcronos/perth-synthetic-reality/releases/download/v1.0.0/perth-openstreetmap-4x5.mp4) · [**Get the release**](https://github.com/elcronos/perth-synthetic-reality/releases/tag/v1.0.0) · [**Copy the build prompt**](PROMPT.md) · [**Render in 4K**](docs/RENDER.md)
 
 ![Perth's skyline and the double-arched Elizabeth Quay bridge seen across the Swan River in the native renderer](docs/images/swan.jpg)
 
@@ -12,12 +12,16 @@ Fly from South Perth across the Swan River, pause over Elizabeth Quay and move t
 
 | Goal | What you need | What you get |
 | --- | --- | --- |
-| [Explore in a browser](#run-the-browser-demo) | Python 3 and a recent WebGL 2 browser on Windows, Linux or macOS | Five views, orbit, zoom and a lighting slider. The compact city comes with the code. |
+| [Explore in a browser](#run-the-browser-demo) | A recent WebGL 2 browser on Windows, Linux or macOS | Five views, orbit, zoom and a lighting slider. The compact city comes with the code. |
 | [Fly the movie camera](#run-the-native-mac-demo) | Apple silicon Mac, developer tools, Homebrew and the scene download | The full scene, ray-traced reflections, animated traffic, frame stepping and free flight. |
 | [Rebuild the city](docs/RENDER.md#rebuild-the-geography) | Release inputs, uv, FFmpeg and a few GB of working memory | The complete path from vector data to mesh buffers, textures and stereo sound. |
 | [Understand the project](#how-the-city-is-made) | Just this page | A guided tour with source links, a project prompt and four architectural studies. |
 
 ## Run the browser demo
+
+**Fastest option.** [Download perth-demo.html](https://github.com/elcronos/perth-synthetic-reality/releases/download/v1.0.0/perth-demo.html) and open the saved file in Chrome, Edge, Safari or Firefox with hardware acceleration enabled. The 12 MB file includes its own geometry, shaders, textures and credits. It runs offline. Choose **Civic Heart** from the dropdown to inspect the twin towers.
+
+### Run from source
 
 [Download the source ZIP](https://github.com/elcronos/perth-synthetic-reality/archive/refs/heads/main.zip) and extract it, or clone with Git.
 
@@ -42,7 +46,7 @@ python3 -m http.server 8080 --bind 127.0.0.1 --directory portable
 
 Open **[127.0.0.1:8080](http://127.0.0.1:8080/)**. Select **Civic Heart**, drag to orbit, scroll to zoom, then slide from **Sunset** to **Night**. Space pauses the orbit. Press Ctrl+C in the terminal to stop the server.
 
-The [browser demo](portable/README.md) uses 804,479 triangles and a mirrored river pass. It runs locally without keys or a map service. Vehicles are static. We tested Chromium on macOS, including mobile-size layouts. The Windows and Linux commands use the same static files and have yet to be tested on those operating systems.
+The [browser demo](portable/README.md) uses 804,479 triangles and a mirrored river pass. It runs locally without keys or a map service. Vehicles are static. We tested Chromium on macOS, including mobile-size layouts. Windows and Linux use the same static files. Testing on those operating systems is pending.
 
 ## Run the native Mac demo
 
@@ -104,6 +108,7 @@ In the [building study](landmarks/README.md), compare the curved front with the 
 - [Rendering guide](docs/RENDER.md) covers release assets, 4K movies, the portrait map lesson, narration and verification.
 - [Scene buffer layout](FORMAT.md) describes the units, material IDs and vertex layout for other renderers.
 - [Production report](REPORT.md) records the original performance measurements, scene complexity and limitations.
+- [Watch the 4K reveal](https://github.com/elcronos/perth-synthetic-reality/releases/download/v1.0.0/perth-reveal-4k.mp4) or [get the 4:5 ambient cut](https://github.com/elcronos/perth-synthetic-reality/releases/download/v1.0.0/perth-ambient-4x5.mp4) for your own narration.
 - [Narration](docs/narration.txt) and [subtitles](docs/narration.srt) accompany the [4:5 explainer](https://github.com/elcronos/perth-synthetic-reality/releases/download/v1.0.0/perth-openstreetmap-4x5.mp4).
 
 The skyline combines mapped locations, measured dimensions and inferred details from several development stages. Roof plant, gardens, occupancy and traffic are procedural. This is an aerial visualisation with approximate distances and heights. For changes, include a reproducible camera position, the commands you ran and a before/after view. Keep large scene outputs out of Git and document the rights for any new source.
