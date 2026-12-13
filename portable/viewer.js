@@ -149,18 +149,9 @@ async function start() {
   ]);
   gl.enable(gl.DEPTH_TEST);
   gl.depthFunc(gl.LEQUAL);
-  gl.useProgram(caster);
-  for (const [unit, pass] of [
-    [2, 0],
-    [4, 3],
-  ]) {
-    // A tighter shadow map resolves the individual Civic Heart balconies.
-    const shadow = target(unit, 2048, 2048);
-    gl.uniform1i(gl.getUniformLocation(caster, "pass"), pass);
-    gl.viewport(0, 0, shadow.width, shadow.height);
-    gl.clear(gl.DEPTH_BUFFER_BIT);
-    gl.drawArrays(gl.TRIANGLES, 0, count);
-  }
+  // A tighter second shadow map resolves the individual Civic Heart balconies.
+  const shadows = [[target(2, 2048, 2048), 0], [target(4, 2048, 2048), 3]];
+  let shadowElevation;
   const reflection = target(3, 1024, 768);
 
   // East, elevation, south, orbit radius, yaw and elevation angle.
@@ -262,6 +253,24 @@ async function start() {
     const eye = [x + s * b * r, y + a * r, z + c * b * r];
     const fx = Math.min(2.1, (1.82 * height) / width),
       fy = (fx * width) / height;
+    // Keep the panorama fixed while the sun descends from 8.8° to civil dusk.
+    const night = Number(lighting.value);
+    const altitude = ((8.8 - 14.8 * night) * Math.PI) / 180;
+    const horizontal = Math.cos(altitude) / Math.hypot(.893, .425);
+    const sun = [-.893 * horizontal, Math.sin(altitude), .425 * horizontal];
+    // The scene is static. Only a change in daylight needs fresh shadow maps.
+    if (altitude > 0 && shadowElevation !== altitude) {
+      gl.useProgram(caster);
+      gl.uniform3fv(gl.getUniformLocation(caster, "sun"), sun);
+      for (const [shadow, pass] of shadows) {
+        gl.bindFramebuffer(gl.FRAMEBUFFER, shadow.fbo);
+        gl.uniform1i(gl.getUniformLocation(caster, "pass"), pass);
+        gl.viewport(0, 0, shadow.width, shadow.height);
+        gl.clear(gl.DEPTH_BUFFER_BIT);
+        gl.drawArrays(gl.TRIANGLES, 0, count);
+      }
+      shadowElevation = altitude;
+    }
     for (const program of [city, background]) {
       gl.useProgram(program);
       const loc = (name) => gl.getUniformLocation(program, name);
@@ -269,7 +278,8 @@ async function start() {
       gl.uniform3f(loc("forward"), -s * b, -a, -c * b);
       gl.uniform3f(loc("right"), c * fx, 0, -s * fx);
       gl.uniform3f(loc("up"), -s * a * fy, b * fy, -c * a * fy);
-      gl.uniform1f(loc("night"), Number(lighting.value));
+      gl.uniform3fv(loc("sun"), sun);
+      gl.uniform1f(loc("night"), night);
       gl.uniform1f(loc("time"), elapsed);
     }
     gl.useProgram(city);

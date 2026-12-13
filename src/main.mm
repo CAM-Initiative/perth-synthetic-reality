@@ -245,11 +245,7 @@ struct Engine {
             loadTextures();
             loadGeometry();
         }
-        V sun = simd_normalize(V{-.893f, .153f, .425f});
-        V horizontal = simd_normalize(simd_cross(sun, V{0, 1, 0}));
-        globals.sun = vec(sun);
-        globals.lightX = vec(horizontal, 3400);
-        globals.lightY = vec(simd_cross(horizontal, sun), 970);
+        setSun(0);
         globals.viewport = {float(w), float(h), 0, 0};
         Cmd cmd = [queue commandBuffer];
         draw(cmd, true);
@@ -258,6 +254,19 @@ struct Engine {
         check(cmd.error);
         cout << fixed << setprecision(3) << "Ready in " << seconds() << " s, allocated "
              << dev.currentAllocatedSize / 1.e9 << " GB" << endl;
+    }
+    // Only the interactive viewer advances the sun. Offline exposures keep the original lighting.
+    void setSun(float slider) {
+        V sun = simd_normalize(V{-.893f, .153f, .425f});
+        if (slider > 0) {
+            float elevation = (1 - slider) * asinf(sun.y) - slider * 6.f * rad;
+            V west = simd_normalize(V{sun.x, 0, sun.z});
+            sun = west * cosf(elevation) + V{0, sinf(elevation), 0};
+        }
+        V horizontal = simd_normalize(simd_cross(sun, V{0, 1, 0}));
+        globals.sun = vec(sun, smooth(sun.y / .045f));
+        globals.lightX = vec(horizontal, 3400);
+        globals.lightY = vec(simd_cross(horizontal, sun), 970);
     }
     void draw(Cmd cmd, bool light) {
         auto pass = [MTLRenderPassDescriptor renderPassDescriptor];

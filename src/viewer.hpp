@@ -226,6 +226,8 @@ static void viewer(bool test) {
                 if (frames == 1) {
                     [controls toggleCam:nil];
                     cam.position.x += 75;
+                    controls.light.floatValue = .3f;
+                    [controls lighting:controls.light];
                 }
                 if (frames == 2) {
                     controls.light.floatValue = 1;
@@ -269,6 +271,14 @@ static void viewer(bool test) {
                 cam.position.y = max(2.f, cam.position.y);
             }
             engine.fast = !t.quality;
+            engine.setSun(t.night);
+            if (test) {
+                auto sun = engine.globals.sun;
+                if ((frames == 1 && !(sun.y > .07f && sun.y < .08f)) ||
+                    (frames == 2 && !(sun.y < 0 && sun.w == 0)) ||
+                    (frames == 4 && !(sun.y > .15f && sun.w == 1)))
+                    fail("Sun failed to follow lighting slider");
+            }
             [controls sync];
             auto drawable = [layer nextDrawable];
             if (!drawable) {

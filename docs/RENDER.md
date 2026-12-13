@@ -2,7 +2,7 @@
 
 Use the [browser demo](../portable/README.md) if you want to explore the city without compiling anything. The instructions here target the full offline Metal renderer on an Apple silicon Mac. Run commands in the repository root. The tested machine, timings and limitations are in the [production report](../REPORT.md).
 
-[Launch the live demo](https://elcronos.github.io/perth-synthetic-reality/) or [save the same HTML file](https://github.com/elcronos/perth-synthetic-reality/releases/download/v1.0.0/perth-demo.html) and double-click it to run offline. To build that file, run `python3 portable/bundle.py`. The [4K reveal](https://github.com/elcronos/perth-synthetic-reality/releases/download/v1.0.0/perth-reveal-4k.mp4) shows the higher-detail native renderer.
+[Launch the live demo](https://elcronos.github.io/perth-synthetic-reality/) or [save the same HTML file](https://github.com/elcronos/perth-synthetic-reality/releases/download/v1.0.1/perth-demo.html) and double-click it to run offline. To build that file, run `python3 portable/bundle.py`. The [4K reveal](https://github.com/elcronos/perth-synthetic-reality/releases/download/v1.0.0/perth-reveal-4k.mp4) shows the higher-detail native renderer.
 
 ## Get the scene
 

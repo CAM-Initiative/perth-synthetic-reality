@@ -169,6 +169,15 @@ float3 skyLight(float3 v,constant Frame &f,texture2d<half> sky,float blur){
     float t=asin(clamp(v.y,0.,1.));
     float2 uv=float2(.5+a/(2.*pi),.9985-t*(2./pi)*.9985);
     float3 col=float3(sky.sample(envSampler,uv,level(blur)).rgb);
+    // Inpaint the bright patch in the fixed HDR panorama as the solar disc moves away.
+    // Sample cloud colours on either side at the same altitude to keep the horizon still.
+    float offset=length(float2(a,t-.143)); // angular distance from the photographed sun
+    if(f.sun.y<.152 && offset<.12){
+        float replace=(1.-smoothstep(.055,.12,offset))*(1.-smoothstep(.135,.152,f.sun.y));
+        float3 left=float3(sky.sample(envSampler,float2(.480,uv.y),level(blur)).rgb);
+        float3 right=float3(sky.sample(envSampler,float2(.520,uv.y),level(blur)).rgb);
+        col=mix(col,mix(left,right,smoothstep(-.125,.125,a)),replace);
+    }
     float mu=saturate(dot(v,f.sun.xyz));
     float toward=pow(mu,7.);
     float horizon=exp(-t*4.6);
@@ -178,7 +187,7 @@ float3 skyLight(float3 v,constant Frame &f,texture2d<half> sky,float blur){
     // Compress the broad glow while preserving a hot, sub-degree solar core.
     float shoulder=1.+max(dot(col,float3(.23,.69,.08))-.50,0.)*.39;
     col=col/shoulder;
-    col+=float3(2.8,1.34,.54)*pow(mu,960.)+float3(35,25,14)*smoothstep(.999977,.999993,mu);
+    col+=f.sun.w*(float3(2.8,1.34,.54)*pow(mu,960.)+float3(35,25,14)*smoothstep(.999977,.999993,mu));
     float3 dusk=float3(.005,.010,.028)+float3(.043,.027,.048)*horizon+float3(.072,.038,.025)*toward*horizon;
     return mix(col,dusk,f.forward.w);
 }
@@ -196,14 +205,15 @@ float shadeAt(float3 p,float3 N,constant Frame &f,depth2d<float> sm){
     constexpr sampler pc(coord::normalized,address::clamp_to_edge,filter::linear,compare_func::greater_equal);
     float3 sc=sunCoord(p+N*.24,f);
     float2 uv=sc.xy*float2(.5,-.5)+.5;
-    if(any(abs(sc.xy)>.999))return .80;
+    if(f.sun.w==0.)return 0.;
+    if(any(abs(sc.xy)>.999))return .80*f.sun.w;
     float z=sc.z+.31/26000.;
     float s=0.;
     float2 r=float2(.73,.39)/float(sm.get_width());
     s+=sm.sample_compare(pc,uv+r,z);s+=sm.sample_compare(pc,uv-r,z);
     r=float2(-r.y,r.x);
     s+=sm.sample_compare(pc,uv+r,z);s+=sm.sample_compare(pc,uv-r,z);
-    return s*.25;
+    return s*.25*f.sun.w;
 }
 float3 diffuse(float3 c,float3 n,float3 pos,float visibility,float occlusion,bool leaves,constant Frame &f){
     float skylight=saturate(.52+.48*n.y);
@@ -428,7 +438,7 @@ kernel void grade(uint2 xy [[thread_position_in_grid]],constant Frame &f [[buffe
     c*=exposure;
     // A mild iris response when the lens turns toward the setting sun.
     float angle=saturate(dot(f.forward.xyz,f.sun.xyz));
-    c*=1.-.37*pow(angle,6.)*(1.-f.forward.w);
+    c*=1.-.37*pow(angle,6.)*(1.-f.forward.w)*f.sun.w;
     float3 graded=filmic(c);
     float luma=dot(graded,float3(.2126,.7152,.0722));
     graded=mix(float3(luma),graded,.89);

@@ -45,9 +45,9 @@ You can see that test in the [60-second film](https://github.com/elcronos/perth-
 
 1. Start at **Elizabeth Quay**. Drag to orbit and scroll to zoom. Press **Space** to pause or resume.
 2. Choose **Civic Heart** from the five viewpoints and look up at the sloping glass crown.
-3. Move the **Sunset → Night** slider and watch the windows and river reflections change.
+3. Choose **West sunset** and move the **Sunset → Night** slider. Watch the sun drop below the horizon and its reflection fade from the river.
 
-For offline use, [download the same HTML file](https://github.com/elcronos/perth-synthetic-reality/releases/download/v1.0.0/perth-demo.html) and double-click it. The WebGL viewer uses lighter geometry, mirrored water and stationary traffic. The native Mac app adds the film timeline, free flight, moving traffic and ray-traced reflections.
+For offline use, [download the same HTML file](https://github.com/elcronos/perth-synthetic-reality/releases/download/v1.0.1/perth-demo.html) and double-click it. The WebGL viewer uses lighter geometry, mirrored water and stationary traffic. The native Mac app adds the film timeline, free flight, moving traffic and ray-traced reflections.
 
 <details>
 <summary><strong>Run the web version from source on Windows, macOS or Linux</strong></summary>

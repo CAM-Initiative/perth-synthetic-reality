@@ -4,7 +4,7 @@ const common = `#version 300 es
 precision highp float;
 uniform vec3 eye, right, up, forward;
 uniform float night, time;
-const vec3 sun = vec3(-.89235,.15289,.42469);
+uniform vec3 sun;
 const vec3 civicOrigin = vec3(-355.,80.,1456.);
 vec3 shadowPos(vec3 p,bool closeup) {
     if(closeup) p-=civicOrigin;
@@ -20,22 +20,46 @@ float hash(vec2 p) {
     a+=dot(a,a.yzx+33.33);
     return fract((a.x+a.y)*a.z);
 }
-vec3 air(vec3 ray) {
+float sunlight() {
+    return smoothstep(0.,.065,sun.y);
+}
+vec3 solarTint() {
+    return mix(vec3(1.,.76,.41),vec3(1.,.34,.12),smoothstep(.08,.6,night));
+}
+vec3 solarDisk(vec3 ray) {
+    if(sun.y<=0. || ray.y<=0.) return vec3(0.);
+    float disk=1.-smoothstep(.004,.006,length(ray-sun));
+    float halo=pow(clamp(dot(ray,sun),0.,1.),24000.);
+    return solarTint()*(1.45*disk+.56*halo)*smoothstep(0.,.016,sun.y);
+}
+vec3 skyLight(vec3 ray) {
     float angle=atan(dot(ray.xz,vec2(sun.z,-sun.x)),dot(ray.xz,sun.xz));
     float latitude=asin(clamp(ray.y,0.,1.));
     vec2 uv=vec2(.5+angle/6.283185,.998-latitude*.6356);
     vec3 c=textureLod(sky,uv,0.).rgb;
+    // The panorama contains a photographed sun at 8.3°. Sample nearby cloud
+    // cover there so only the moving light can create a disk or a reflection.
+    float sunDistance=length(vec2(angle,latitude-.145));
+    if(sunDistance<.14) {
+        vec2 offset=vec2(.024,0.);
+        vec3 clouds=.5*(textureLod(sky,uv-offset,0.).rgb+textureLod(sky,uv+offset,0.).rgb);
+        c=mix(clouds,c,smoothstep(.045,.14,sunDistance));
+    }
     float mu=clamp(dot(ray,sun),0.,1.);
-    float glow=pow(mu,10.);
+    float glow=pow(mu,10.)*(1.-smoothstep(.55,1.,night));
     float edge=exp(-latitude*4.5);
+    // Night uses the cloud layer alone, before adding the sun and its halo.
+    vec3 dusk=c*vec3(.075,.107,.202)+vec3(.067,.035,.066)*edge;
     c*=mix(vec3(.71,.88,1.08),vec3(1.32,.97,.71),clamp(.65*edge+.95*glow,0.,1.));
-    c+=vec3(1.,.76,.41)*(.19*glow+.3*pow(mu,540.)+.56*pow(mu,24000.));
-    vec3 dusk=c*vec3(.11,.11,.21)+vec3(.098,.043,.077)*edge;
-    return mix(c,dusk,night);
+    vec3 col=mix(c,dusk,night);
+    return col+solarTint()*(.19*glow+.32*pow(mu,540.)*sunlight());
+}
+vec3 air(vec3 ray) {
+    return skyLight(ray)+solarDisk(ray);
 }
 vec3 horizon(vec3 dir) {
     vec3 low=normalize(vec3(dir.x,.003,dir.z));
-    return mix(air(low),mix(vec3(.79,.74,.74),vec3(.13,.13,.21),night),.44);
+    return mix(skyLight(low),mix(vec3(.79,.74,.74),vec3(.13,.13,.21),night),.44);
 }
 float outskirts(vec2 p) {
     return smoothstep(2300.,3950.,max(abs(p.x),abs(p.y)));
@@ -86,7 +110,7 @@ void main(){
     vec3 coord=.5+.5*shadowPos(p+N*(civic==1?.055:.45),civic==1);
     coord.z-=civic==1?.000035:.00014;
     float visibility=civic==1 ? texture(localShadow,coord) : texture(shadow,coord);
-    float direct=max(0.,dot(N,sun))*visibility;
+    float direct=max(0.,dot(N,sun))*visibility*sunlight();
     vec3 col=color.rgb;
     if(kind==5) col*=texture(ground,p.xz/7800.+.5).rgb;
     vec3 lit=col*(vec3(.39,.48,.62)+N.y*.14+direct*vec3(.75,.46,.24));
@@ -149,7 +173,8 @@ void main(){
     vec3 d=forward+screen.x*right/dot(right,right)+screen.y*up/dot(up,up);
     vec3 v=normalize(d);
     if(v.y>=-.002){
-        frag=vec4(mix(horizon(v),air(v),smoothstep(.0,.06,v.y)),1.);
+        vec3 skyColor=mix(horizon(v),skyLight(v),smoothstep(.0,.06,v.y));
+        frag=vec4(skyColor+solarDisk(v),1.);
         gl_FragDepth=1.;
         return;
     }
@@ -163,7 +188,7 @@ void main(){
     vec3 surface=mix(air(r),reflected.rgb,reflected.a);
     vec3 deep=mix(vec3(.055,.16,.23),vec3(.013,.028,.064),night);
     vec3 water=mix(deep,surface,.31+.62*pow(1.+v.y,4.));
-    water+=vec3(1.,.79,.5)*(1.-night)*pow(max(0.,dot(r,sun)),1750.);
+    water+=vec3(1.,.79,.5)*sunlight()*(1.-night)*pow(max(0.,dot(r,sun)),1750.);
     vec3 distant=mix(horizon(v),mix(vec3(.55,.55,.61),vec3(.07,.085,.15),night),
                      .7*smoothstep(.0,.115,-v.y));
     float blend=max(outskirts(p),smoothstep(2250.,3800.,dist));

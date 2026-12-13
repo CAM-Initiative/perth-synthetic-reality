@@ -6,7 +6,7 @@ Orbit Elizabeth Quay, look west into the sunset or switch on the city lights. Th
 
 ## Single-file demo
 
-GitHub Pages serves the same 12 MB file you can [download for offline use](https://github.com/elcronos/perth-synthetic-reality/releases/download/v1.0.0/perth-demo.html). Double-click the downloaded file in a recent browser. Its geometry, shaders, textures and credits are embedded.
+GitHub Pages serves the same 12 MB file you can [download for offline use](https://github.com/elcronos/perth-synthetic-reality/releases/download/v1.0.1/perth-demo.html). Double-click the downloaded file in a recent browser. Its geometry, shaders, textures and credits are embedded.
 
 To make your own copy with Python 3.10 or later, run `python3 portable/bundle.py` from the repository root. On Windows use `py portable/bundle.py`. Open `build/release/perth-demo.html` to check the result. For static hosting, name the generated file `index.html`. This repository publishes that file from the root of the [gh-pages branch](https://github.com/elcronos/perth-synthetic-reality/tree/gh-pages).
 
@@ -43,7 +43,7 @@ If Python is installed as `python` use that command instead. A local HTTP server
 - [export.py](export.py) takes the same baked geometry as the film. It selects triangles by size and distance from central Perth, then replaces fine tree meshes with eight-face crowns. Building outlines, land cover, shoreline and elevation come from the [geographic pipeline](../geo/README.md). Some dimensions and architectural details are estimates.
 - [viewer.js](viewer.js) decompresses the scene and uploads it to the GPU. Each vertex takes 16 bytes, down from 64 in the [native format](../FORMAT.md). The camera uses metre coordinates with east along X, elevation along Y and south along Z.
 - At the scale of the whole city, the horizontal grid measures 12.5 cm. That can swallow a narrow fin or light strip. Civic Heart keeps every original landmark triangle, stores positions relative to the podium on a 1/256 m grid and uses a second shadow map focused on the towers. Bit 4 of the material field identifies these local coordinates.
-- [shaders.js](shaders.js) projects a mirrored copy of the city below river level into an offscreen texture. A full-screen pass intersects the view ray with the water plane and distorts that reflection with moving noise. The regular city pass then draws land, buildings and trees. The time-of-day control blends lighting and illuminates procedural windows.
+- [shaders.js](shaders.js) projects a mirrored copy of the city below river level into an offscreen texture. A full-screen pass intersects the view ray with the water plane and distorts that reflection with moving noise. The regular city pass then draws land, buildings and trees. The slider lowers the sun from 8.8° above the horizon to 6° below it. The sun, its reflections and both shadow maps share one direction. Direct sunlight fades out at the horizon while the windows light up.
 - The preview uses rasterisation, lower-resolution textures, simplified scenery and stationary vehicles. Distant scenery fades into haze. Some small geometry can disappear or overlap near buildings. Use the macOS Metal version for ray-traced surfaces, moving traffic, frame-by-frame 4K export and the film's camera path.
 
 ## Rebuild the portable files

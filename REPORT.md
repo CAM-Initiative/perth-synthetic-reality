@@ -35,7 +35,7 @@ The scene is a geographic reconstruction with artist-estimated detail. The light
 
 The map spans a 15.6 km square around the city centre. The outer terrain extends approximately 28 km from the origin with coarser remote relief and repeated suburban texture. The terrain uses conditioned 30 m surface data. Fine vertical features, streets, building heights, glazing, rooflines, gardens, vegetation and traffic are partly inferred. EQ West is shown at its full proposed envelope. The project represents several development stages. Individual streets and shore edges can show interpolation or overlap errors. The local metre grid is approximate.
 
-The route compresses a multi-kilometre journey into 40 seconds. Its westward turn and climb are faster than a typical sightseeing flight. Helicopter vibration is subtle and procedural. Camera placement is for this virtual scene. The renderer uses a fixed sky with a continuous lighting blend to night. Animated clouds, measured material scans, full light transport, simulated glass thickness and street-level interiors are outside the implementation.
+The route compresses a multi-kilometre journey into 40 seconds. Its westward turn and climb are faster than a typical sightseeing flight. Helicopter vibration is subtle and procedural. Camera placement is for this virtual scene. The exported films use a fixed sky with a continuous lighting blend to night. From v1.0.1 both interactive viewers move the sun below the horizon as the lighting changes. Animated clouds, measured material scans, full light transport, simulated glass thickness and street-level interiors are outside the implementation.
 
 ## Evaluation and repeatability
 
