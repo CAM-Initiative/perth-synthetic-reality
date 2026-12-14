@@ -75,6 +75,7 @@ layout(location=2) in vec4 rgba;
 uniform int pass;
 // Drive mode: the car's vertices use 1/256 m in the car frame (car.js). car holds its
 // position and heading. tilt holds the road slope along the car and across it.
+// With mobile 2 the vertices are the road layer (road_mesh.py): metres, matte.
 uniform int mobile;
 uniform vec4 car;
 uniform vec2 tilt;
@@ -94,6 +95,7 @@ void main(){
     uv=tex/16.;
     color=rgba;
     kind=int(point.w)&15;
+    if(mobile==2){p=point.xyz;kind=0;}
     if(pass==0||pass==3){gl_Position=vec4(shadowPos(p,pass==3),1.);return;}
     vec3 v=p*vec3(1,pass==1?-1:1,1)-eye;
     float z=dot(v,forward);

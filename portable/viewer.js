@@ -2,6 +2,7 @@ import { meshVS, meshFS, planeVS, planeFS } from "./shaders.js";
 import { newCar, stepCar, speedOf, gridBlocked } from "./drive.js";
 import { drawMinimap, fromMinimap, northUp } from "./minimap.js";
 import {
+  ROAD_VERTEX,
   parseDrive,
   heightAt,
   freeSpot,
@@ -11,6 +12,7 @@ import {
   viewAngles,
 } from "./world.js";
 import { carMesh } from "./car.js";
+import { nearestRoad } from "./roads.js";
 
 const canvas = document.querySelector("canvas");
 const message = document.querySelector("output");
@@ -224,9 +226,19 @@ async function start() {
     driving = false,
     chase = null,
     pose = [0, 0, 0, 0],
-    slope = [0, 0];
+    slope = [0, 0],
+    roadLayer = null,
+    roadCount = 0;
   const wall = (px, pz) => gridBlocked(world.grid, px, pz);
   const ground = (px, pz) => heightAt(world.height, px, pz);
+  // A place for the car near a point: the left lane of the nearest road within `reach`
+  // metres, along the road. With no road data, the nearest open ground.
+  function roadSpot(px, pz, heading, reach) {
+    const road = nearestRoad(world.roads, px, pz, Math.sin(heading), Math.cos(heading));
+    if (road && road.d > reach) return null;
+    const spot = freeSpot(wall, road?.x ?? px, road?.z ?? pz);
+    return spot && [...spot, road?.heading ?? openHeading(wall, ...spot, heading)];
+  }
   function paint(map, view, north) {
     const ratio = devicePixelRatio;
     if (map.canvas.width !== Math.round(view.size * ratio)) {
@@ -283,15 +295,16 @@ async function start() {
     hint.textContent = "Map: click a street to put the car there. M or Esc to close.";
   }
   bigmap.canvas.onclick = (e) => {
-    const spot = freeSpot(
-      wall,
+    const spot = roadSpot(
       ...fromMinimap(e.offsetX, e.offsetY, northUp(car), bigmap.view),
+      car.heading,
+      250,
     );
     if (!spot) {
       hint.textContent = "No open road there. Click nearer a street.";
       return;
     }
-    car = newCar(...spot, openHeading(wall, ...spot, car.heading));
+    car = newCar(...spot);
     toggleMap(false);
     updateDrive(0, true);
   };
@@ -306,7 +319,7 @@ async function start() {
     canvas.style.cursor = driving ? "default" : "";
     dirty = true;
     if (driving) {
-      car ??= newCar(...world.start);
+      car ??= newCar(...(roadSpot(...world.start, 30) ?? world.start));
       updateDrive(0, true);
     } else hint.innerHTML = orbitHint;
   }
@@ -329,6 +342,17 @@ async function start() {
       rect: [x_left, z_top, x_left + cols * res, z_top + rows * res],
       res: (cols * res) / picture.naturalWidth,
     };
+    // The road layer: kerbs, asphalt and lane lines. draw() shows it in drive mode.
+    roadLayer = gl.createVertexArray();
+    gl.bindVertexArray(roadLayer);
+    gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
+    gl.bufferData(gl.ARRAY_BUFFER, data.roadMesh, gl.STATIC_DRAW);
+    gl.vertexAttribPointer(0, 3, gl.FLOAT, false, ROAD_VERTEX, 0);
+    gl.vertexAttribPointer(2, 4, gl.UNSIGNED_BYTE, true, ROAD_VERTEX, 12);
+    gl.enableVertexAttribArray(0);
+    gl.enableVertexAttribArray(2);
+    gl.bindVertexArray(cityMesh);
+    roadCount = data.roadMesh.byteLength / ROAD_VERTEX;
     world = data;
     driveButton.disabled = false;
   }
@@ -473,6 +497,16 @@ async function start() {
     gl.uniform1i(gl.getUniformLocation(city, "pass"), 2);
     gl.drawArrays(gl.TRIANGLES, 0, count);
     if (driving) {
+      // The road layer lies on the terrain. It does not write depth, so its layers
+      // (kerb, asphalt, paint) cover each other in the order of the buffer.
+      gl.bindVertexArray(roadLayer);
+      gl.uniform1i(gl.getUniformLocation(city, "mobile"), 2);
+      gl.depthMask(false);
+      gl.enable(gl.POLYGON_OFFSET_FILL);
+      gl.polygonOffset(-1, -1);
+      gl.drawArrays(gl.TRIANGLES, 0, roadCount);
+      gl.disable(gl.POLYGON_OFFSET_FILL);
+      gl.depthMask(true);
       gl.bindVertexArray(carVertices);
       gl.uniform1i(gl.getUniformLocation(city, "mobile"), 1);
       gl.uniform4fv(gl.getUniformLocation(city, "car"), pose);

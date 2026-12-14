@@ -1,20 +1,28 @@
 // Drive-mode data and camera maths. No WebGL here, so Node can test it (tests/js/world.test.mjs).
 
+// The bytes of one vertex of the road layer (road_mesh.py): x, y and z as float32 in
+// metres, then the colour as 4 bytes.
+export const ROAD_VERTEX = 16;
+
 // drive.gz after decompression, as collision.py writes it: a uint32 header length, a JSON
-// header, the blocked cells packed 8 to a byte and the road heights as little-endian uint16.
+// header, the blocked cells packed 8 to a byte, the road heights as little-endian uint16
+// and the vertices of the road layer. The header holds the roads for nearestRoad().
 export function parseDrive(bytes) {
   const length = new DataView(bytes.buffer, bytes.byteOffset).getUint32(0, true);
   const head = JSON.parse(new TextDecoder().decode(bytes.subarray(4, 4 + length)));
   const cells = Math.ceil(head.grid.cols * head.grid.rows / 8);
   const levels = head.height.cols * head.height.rows;
-  const at = 4 + length;
-  if (bytes.length < at + cells + levels * 2) throw new Error('Incomplete drive data.');
+  const at = 4 + length, end = at + cells + levels * 2;
+  const mesh = (head.mesh ?? 0) * ROAD_VERTEX;
+  if (bytes.length < end + mesh) throw new Error('Incomplete drive data.');
   // slice() copies, so the uint16 view starts on an even byte.
-  const data = new Uint16Array(bytes.slice(at + cells, at + cells + levels * 2).buffer);
+  const data = new Uint16Array(bytes.slice(at + cells, end).buffer);
   return {
     grid: { ...head.grid, bits: bytes.subarray(at, at + cells) },
     height: { ...head.height, data },
     start: head.start,
+    roads: head.roads ?? [],
+    roadMesh: bytes.slice(end, end + mesh).buffer,
   };
 }
 

@@ -10,7 +10,16 @@ from pathlib import Path
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "portable"))
-from collision import TERRAIN, DECK, Grid, drive_data, load, payload  # noqa: E402
+from collision import (  # noqa: E402
+    DECK,
+    ROAD_STEP,
+    TERRAIN,
+    Grid,
+    drive_data,
+    load,
+    payload,
+    road_runs,
+)
 
 ROOF = 4
 VEHICLE = 13
@@ -130,3 +139,61 @@ def test_load_decodes_the_mesh_the_way_the_vertex_shader_does(tmp_path):
     assert kind.tolist() == [5, 9]
     assert xyz[0].tolist() == [[1, 1, 2], [2, 2, 1], [-1, 0.5, 0]]
     assert xyz[1, 0].tolist() == [-354, 82, 1455]
+
+
+# Land that climbs to the east: y = 2 + x / 10. Open water from z = 30.
+HILL = (
+    np.array(
+        [[(0, 2, 0), (60, 8, 0), (60, 8, 30)], [(0, 2, 0), (60, 8, 30), (0, 2, 30)]],
+        dtype="f4",
+    ),
+    np.full(2, TERRAIN),
+)
+STREET = {"a": 3, "b": 4, "oneway": True, "w": 7.0, "p": [[5, 15], [45, 15]]}
+
+
+def test_a_road_gets_close_points_with_the_height_of_the_land():
+    (run,) = road_runs([STREET], drive_data(*scene(HILL), GRID), GRID)
+    assert (run["a"], run["b"], run["oneway"], run["w"]) == (3, 4, True, 7.0)
+    p = np.array(run["p"])
+    assert p[0, :2].tolist() == [5, 15] and p[-1, :2].tolist() == [45, 15]
+    assert np.diff(p[:, 0]).max() <= ROAD_STEP
+    assert np.abs(p[:, 2] - (2 + p[:, 0] / 10)).max() < 0.02
+
+
+def test_a_road_through_a_building_is_cut_and_the_cut_ends_have_no_node():
+    data = drive_data(*scene(HILL, slab(20, 10, 30, 20, 30.0, ROOF)), GRID)
+    first, second = road_runs([STREET], data, GRID)
+    assert (first["a"], first["b"]) == (3, -1) and (second["a"], second["b"]) == (-1, 4)
+    assert first["p"][-1][0] < 20 and second["p"][0][0] > 30
+    assert first["p"][0][:2] == [5, 15] and second["p"][-1][:2] == [45, 15]
+
+
+def test_a_road_on_open_water_is_left_out():
+    river = dict(STREET, p=[[5, 35], [45, 35]])
+    assert road_runs([river], drive_data(*scene(HILL), GRID), GRID) == []
+
+
+def test_the_payload_ends_with_the_road_mesh_and_the_header_holds_its_size():
+    data = drive_data(*scene(HILL), GRID)
+    mesh = np.arange(6, dtype="<f4")
+
+    raw = payload(data, GRID, start=(1.0, 2.0, 0.5), mesh=mesh)
+
+    (n,) = struct.unpack_from("<I", raw)
+    assert json.loads(raw[4 : 4 + n])["mesh"] == 6
+    assert raw.endswith(mesh.tobytes())
+
+
+def test_a_payload_with_no_road_mesh_has_zero_vertices():
+    raw = payload(drive_data(*scene(HILL), GRID), GRID, start=(1.0, 2.0, 0.5))
+    (n,) = struct.unpack_from("<I", raw)
+    assert json.loads(raw[4 : 4 + n])["mesh"] == 0
+
+
+def test_the_payload_header_holds_the_roads():
+    data = drive_data(*scene(HILL), GRID)
+    roads = road_runs([STREET], data, GRID)
+    raw = payload(data, GRID, start=(5.0, 5.0, 1.5), roads=roads)
+    (n,) = struct.unpack_from("<I", raw)
+    assert json.loads(raw[4 : 4 + n])["roads"] == roads

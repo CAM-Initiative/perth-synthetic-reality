@@ -1,13 +1,14 @@
 // Run with: node --test tests/js/*.test.mjs
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { parseDrive, heightAt, freeSpot, openHeading, chaseTarget, ease, viewAngles } from '../../portable/world.js';
+import { ROAD_VERTEX, parseDrive, heightAt, freeSpot, openHeading, chaseTarget, ease, viewAngles } from '../../portable/world.js';
 import { gridBlocked } from '../../portable/drive.js';
 
 // The layout that portable/collision.py writes: header length, JSON header, packed cells, heights.
-function driveFile(head, bits, heights) {
+function driveFile(head, bits, heights, mesh = new Uint8Array(0)) {
   const json = new TextEncoder().encode(JSON.stringify(head));
-  const out = new Uint8Array(4 + json.length + bits.length + heights.length * 2);
+  const out = new Uint8Array(4 + json.length + bits.length + heights.length * 2 + mesh.length);
+  out.set(mesh, out.length - mesh.length);
   const view = new DataView(out.buffer);
   view.setUint32(0, json.length, true);
   out.set(json, 4);
@@ -37,6 +38,22 @@ test('parseDrive reads the header, the packed cells and the heights', () => {
 
 test('parseDrive refuses a file that is too short for its grid', () => {
   assert.throws(() => parseDrive(driveFile(head, new Uint8Array(4), [64])), /Incomplete/);
+});
+
+test('parseDrive reads the roads and the vertices of the road layer', () => {
+  const roads = [{ a: 0, b: -1, oneway: true, w: 7, p: [[0, 0, 2], [6, 0, 2.5]] }];
+  const mesh = Uint8Array.from({ length: 2 * ROAD_VERTEX }, (_, i) => i);
+  const heights = [64, 128, 640, 0];
+  const world = parseDrive(driveFile({ ...head, roads, mesh: 2 }, new Uint8Array(4), heights, mesh));
+  assert.deepEqual(world.roads, roads);
+  assert.deepEqual([...new Uint8Array(world.roadMesh)], [...mesh]);
+  assert.throws(() => parseDrive(driveFile({ ...head, mesh: 3 }, new Uint8Array(4), heights, mesh)), /Incomplete/);
+});
+
+test('parseDrive gives no roads for a file without them', () => {
+  const world = parseDrive(driveFile(head, new Uint8Array(4), [64, 128, 640, 0]));
+  assert.deepEqual(world.roads, []);
+  assert.equal(world.roadMesh.byteLength, 0);
 });
 
 const height = { x_left: 0, z_top: 0, cols: 3, rows: 2, res: 4, scale: 64, data: Uint16Array.from([64, 128, 128, 64, 128, 640]) };
