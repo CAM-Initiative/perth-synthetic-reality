@@ -38,6 +38,16 @@ If Python is installed as `python` use that command instead. A local HTTP server
 4. Select **Swan River**, **West sunset** or **Rooftops**. Press **Play** to resume the orbit and animated ripples. The viewer starts paused when the browser requests reduced motion.
 5. Select **Civic Heart** for a closer orbit above South Perth. The Mill Point tower is on the left of the shared podium, with the shorter Mends tower to its right. Drag to inspect the rounded end, then move the light slider to see the façade at night.
 
+## Drive through the city
+
+1. Press **Drive** (or **C**). A car starts on The Esplanade, north of Elizabeth Quay, and a chase camera follows it.
+2. Steer with the arrow keys or **W A S D**. Hold **Space** for the handbrake.
+3. The car stops at buildings, at the river and at the edge of the detailed city, 2.4 km from the centre.
+4. The round map in the corner turns with the car. Press **M** for the full map, then click a street to put the car there.
+5. Press **Esc**, **Stop driving** or a viewpoint to go back to the orbit.
+
+The car physics ([drive.js](drive.js)) and the map ([minimap.js](minimap.js)) come from the mapz drive game. [collision.py](collision.py) makes `drive.gz` and `minimap.jpg` from `city.gz` and `ground.jpg`. A cell is open water where the mesh has no terrain and no bridge deck. A cell is a building where a solid surface is more than 0.6 m above the road. The parked vehicles and the trees do not stop the car. The car casts no shadow, because the shadow maps are static.
+
 ## How the scene works
 
 - [export.py](export.py) takes the same baked geometry as the film. It selects triangles by size and distance from central Perth, then replaces fine tree meshes with eight-face crowns. Building outlines, land cover, shoreline and elevation come from the [geographic pipeline](../geo/README.md). Some dimensions and architectural details are estimates.
@@ -56,6 +66,14 @@ The repository already contains `city.gz`, `ground.jpg` and `sky.jpg`. To regene
 ```
 
 On Windows use `.venv\Scripts\python.exe portable\export.py` with the same packages installed. Reload the browser after the exporter finishes. Rebuilding needs significantly more memory than viewing the scene.
+
+After a new `city.gz`, make the drive data again. The step needs only NumPy and Pillow. The tests need Node 22 and pytest.
+
+```sh
+.venv/bin/python portable/collision.py
+.venv/bin/python -m pytest tests/test_collision.py
+node --test tests/js/*.test.mjs
+```
 
 The verifier checks the packed materials, both tower elevations and the image dimensions. With `--native` it also checks that every Civic Heart triangle survived export with the original material and a maximum coordinate error of half a grid step. Omit `--native data/landmarks.bin` to test only the included browser files.
 

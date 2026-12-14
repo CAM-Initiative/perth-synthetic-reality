@@ -73,6 +73,11 @@ layout(location=0) in vec4 point;
 layout(location=1) in vec2 tex;
 layout(location=2) in vec4 rgba;
 uniform int pass;
+// Drive mode: the car's vertices use 1/256 m in the car frame (car.js). car holds its
+// position and heading. tilt holds the road slope along the car and across it.
+uniform int mobile;
+uniform vec4 car;
+uniform vec2 tilt;
 out vec3 p;
 out vec2 uv;
 out vec4 color;
@@ -81,6 +86,11 @@ flat out int civic;
 void main(){
     civic=int(point.w)>>4;
     p=civic==1 ? civicOrigin+point.xyz/256. : point.xyz/vec3(8.,64.,8.);
+    if(mobile==1){
+        vec3 q=point.xyz/256.;
+        float s=sin(car.w),c=cos(car.w);
+        p=car.xyz+vec3(q.x*c+q.z*s,q.y+dot(q.zx,tilt),q.z*c-q.x*s);
+    }
     uv=tex/16.;
     color=rgba;
     kind=int(point.w)&15;

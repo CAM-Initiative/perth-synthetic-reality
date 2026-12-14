@@ -1,4 +1,16 @@
 import { meshVS, meshFS, planeVS, planeFS } from "./shaders.js";
+import { newCar, stepCar, speedOf, gridBlocked } from "./drive.js";
+import { drawMinimap, fromMinimap, northUp } from "./minimap.js";
+import {
+  parseDrive,
+  heightAt,
+  freeSpot,
+  openHeading,
+  chaseTarget,
+  ease,
+  viewAngles,
+} from "./world.js";
+import { carMesh } from "./car.js";
 
 const canvas = document.querySelector("canvas");
 const message = document.querySelector("output");
@@ -57,10 +69,7 @@ async function image(src, unit) {
     gl.LINEAR_MIPMAP_LINEAR,
   );
 }
-async function scene() {
-  const response = await fetch("city.gz");
-  if (!response.ok)
-    throw new Error("Missing city.gz. Restore the exported city file.");
+async function gunzip(response) {
   // Static hosts can serve .gz raw or with Content-Encoding: gzip.
   let data = new Uint8Array(await response.arrayBuffer());
   if (data[0] === 31 && data[1] === 139) {
@@ -69,14 +78,27 @@ async function scene() {
       .pipeThrough(new DecompressionStream("gzip"));
     data = new Uint8Array(await new Response(stream).arrayBuffer());
   }
-  if (!data.length || data.length % 48) throw new Error("Incomplete geometry.");
+  return data;
+}
+// One vertex array for each mesh: the city, and the car of the drive mode.
+function vertices(data) {
+  const mesh = gl.createVertexArray();
+  gl.bindVertexArray(mesh);
   gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
   gl.bufferData(gl.ARRAY_BUFFER, data, gl.STATIC_DRAW);
   gl.vertexAttribPointer(0, 4, gl.SHORT, false, 16, 0);
   gl.vertexAttribPointer(1, 2, gl.SHORT, false, 16, 8);
   gl.vertexAttribPointer(2, 4, gl.UNSIGNED_BYTE, true, 16, 12);
   for (let i = 0; i < 3; i++) gl.enableVertexAttribArray(i);
-  return data.length / 16;
+  return mesh;
+}
+async function scene() {
+  const response = await fetch("city.gz");
+  if (!response.ok)
+    throw new Error("Missing city.gz. Restore the exported city file.");
+  const data = await gunzip(response);
+  if (!data.length || data.length % 48) throw new Error("Incomplete geometry.");
+  return [vertices(data), data.length / 16];
 }
 
 // Static geometry casts two shadow maps at different scales. The colour
@@ -142,11 +164,14 @@ async function start() {
     meshVS,
     "#version 300 es\nprecision highp float; void main(){}",
   );
-  const [count] = await Promise.all([
+  const [[cityMesh, count]] = await Promise.all([
     scene(),
     image("sky.jpg", 0),
     image("ground.jpg", 1),
   ]);
+  const carData = carMesh();
+  const carVertices = vertices(carData);
+  gl.bindVertexArray(cityMesh);
   gl.enable(gl.DEPTH_TEST);
   gl.depthFunc(gl.LEQUAL);
   // A tighter second shadow map resolves the individual Civic Heart balconies.
@@ -178,9 +203,150 @@ async function start() {
   pause(paused);
   play.onclick = () => pause(!paused);
   view.onchange = () => {
+    if (driving) toggleDrive();
     [x, y, z, r, yaw, pitch] = presets[view.selectedIndex];
     dirty = true;
   };
+
+  // Drive mode: the car physics (drive.js) and the map (minimap.js) come from the mapz
+  // drive game. collision.py writes the blocked cells and the road heights.
+  const hint = document.querySelector("header span");
+  const orbitHint = hint.innerHTML;
+  const driveButton = document.querySelector("#drive");
+  const minimap = { canvas: document.querySelector("#minimap"), size: 220 };
+  const bigmap = { canvas: document.querySelector("#bigmap"), open: false };
+  const DRIVE_KEYS = new Set(
+    "ArrowUp ArrowDown ArrowLeft ArrowRight KeyW KeyA KeyS KeyD Space".split(" "),
+  );
+  const keys = new Set();
+  let world = null,
+    car = null,
+    driving = false,
+    chase = null,
+    pose = [0, 0, 0, 0],
+    slope = [0, 0];
+  const wall = (px, pz) => gridBlocked(world.grid, px, pz);
+  const ground = (px, pz) => heightAt(world.height, px, pz);
+  function paint(map, view, north) {
+    const ratio = devicePixelRatio;
+    if (map.canvas.width !== Math.round(view.size * ratio)) {
+      map.canvas.width = map.canvas.height = Math.round(view.size * ratio);
+      map.canvas.style.width = map.canvas.style.height = `${view.size}px`;
+    }
+    const context = map.canvas.getContext("2d");
+    context.setTransform(ratio, 0, 0, ratio, 0, 0);
+    drawMinimap(context, minimap.image, car, view, [], north);
+  }
+  function updateDrive(dt, snap = false) {
+    const pressed = (...codes) => (codes.some((code) => keys.has(code)) ? 1 : 0);
+    stepCar(
+      car,
+      {
+        throttle: pressed("ArrowUp", "KeyW") - pressed("ArrowDown", "KeyS"),
+        steer: pressed("ArrowLeft", "KeyA") - pressed("ArrowRight", "KeyD"),
+        handbrake: keys.has("Space"),
+      },
+      dt,
+      wall,
+    );
+    // The car follows the road: its height at the centre, its slope from the wheel positions.
+    const fx = Math.sin(car.heading),
+      fz = Math.cos(car.heading);
+    const rise = (ux, uz, d) =>
+      (ground(car.x + ux * d, car.z + uz * d) -
+        ground(car.x - ux * d, car.z - uz * d)) /
+      (2 * d);
+    pose = [car.x, ground(car.x, car.z), car.z, car.heading];
+    slope = [rise(fx, fz, 1.35), rise(fz, -fx, 0.8)];
+    // The chase camera eases after the car, so turns and stops feel heavy.
+    const target = chaseTarget(car, pose[1], wall);
+    chase = snap
+      ? target
+      : {
+          eye: ease(chase.eye, target.eye, 1 - Math.exp(-4 * dt)),
+          look: ease(chase.look, target.look, 1 - Math.exp(-8 * dt)),
+        };
+    chase.eye[1] = Math.max(chase.eye[1], ground(chase.eye[0], chase.eye[2]) + 1.5);
+    hint.textContent = `${Math.round(speedOf(car) * 3.6)} km/h  ·  Arrows or WASD to drive  ·  Space for the handbrake  ·  M for the map  ·  Esc to stop`;
+    paint(minimap, minimap.view, false);
+  }
+  // The full map: north up, centred on the car. The car waits while the map is open.
+  function toggleMap(open = !bigmap.open) {
+    bigmap.open = open;
+    keys.clear();
+    bigmap.canvas.hidden = !open;
+    minimap.canvas.hidden = !driving || open;
+    if (!open) return;
+    const size = Math.round(Math.min(innerWidth, innerHeight) * 0.85);
+    bigmap.view = { ...minimap.view, size, metresPerPixel: 4 };
+    paint(bigmap, bigmap.view, true);
+    hint.textContent = "Map: click a street to put the car there. M or Esc to close.";
+  }
+  bigmap.canvas.onclick = (e) => {
+    const spot = freeSpot(
+      wall,
+      ...fromMinimap(e.offsetX, e.offsetY, northUp(car), bigmap.view),
+    );
+    if (!spot) {
+      hint.textContent = "No open road there. Click nearer a street.";
+      return;
+    }
+    car = newCar(...spot, openHeading(wall, ...spot, car.heading));
+    toggleMap(false);
+    updateDrive(0, true);
+  };
+  function toggleDrive() {
+    if (!world) return;
+    if (bigmap.open) toggleMap(false);
+    driving = !driving;
+    keys.clear();
+    driveButton.textContent = driving ? "Stop driving" : "Drive";
+    play.disabled = driving;
+    minimap.canvas.hidden = !driving;
+    canvas.style.cursor = driving ? "default" : "";
+    dirty = true;
+    if (driving) {
+      car ??= newCar(...world.start);
+      updateDrive(0, true);
+    } else hint.innerHTML = orbitHint;
+  }
+  driveButton.onclick = () => {
+    toggleDrive();
+    driveButton.blur();
+  };
+  async function loadDrive() {
+    const response = await fetch("drive.gz");
+    if (!response.ok) throw new Error("Missing drive.gz. Run collision.py.");
+    const data = parseDrive(await gunzip(response));
+    const picture = new Image();
+    picture.src = "minimap.jpg";
+    await picture.decode();
+    const { x_left, z_top, cols, rows, res } = data.grid;
+    minimap.image = picture;
+    minimap.view = {
+      size: minimap.size,
+      metresPerPixel: 2,
+      rect: [x_left, z_top, x_left + cols * res, z_top + rows * res],
+      res: (cols * res) / picture.naturalWidth,
+    };
+    world = data;
+    driveButton.disabled = false;
+  }
+  loadDrive().catch((error) => console.warn("Drive mode is off.", error));
+  window.addEventListener("keydown", (event) => {
+    const map = event.code === "KeyM" || (event.code === "Escape" && bigmap.open);
+    if (driving && map) toggleMap();
+    else if (bigmap.open) return;
+    else if (driving && DRIVE_KEYS.has(event.code)) {
+      event.preventDefault();
+      keys.add(event.code);
+    } else if (event.code === "Escape" && driving) toggleDrive();
+    else if (event.code === "KeyC" && !event.target.matches("input,select"))
+      toggleDrive();
+  });
+  window.addEventListener("keyup", (event) => keys.delete(event.code));
+  window.addEventListener("blur", () => keys.clear());
+  window.__drive = { car: () => car, world: () => world, keys, toggleDrive }; // for checks from the console
   lighting.oninput = () => {
     dirty = true;
   };
@@ -190,6 +356,7 @@ async function start() {
   window.addEventListener("keydown", (event) => {
     if (
       event.code === "Space" &&
+      !driving &&
       !event.target.matches("input,button,select")
     ) {
       event.preventDefault();
@@ -197,6 +364,7 @@ async function start() {
     }
   });
   canvas.onpointerdown = (e) => {
+    if (driving) return;
     canvas.setPointerCapture(e.pointerId);
     pointer = e;
     document.activeElement.blur();
@@ -214,13 +382,18 @@ async function start() {
   };
   canvas.onwheel = (e) => {
     e.preventDefault();
+    if (driving) return;
     r = clamp(r * Math.exp(e.deltaY * 0.001), civic() ? 94 : 550, 2100);
     dirty = true;
   };
   function frame(now) {
     const dt = Math.min(0.075, (now - previous) * 0.001);
     previous = now;
-    if (!paused) {
+    if (driving) {
+      elapsed += dt;
+      if (!bigmap.open) updateDrive(dt);
+      dirty = true;
+    } else if (!paused) {
       elapsed += dt;
       yaw += 0.037 * dt;
       dirty = true;
@@ -241,16 +414,18 @@ async function start() {
       canvas.width = width;
       canvas.height = height;
     }
-    const s = Math.sin(yaw),
+    let s = Math.sin(yaw),
       c = Math.cos(yaw);
     // Lift the arc when looking through the northern cluster of towers.
     const minimum = civic()
       ? 0.03
       : ((315 - y) / r) * clamp((0.6 - c) * 1.8, 0, 1);
     const elevation = Math.max(pitch, minimum);
-    const a = Math.sin(elevation);
-    const b = Math.cos(elevation);
-    const eye = [x + s * b * r, y + a * r, z + c * b * r];
+    let a = Math.sin(elevation);
+    let b = Math.cos(elevation);
+    let eye = [x + s * b * r, y + a * r, z + c * b * r];
+    // In drive mode the chase camera replaces the orbit.
+    if (driving) ({ s, c, a, b } = viewAngles((eye = chase.eye), chase.look));
     const fx = Math.min(2.1, (1.82 * height) / width),
       fy = (fx * width) / height;
     // Keep the panorama fixed while the sun descends from 8.8° to civil dusk.
@@ -297,6 +472,15 @@ async function start() {
     gl.useProgram(city);
     gl.uniform1i(gl.getUniformLocation(city, "pass"), 2);
     gl.drawArrays(gl.TRIANGLES, 0, count);
+    if (driving) {
+      gl.bindVertexArray(carVertices);
+      gl.uniform1i(gl.getUniformLocation(city, "mobile"), 1);
+      gl.uniform4fv(gl.getUniformLocation(city, "car"), pose);
+      gl.uniform2fv(gl.getUniformLocation(city, "tilt"), slope);
+      gl.drawArrays(gl.TRIANGLES, 0, carData.length / 8);
+      gl.uniform1i(gl.getUniformLocation(city, "mobile"), 0);
+      gl.bindVertexArray(cityMesh);
+    }
   }
   frame(performance.now());
   if (gl.getError() !== gl.NO_ERROR)
