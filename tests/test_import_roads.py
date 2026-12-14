@@ -41,5 +41,6 @@ def test_convert_keeps_the_near_roads_with_their_nodes_width_and_direction():
 
     (edge,) = roads["edges"]
     assert (edge["a"], edge["b"], edge["oneway"], edge["w"]) == (1, 2, True, 7.0)
+    assert edge["speed"] == 14
     assert edge["p"] == [[472.5, -554.45], [522.5, -554.45]]
     assert "OpenStreetMap" in roads["source"]

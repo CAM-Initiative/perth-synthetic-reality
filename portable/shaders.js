@@ -72,30 +72,37 @@ export const meshVS =
 layout(location=0) in vec4 point;
 layout(location=1) in vec2 tex;
 layout(location=2) in vec4 rgba;
+// Drive mode, mobile 1: the vertices of a car use 1/256 m in the car frame (car.js).
+// Each instance has the position and the heading of its car (place), the road slope
+// along the car and across it (tilt) and its paint colour.
+layout(location=3) in vec4 place;
+layout(location=4) in vec2 tilt;
+layout(location=5) in vec3 paint;
 uniform int pass;
-// Drive mode: the car's vertices use 1/256 m in the car frame (car.js). car holds its
-// position and heading. tilt holds the road slope along the car and across it.
 // With mobile 2 the vertices are the road layer (road_mesh.py): metres, matte.
 uniform int mobile;
-uniform vec4 car;
-uniform vec2 tilt;
+// With hide 1 the vertices with bit 5 of the material field are not drawn: the
+// stationary vehicles of the city, which the drive mode replaces with whole cars.
+uniform int hide;
 out vec3 p;
 out vec2 uv;
 out vec4 color;
 flat out int kind;
 flat out int civic;
 void main(){
-    civic=int(point.w)>>4;
+    civic=(int(point.w)>>4)&1;
     p=civic==1 ? civicOrigin+point.xyz/256. : point.xyz/vec3(8.,64.,8.);
-    if(mobile==1){
-        vec3 q=point.xyz/256.;
-        float s=sin(car.w),c=cos(car.w);
-        p=car.xyz+vec3(q.x*c+q.z*s,q.y+dot(q.zx,tilt),q.z*c-q.x*s);
-    }
     uv=tex/16.;
     color=rgba;
     kind=int(point.w)&15;
+    if(mobile==1){
+        vec3 q=point.xyz/256.;
+        float s=sin(place.w),c=cos(place.w);
+        p=place.xyz+vec3(q.x*c+q.z*s,q.y+dot(q.zx,tilt),q.z*c-q.x*s);
+        if(kind==13) color.rgb=paint;
+    }
     if(mobile==2){p=point.xyz;kind=0;}
+    if(hide==1&&mobile==0&&(int(point.w)&32)!=0){gl_Position=vec4(2.,2.,2.,1.);return;}
     if(pass==0||pass==3){gl_Position=vec4(shadowPos(p,pass==3),1.);return;}
     vec3 v=p*vec3(1,pass==1?-1:1,1)-eye;
     float z=dot(v,forward);

@@ -149,12 +149,20 @@ HILL = (
     ),
     np.full(2, TERRAIN),
 )
-STREET = {"a": 3, "b": 4, "oneway": True, "w": 7.0, "p": [[5, 15], [45, 15]]}
+STREET = {
+    "a": 3,
+    "b": 4,
+    "oneway": True,
+    "speed": 13.4,
+    "w": 7.0,
+    "p": [[5, 15], [45, 15]],
+}
 
 
 def test_a_road_gets_close_points_with_the_height_of_the_land():
     (run,) = road_runs([STREET], drive_data(*scene(HILL), GRID), GRID)
     assert (run["a"], run["b"], run["oneway"], run["w"]) == (3, 4, True, 7.0)
+    assert run["speed"] == 13.4
     p = np.array(run["p"])
     assert p[0, :2].tolist() == [5, 15] and p[-1, :2].tolist() == [45, 15]
     assert np.diff(p[:, 0]).max() <= ROAD_STEP
@@ -188,7 +196,28 @@ def test_the_payload_ends_with_the_road_mesh_and_the_header_holds_its_size():
 def test_a_payload_with_no_road_mesh_has_zero_vertices():
     raw = payload(drive_data(*scene(HILL), GRID), GRID, start=(1.0, 2.0, 0.5))
     (n,) = struct.unpack_from("<I", raw)
-    assert json.loads(raw[4 : 4 + n])["mesh"] == 0
+    head = json.loads(raw[4 : 4 + n])
+    assert (head["mesh"], head["hidden"], head["parked"]) == (0, 0, [])
+
+
+def test_the_payload_holds_the_parked_cars_and_ends_with_the_hidden_triangles():
+    data = drive_data(*scene(HILL), GRID)
+    mesh = np.arange(6, dtype="<f4")
+    hidden = np.array([1, 0, 0, 1, 0, 0, 0, 0, 1], dtype=bool)  # one bit for a triangle
+
+    raw = payload(
+        data,
+        GRID,
+        start=(1.0, 2.0, 0.5),
+        mesh=mesh,
+        hidden=hidden,
+        parked=[[3, 4, 0.5]],
+    )
+
+    (n,) = struct.unpack_from("<I", raw)
+    head = json.loads(raw[4 : 4 + n])
+    assert head["hidden"] == 9 and head["parked"] == [[3, 4, 0.5]]
+    assert raw.endswith(mesh.tobytes() + bytes([0b10010000, 0b10000000]))
 
 
 def test_the_payload_header_holds_the_roads():

@@ -16,6 +16,7 @@ from pathlib import Path
 import numpy as np
 
 from road_mesh import road_mesh
+from vehicles import parked_cars, vehicle_parts
 
 HERE = Path(__file__).resolve().parent
 TERRAIN, DECK = 5, 8  # FORMAT.md: land-cover atlas, bridge asphalt
@@ -228,6 +229,7 @@ def road_runs(edges, data, grid):
                     "a": edge["a"] if first == 0 else -1,
                     "b": edge["b"] if stop == len(points) else -1,
                     "oneway": edge["oneway"],
+                    "speed": edge["speed"],
                     "w": edge["w"],
                     "p": xzy.tolist(),
                 }
@@ -235,11 +237,12 @@ def road_runs(edges, data, grid):
     return runs
 
 
-def payload(data, grid, start, roads=(), mesh=()):
+def payload(data, grid, start, roads=(), mesh=(), hidden=(), parked=()):
     """A uint32 header length, a JSON header, the cells packed 8 to a byte (row by row,
-    most significant bit first), the heights as little-endian uint16 and the vertices of
-    the road layer (road_mesh.py). The header holds the grids, the start, the roads and
-    the number of vertices."""
+    most significant bit first), the heights as little-endian uint16, the vertices of
+    the road layer (road_mesh.py) and one bit for each triangle of city.gz: 1 for a
+    triangle that the drive mode hides (vehicles.py). The header holds the grids, the
+    start, the roads, the parked cars, the number of vertices and the number of bits."""
     cells = {
         "x_left": grid.x_left,
         "z_top": grid.z_top,
@@ -258,6 +261,8 @@ def payload(data, grid, start, roads=(), mesh=()):
             "start": list(start),
             "roads": list(roads),
             "mesh": len(mesh),
+            "hidden": len(hidden),
+            "parked": [list(car) for car in parked],
         },
         separators=(",", ":"),
     ).encode()
@@ -271,6 +276,7 @@ def payload(data, grid, start, roads=(), mesh=()):
         + packed
         + levels
         + np.asarray(mesh).tobytes()
+        + np.packbits(np.asarray(hidden, dtype=bool)).tobytes()
     )
 
 
@@ -324,7 +330,8 @@ def map_image(data, grid, atlas, roads=()):
 def build():
     from PIL import Image
 
-    data = drive_data(*load(HERE / "city.gz"), CITY)
+    xyz, kind = load(HERE / "city.gz")
+    data = drive_data(xyz, kind, CITY)
     col = int((START[0] - CITY.x_left) / CITY.res)
     row = int((START[1] - CITY.z_top) / CITY.res)
     if data["blocked"][row - 3 : row + 4, col - 3 : col + 4].any():
@@ -335,13 +342,23 @@ def build():
     mesh = road_mesh(
         roads, lambda points: surface_height(data["surface"], CITY, points)
     )
+
+    def free(points):
+        col = np.floor((points[:, 0] - CITY.x_left) / CITY.res).astype(int)
+        row = np.floor((points[:, 1] - CITY.z_top) / CITY.res).astype(int)
+        inside = (col >= 0) & (col < CITY.cols) & (row >= 0) & (row < CITY.rows)
+        inside[inside] = ~data["blocked"][row[inside], col[inside]]
+        return inside
+
+    hidden = vehicle_parts(xyz, kind)
+    parked = parked_cars(xyz, kind, roads, free).round(2).tolist()
     with (
         (HERE / "drive.gz").open("wb") as raw,
         gzip.GzipFile(
             filename="", fileobj=raw, mode="wb", mtime=0, compresslevel=9
         ) as stream,
     ):
-        stream.write(payload(data, CITY, START, roads, mesh))
+        stream.write(payload(data, CITY, START, roads, mesh, hidden, parked))
     with Image.open(HERE / "ground.jpg") as atlas:
         map_image(data, CITY, atlas, roads).save(HERE / "minimap.jpg", quality=82)
     free = 1 - data["blocked"].mean()
@@ -350,6 +367,7 @@ def build():
     )
     print(f"{len(roads):,} road runs from {len(edges):,} edges, {metres / 1000:.1f} km")
     print(f"{len(mesh):,} vertices in the road layer, {mesh.nbytes:,} bytes")
+    print(f"{hidden.sum():,} vehicle triangles to hide, {len(parked):,} parked cars")
     print(
         f"drive.gz {(HERE / 'drive.gz').stat().st_size:,} bytes, {free:.0%} of the cells are free"
     )

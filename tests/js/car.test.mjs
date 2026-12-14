@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { carMesh, CAR_UNIT } from '../../portable/car.js';
+import { carMesh, placeCar, CAR_INSTANCE, CAR_UNIT, PAINTS } from '../../portable/car.js';
 
 // The viewer's vertex: int16 x, y, z, material, u, v and four colour bytes (16 bytes).
 const mesh = carMesh();
@@ -33,4 +33,36 @@ test('the front is +z: white lamps at the front and red lamps at the rear', () =
   assert.ok(headlamps.length > 0 && headlamps.every(v => v.z > 2 && v.rgb[2] > 200), 'white at the front');
   const red = coloured.filter(v => v.rgb[0] > 150 && v.rgb[1] < 40 && v.rgb[2] < 40);
   assert.ok(red.length > 0 && red.every(v => v.z < -2), 'red at the rear');
+});
+
+test('the body is vehicle paint, so the viewer can give each car its own colour', () => {
+  const paint = vertices.filter(v => v.kind === 13);
+  assert.ok(paint.length >= 30, `${paint.length} paint vertices`);
+  assert.ok(paint.every(v => v.y >= 0.25), 'no paint on the road');
+});
+
+test('the car has dark bumpers at the front and at the rear, and a hub on each wheel', () => {
+  const coloured = vertices.map((v, i) => ({ ...v, rgb: rgb(i) }));
+  const dark = coloured.filter(v => v.kind === 0 && Math.max(...v.rgb) < 50 && v.y > 0.2 && v.y < 0.65);
+  assert.ok(dark.some(v => v.z > 2.1) && dark.some(v => v.z < -2.1), 'bumpers past the body');
+  const hubs = coloured.filter(v => v.kind === 9);          // material 9 is bright metal
+  const corners = new Set(hubs.map(v => `${Math.sign(v.x)},${Math.sign(v.z)}`));
+  assert.equal(corners.size, 4);
+  assert.ok(hubs.every(v => Math.abs(v.x) > 0.9 && v.y > 0.1 && v.y < 0.6));
+});
+
+test('placeCar writes the place, the slope and the paint of a car', () => {
+  const out = new Float32Array(2 * CAR_INSTANCE);
+  const ground = (x, z) => 5 + 0.1 * z;                      // the land climbs to the south
+  placeCar(out, 1, { x: 10, z: 20, heading: 0 }, ground, [0.5, 0.25, 1]);
+  assert.ok(out.subarray(0, CAR_INSTANCE).every(v => v === 0));
+  const want = [10, 7, 20, 0, 0.1, 0, 0.5, 0.25, 1];         // heading 0 faces +z: up the slope
+  out.subarray(CAR_INSTANCE).forEach((v, i) => assert.ok(Math.abs(v - want[i]) < 1e-5, `${i}: ${v}`));
+  placeCar(out, 0, { x: 10, z: 20, heading: Math.PI / 2 }, ground, PAINTS[0]);
+  assert.ok(Math.abs(out[4]) < 1e-5 && Math.abs(out[5] + 0.1) < 1e-5, `slope ${out[4]}, ${out[5]}`);
+});
+
+test('there are some paint colours for the traffic, each a red, green and blue from 0 to 1', () => {
+  assert.ok(PAINTS.length >= 6);
+  assert.ok(PAINTS.every(p => p.length === 3 && p.every(c => c >= 0 && c <= 1)));
 });

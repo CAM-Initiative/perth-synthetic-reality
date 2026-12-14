@@ -15,13 +15,20 @@ def read(name):
 
 def bundle():
     page = read("index.html")
-    # Put every module that viewer.js imports in front of it. These modules import nothing.
+    # Put every module that viewer.js imports in front of it. One of these modules can
+    # import only from the others.
     imports = re.compile(r'^import\s*\{[^}]*\}\s*from\s*"\./([\w.]+)";\n', re.M)
     code = read("viewer.js")
     modules = imports.findall(code)
     code = imports.sub("", code)
-    shaders = "\n".join(read(name) for name in modules)
-    if "shaders.js" not in modules or re.search(r"^import\b", shaders + code, re.M):
+    sources = [read(name) for name in modules]
+    inner = {name for source in sources for name in imports.findall(source)}
+    shaders = "\n".join(imports.sub("", source) for source in sources)
+    if (
+        "shaders.js" not in modules
+        or not inner <= set(modules)
+        or re.search(r"^import\b", shaders + code, re.M)
+    ):
         raise ValueError("Check the viewer module imports before bundling")
     for name, mime in [
         ("city.gz", "application/octet-stream"),

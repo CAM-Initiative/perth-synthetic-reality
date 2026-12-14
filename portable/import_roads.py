@@ -35,7 +35,8 @@ def to_scene(points, to_grid):
 
 def convert(graph, to_grid):
     """Keep the edges that come within REACH of the city centre. Each edge keeps its end
-    nodes (a, b), its points (p), its one-way flag and its carriageway width (w)."""
+    nodes (a, b), its points (p), its one-way flag, its speed in m/s and its carriageway
+    width (w)."""
     edges = []
     for edge in graph["edges"]:
         p = to_scene(np.array(edge["p"], dtype="f8"), to_grid)
@@ -46,6 +47,7 @@ def convert(graph, to_grid):
                 "a": edge["a"],
                 "b": edge["b"],
                 "oneway": edge["oneway"],
+                "speed": edge["speed"],
                 "w": edge["w"],
                 "p": p.round(2).tolist(),
             }

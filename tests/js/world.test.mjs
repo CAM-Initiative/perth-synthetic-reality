@@ -1,7 +1,7 @@
 // Run with: node --test tests/js/*.test.mjs
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { ROAD_VERTEX, parseDrive, heightAt, freeSpot, openHeading, chaseTarget, ease, viewAngles } from '../../portable/world.js';
+import { HIDDEN, ROAD_VERTEX, hiddenTriangles, parseDrive, heightAt, freeSpot, openHeading, chaseTarget, ease, viewAngles } from '../../portable/world.js';
 import { gridBlocked } from '../../portable/drive.js';
 
 // The layout that portable/collision.py writes: header length, JSON header, packed cells, heights.
@@ -54,6 +54,26 @@ test('parseDrive gives no roads for a file without them', () => {
   const world = parseDrive(driveFile(head, new Uint8Array(4), [64, 128, 640, 0]));
   assert.deepEqual(world.roads, []);
   assert.equal(world.roadMesh.byteLength, 0);
+  assert.deepEqual([world.parked, world.hidden.length], [[], 0]);
+});
+
+test('parseDrive reads the parked cars and the bits of the hidden triangles', () => {
+  const mesh = new Uint8Array(ROAD_VERTEX), bits = Uint8Array.from([0b10010000, 0b10000000]);
+  const tail = Uint8Array.from([...mesh, ...bits]);
+  const extra = { mesh: 1, hidden: 9, parked: [[3, 4, 0.5]] };
+  const world = parseDrive(driveFile({ ...head, ...extra }, new Uint8Array(4), [64, 128, 640, 0], tail));
+  assert.deepEqual(world.parked, [[3, 4, 0.5]]);
+  assert.deepEqual([...world.hidden], [...bits]);
+  assert.throws(() => parseDrive(driveFile({ ...head, ...extra }, new Uint8Array(4), [64, 128, 640, 0], mesh)), /Incomplete/);
+});
+
+test('hiddenTriangles sets a flag in the material of each vertex of a hidden triangle', () => {
+  const vertices = new Int16Array(3 * 3 * 8).fill(7);       // three triangles, 8 int16 for a vertex
+  vertices[3] = 16 | 13;                                    // triangle 0, vertex 0: Civic Heart paint
+  hiddenTriangles(vertices, Uint8Array.from([0b10100000]), 3);
+  assert.deepEqual([vertices[3], vertices[11], vertices[19]], [HIDDEN | 16 | 13, HIDDEN | 7, HIDDEN | 7]);
+  assert.deepEqual([vertices[27], vertices[51]], [7, HIDDEN | 7]);
+  assert.equal(vertices[2], 7);                             // the positions do not change
 });
 
 const height = { x_left: 0, z_top: 0, cols: 3, rows: 2, res: 4, scale: 64, data: Uint16Array.from([64, 128, 128, 64, 128, 640]) };

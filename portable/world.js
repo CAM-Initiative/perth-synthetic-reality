@@ -5,16 +5,17 @@
 export const ROAD_VERTEX = 16;
 
 // drive.gz after decompression, as collision.py writes it: a uint32 header length, a JSON
-// header, the blocked cells packed 8 to a byte, the road heights as little-endian uint16
-// and the vertices of the road layer. The header holds the roads for nearestRoad().
+// header, the blocked cells packed 8 to a byte, the road heights as little-endian uint16,
+// the vertices of the road layer and one bit for each triangle of city.gz that the drive
+// mode hides. The header holds the roads and the parked cars.
 export function parseDrive(bytes) {
   const length = new DataView(bytes.buffer, bytes.byteOffset).getUint32(0, true);
   const head = JSON.parse(new TextDecoder().decode(bytes.subarray(4, 4 + length)));
   const cells = Math.ceil(head.grid.cols * head.grid.rows / 8);
   const levels = head.height.cols * head.height.rows;
   const at = 4 + length, end = at + cells + levels * 2;
-  const mesh = (head.mesh ?? 0) * ROAD_VERTEX;
-  if (bytes.length < end + mesh) throw new Error('Incomplete drive data.');
+  const mesh = (head.mesh ?? 0) * ROAD_VERTEX, hidden = Math.ceil((head.hidden ?? 0) / 8);
+  if (bytes.length < end + mesh + hidden) throw new Error('Incomplete drive data.');
   // slice() copies, so the uint16 view starts on an even byte.
   const data = new Uint16Array(bytes.slice(at + cells, end).buffer);
   return {
@@ -23,7 +24,23 @@ export function parseDrive(bytes) {
     start: head.start,
     roads: head.roads ?? [],
     roadMesh: bytes.slice(end, end + mesh).buffer,
+    parked: head.parked ?? [],
+    hidden: bytes.subarray(end + mesh, end + mesh + hidden),
+    hiddenCount: head.hidden ?? 0,
   };
+}
+
+// The bit in the material field of a vertex that the drive mode hides (shaders.js).
+export const HIDDEN = 32;
+
+// Set the HIDDEN bit for each vertex of the triangles that `bits` marks (one bit for a
+// triangle of city.gz, most significant bit first). vertices: 8 int16 for a vertex, the
+// material is the fourth.
+export function hiddenTriangles(vertices, bits, count) {
+  for (let t = 0; t < count; t++) {
+    if (!((bits[t >> 3] >> (7 - (t & 7))) & 1)) continue;
+    for (let v = 0; v < 3; v++) vertices[(t * 3 + v) * 8 + 3] |= HIDDEN;
+  }
 }
 
 // Road height in metres at a scene point: a blend of the four nearest height cells.

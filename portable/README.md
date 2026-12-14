@@ -42,11 +42,13 @@ If Python is installed as `python` use that command instead. A local HTTP server
 
 1. Press **Drive** (or **C**). A car starts in the left lane of The Esplanade, north of Elizabeth Quay, and a chase camera follows it.
 2. Steer with the arrow keys or **W A S D**. Hold **Space** for the handbrake.
-3. The car stops at buildings, at the river and at the edge of the detailed city, 2.4 km from the centre.
+3. The car stops at buildings, at the river, at other moving cars and at the edge of the detailed city, 2.4 km from the centre.
 4. The round map in the corner turns with the car. Press **M** for the full map, then click near a street. The car goes to a lane of the nearest road.
 5. Press **Esc**, **Stop driving** or a viewpoint to go back to the orbit.
 
-The car physics ([drive.js](drive.js)), the map ([minimap.js](minimap.js)) and the road start ([roads.js](roads.js)) come from the mapz drive game. [collision.py](collision.py) makes `drive.gz` and `minimap.jpg` from `city.gz`, `ground.jpg` and `roads.json`. A cell is open water where the mesh has no terrain and no bridge deck. A cell is a building where a solid surface is more than 0.6 m above the road. The parked vehicles and the trees do not stop the car. The car casts no shadow, because the shadow maps are static.
+The car physics ([drive.js](drive.js)), the map ([minimap.js](minimap.js)) and the road start ([roads.js](roads.js)) come from the mapz drive game. [collision.py](collision.py) makes `drive.gz` and `minimap.jpg` from `city.gz`, `ground.jpg` and `roads.json`. A cell is open water where the mesh has no terrain and no bridge deck. A cell is a building where a solid surface is more than 0.6 m above the road. The parked cars and the trees do not stop the car. The car casts no shadow, because the shadow maps are static.
+
+In drive mode 160 cars drive on the roads near the player. They keep to the left, follow the car ahead, brake for the player and go round it when it stops. The traffic ([traffic.js](traffic.js)) comes from the mapz drive game too. The portable export drops small triangles, so each stationary vehicle of the city mesh is only some fragments. [vehicles.py](vehicles.py) finds these fragments, and the drive mode hides them. A whole parked car ([car.js](car.js)) stands in the place of each vehicle that is not on a road. The orbit views do not change. At a tunnel mouth, where a road is cut, a car turns round.
 
 In drive mode the roads show asphalt, kerbs and lane lines. `roads.json` holds the road centre lines of the mapz Perth scene, which come from OpenStreetMap ways. It has no service roads and no pedestrian streets. [collision.py](collision.py) cuts a road where its centre line is blocked, for example at a tunnel. [road_mesh.py](road_mesh.py) makes the road layer 8 cm above the terrain, and the layer is a part of `drive.gz`. The road widths and the lane lines are estimates from the road class. They are not from a survey.
 
@@ -73,7 +75,7 @@ After a new `city.gz`, make the drive data again. The step needs only NumPy and 
 
 ```sh
 .venv/bin/python portable/collision.py
-.venv/bin/python -m pytest tests/test_collision.py tests/test_road_mesh.py tests/test_import_roads.py
+.venv/bin/python -m pytest tests
 node --test tests/js/*.test.mjs
 ```
 

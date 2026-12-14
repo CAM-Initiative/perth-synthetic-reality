@@ -4,7 +4,7 @@
 // The distance from the centre line to the lane of the car, to the left of travel.
 // road_mesh.py paints a line between lanes of about 3.5 m, so the car goes between the
 // lines: the kerb lane of a two-way road, the lane left of the middle of a one-way road.
-function laneOffset(road) {
+export function laneOffset(road) {
   const lanes = Math.max(1, Math.round(road.w / 3.5)), width = road.w / lanes;
   if (lanes < 2) return road.oneway ? 0 : road.w / 4;
   return road.oneway ? (lanes % 2 ? 0 : width / 2) : (road.w - width) / 2;
