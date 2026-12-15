@@ -1,5 +1,5 @@
 // Perth | native Metal renderer and interactive flight viewer
-#import <Foundation/Foundation.h>
+#import <AppKit/AppKit.h>
 #import <Metal/Metal.h>
 #import <QuartzCore/CAMetalLayer.h>
 #include <SDL.h>
@@ -14,6 +14,12 @@
 #include <future>
 #include <sstream>
 #include "camera.hpp"
+#include "drive.hpp"
+#include "drive_signs.hpp"
+#include "motor_interior.hpp"
+#include "motor_world.hpp"
+#include "motor_streets.hpp"
+#include <CommonCrypto/CommonDigest.h>
 namespace fs = std::filesystem;
 using namespace std;
 using Clock = chrono::steady_clock;
@@ -24,18 +30,17 @@ using Pipeline = id<MTLRenderPipelineState>;
 struct Uniforms {
     F4 eye, right, up, forward, sun, lightX, lightY, viewport, settings;
     F4 wake[64];
+    F4 driveInfo, cars[24];
+    F4 driver, controls, instruments, lamps[12];
+    static_assert(drive::count <= 24);
 };
 struct Mesh {
     Buffer vertices, instances;
     int count, copies;
 };
 static auto startTime = Clock::now();
-static double seconds() {
-    return chrono::duration<double>(Clock::now() - startTime).count();
-}
-static F4 vec(V v, float w = 0) {
-    return {v.x, v.y, v.z, w};
-}
+static double seconds() { return chrono::duration<double>(Clock::now() - startTime).count(); }
+static F4 vec(V v, float w = 0) { return {v.x, v.y, v.z, w}; }
 static void fail(const string &msg) {
     cerr << msg << "\n";
     exit(1);
@@ -50,9 +55,53 @@ static NSData *readFile(string file) {
         fail("Can't read " + file);
     return data;
 }
+// Older releases have visitor models interleaved with the landmark triangles.
+// Only apply the removal manifest to the exact v1 geometry that produced it.
+static size_t cleanLandmarks(char *bytes, size_t size) {
+    if (size != 185467968)
+        return size;
+    auto digest = [&](size_t n) {
+        unsigned char sha[CC_SHA256_DIGEST_LENGTH];
+        CC_SHA256(bytes, CC_LONG(n), sha);
+        ostringstream out;
+        out << hex << setfill('0');
+        for (unsigned x : sha)
+            out << setw(2) << x;
+        return out.str();
+    };
+    if (digest(size) != "5e34b6cb949b00a07cc9b0ca63cd17afbfd542a433ebbfc477c2de7210a12bff")
+        return size;
+    ifstream ranges("landmarks/v1-visitors.txt");
+    size_t start, end, src = 0, dst = 0;
+    while (ranges >> start >> end) {
+        if (start < src || end <= start || end > size / 192)
+            fail("Invalid landmark manifest");
+        memmove(bytes + dst * 192, bytes + src * 192, (start - src) * 192);
+        dst += start - src;
+        src = end;
+    }
+    memmove(bytes + dst * 192, bytes + src * 192, size - src * 192);
+    size -= (src - dst) * 192;
+    if (digest(size) != "faa747a4cee4869a60fb86f0ecbe6df9aabc94ac78da25dd29bfb797a929f167")
+        fail("Missing or invalid landmarks/v1-visitors.txt");
+    return size;
+}
 struct Engine {
     int width, height, shadowSize;
-    bool fast;
+    bool fast, driving;
+    motor::World *world;
+    Tex rear, rearBase, rearDepth, rearNormal;
+    Mesh trim;
+    vector<Mesh> fleet, parkedFleet;
+    vector<F4> lights;
+    vector<Mesh> vegetation;
+    struct Bounds {
+        V centre, radius;
+    };
+    static constexpr size_t batchVertices = 3 * 512;
+    vector<Bounds> cityBatches;
+    int treeBegin = 0;
+    static constexpr int mirrorWidth = 400, mirrorHeight = 112;
     id<MTLDevice> dev;
     id<MTLCommandQueue> queue;
     id<MTLLibrary> library;
@@ -60,7 +109,7 @@ struct Engine {
     id<MTLAccelerationStructure> city;
     Pipeline surface, shadowPipe;
     id<MTLComputePipelineState> shade, finish, bloom;
-    Tex base, normal, depth, sunDepth, sky, ground, hdr, glow, out;
+    Tex base, normal, depth, sunDepth, sky, ground, cover, hdr, glow, out, cabin;
     vector<Mesh> meshes;
     Uniforms globals = {};
     size_t staticVertexCount = 0, totalTriangles = 0;
@@ -99,6 +148,29 @@ struct Engine {
         return result;
     }
     void loadTextures() {
+        if (!driving || world) {
+            // Keep the optional foreground sampler bound for the aerial pipeline.
+            cabin = texture(1, 1, MTLPixelFormatRGBA8Unorm, MTLTextureUsageShaderRead);
+        } else {
+            NSBitmapImageRep *image = [NSBitmapImageRep imageRepWithData:readFile("src/drive-interior.png")];
+            if (!image)
+                fail("Could not decode interior");
+            int w = int(image.pixelsWide), h = int(image.pixelsHigh);
+            vector<unsigned char> bytes(w * h * 4);
+            auto space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+            auto ctx =
+                CGBitmapContextCreate(bytes.data(), w, h, 8, w * 4, space, kCGImageAlphaPremultipliedLast);
+            if (!ctx)
+                fail("Could not allocate cabin image context");
+            CGContextDrawImage(ctx, CGRectMake(0, 0, w, h), image.CGImage);
+            CGContextRelease(ctx);
+            CGColorSpaceRelease(space);
+            cabin = texture(w, h, MTLPixelFormatRGBA8Unorm, MTLTextureUsageShaderRead, false, true);
+            [cabin replaceRegion:MTLRegionMake2D(0, 0, w, h)
+                     mipmapLevel:0
+                       withBytes:bytes.data()
+                     bytesPerRow:4 * w];
+        }
         auto data = readFile("data/sky.rgba16");
         sky = texture(8192, 2051, MTLPixelFormatRGBA16Float, MTLTextureUsageShaderRead, true, true);
         if (data.length != 8192 * 2051 * 8)
@@ -137,9 +209,7 @@ struct Engine {
     }
     Buffer readBuffer(string path) {
         NSData *bytes = readFile(path);
-        return [dev newBufferWithBytes:bytes.bytes
-                                length:bytes.length
-                               options:MTLResourceStorageModeShared];
+        return [dev newBufferWithBytes:bytes.bytes length:bytes.length options:MTLResourceStorageModeShared];
     }
     void loadGeometry() {
         F4 identity[] = {{0, 0, 0, 1}, {0, 1, 1, 1}};
@@ -155,6 +225,38 @@ struct Engine {
         }
         if (staticVertexCount == 0)
             fail("Missing scene geometry");
+        motor::Streets detail;
+        int side = world ? motor::Streets::resolution : 1;
+        cover = texture(side, side, MTLPixelFormatR8Unorm, MTLTextureUsageShaderRead, false, true);
+        if (world) {
+            NSData *mask = motor::Streets::unzip("geo/street-cover.gz", side * side);
+            detail.mask = mask;
+            if (mask.length != side * side)
+                fail("Invalid street cover size");
+            [cover replaceRegion:MTLRegionMake2D(0, 0, side, side)
+                     mipmapLevel:0
+                       withBytes:mask.bytes
+                     bytesPerRow:side];
+            world->filterParking((const uint8_t *)mask.bytes);
+        }
+        vector<float> street;
+        if (driving) {
+            street = drive::street();
+            if (world)
+                world->openJunctions(street);
+            auto clear = [&](V p) {
+                return !world || (!world->onRoad(p.x, p.z, .12f) && !world->blocked(p.x, p.z));
+            };
+            drive::furniture(street, clear);
+            driveSigns(street, clear);
+            if (world) {
+                detail.load(*world, street);
+                lights = std::move(detail.lights);
+                auto roads = world->roadMesh();
+                street.insert(street.end(), roads.begin(), roads.end());
+            }
+            staticVertexCount += street.size() / 16;
+        }
         auto all = [dev newBufferWithLength:staticVertexCount * 64 options:MTLResourceStorageModeShared];
         size_t cursor = 0;
         for (auto &path : files) {
@@ -163,20 +265,157 @@ struct Engine {
                 fail("Invalid mesh " + path);
             if (!ifstream(path, ios::binary).read((char *)all.contents + cursor, n))
                 fail("Mesh read failed");
+            auto bytes = (char *)all.contents + cursor;
+            if (path == "data/landmarks.bin")
+                n = cleanLandmarks(bytes, n);
+            if (world && path == "data/geo.bin") {
+                world->fitBridge((float *)bytes, n / 64);
+                n = motor::Streets::removeReplacedBlocks((float *)bytes, n);
+            }
             cout << path << " " << n / 192 << " triangles\n";
             cursor += n;
         }
+        if (driving) {
+            memcpy((char *)all.contents + cursor, street.data(), street.size() * sizeof(float));
+        }
+        staticVertexCount = cursor / 64 + street.size() / 16;
         meshes.push_back({all, one, int(staticVertexCount), 1});
+        if (world) {
+            auto p = static_cast<const F4 *>(all.contents);
+            for (size_t start = 0; start < staticVertexCount; start += batchVertices) {
+                V lo = p[4 * start].xyz, hi = lo;
+                for (size_t v = start + 1; v < min(staticVertexCount, start + batchVertices); ++v) {
+                    lo = simd_min(lo, p[v * 4].xyz);
+                    hi = simd_max(hi, p[v * 4].xyz);
+                }
+                cityBatches.push_back({(lo + hi) * .5f, (hi - lo) * .5f + 1.f});
+            }
+        }
         if (fs::exists("data/life.bin")) {
             auto buf = readBuffer("data/life.bin");
-            meshes.push_back({buf, one, int(buf.length / 64), 1});
+            int count = int(buf.length / 64);
+            if (driving) {
+                // Clear the aerial traffic and lamps in the detailed corridor.
+                auto data = (float *)buf.contents;
+                // Retain only vessels in interactive mode. The first painted
+                // car in life/streets.py follows ten chassis triangles.
+                if (world)
+                    for (int j = 0; j < count; j += 3)
+                        if (data[j * 16 + 3] == 13) {
+                            count = max(0, j - 30);
+                            break;
+                        }
+                int dst = 0;
+                for (int j = 0; j < count; j += 3) {
+                    auto p = data + j * 16;
+                    float d = drive::lateral(p[0], p[2]);
+                    if (p[0] > 286 && p[0] < 980 && d > -62 && d < 8 && p[1] > 1)
+                        continue;
+                    if (dst != j)
+                        memmove(data + dst * 16, p, 192);
+                    dst += 3;
+                }
+                count = dst;
+            }
+            meshes.push_back({buf, one, count, 1});
         }
+        if (world) {
+            auto upload = [&](const vector<float> &data) -> Mesh {
+                auto buf = [dev newBufferWithBytes:data.data()
+                                            length:data.size() * sizeof(float)
+                                           options:MTLResourceStorageModeShared];
+                return {buf, one, int(data.size() / 16), 1};
+            };
+            trim = upload(motor::interior());
+            const V paints[] = {{.58f, .10f, .055f}, {.14f, .23f, .34f}, {.82f, .85f, .87f},
+                                {.18f, .19f, .20f},  {.59f, .61f, .62f}, {.78f, .72f, .6f},
+                                {.72f, .09f, .06f},  {.88f, .87f, .86f}};
+            int i = 0;
+            for (auto col : paints) {
+                vector<float> car;
+                driveCar(car, 0, drive::surface, 0, 0, col, i++ % 2);
+                fleet.push_back(upload(car));
+                parkedFleet.push_back(upload(parkedCarMesh(car)));
+            }
+        } else if (driving) {
+            auto cars = drive::traffic();
+            auto buf = [dev newBufferWithBytes:cars.data()
+                                        length:cars.size() * 4
+                                       options:MTLResourceStorageModeShared];
+            meshes.push_back({buf, one, int(cars.size() / 16), 1});
+        }
+        treeBegin = int(meshes.size());
         for (int i = 0; i < 64; i++) {
             auto path = "data/tree" + to_string(i);
             if (!fs::exists(path + ".inst") || !fs::file_size(path + ".inst"))
                 continue;
             auto buf = readBuffer(path + ".bin"), inst = readBuffer(path + ".inst");
-            meshes.push_back({buf, inst, int(buf.length / 64), int(inst.length / 32)});
+            int copies = int(inst.length / 32);
+            if (driving) {
+                vector<float> nearTrees;
+                auto data = (float *)inst.contents;
+                int dst = 0;
+                for (int j = 0; j < copies; ++j) {
+                    auto p = data + 8 * j;
+                    float d = drive::lateral(p[0], p[2]);
+                    if (world) {
+                        if (i >= 5 && i <= 7 && detail.inArea(p[0], p[2]))
+                            continue;
+                        if (detail.exclude(*world, p[0], p[2], i))
+                            continue;
+                    } else if (p[0] > 315 && p[0] < 910) {
+                        if (d > -16.3f && d < 6.5f)
+                            continue;
+                        if (d > 6.5f && d < 36 && i != 4 && j % 5 != 0)
+                            continue;
+                        if (d < -16 && d > -45 && j % 2 == 0)
+                            continue;
+                    }
+                    if (i < 4 && (world || (p[0] > 230 && p[0] < 901 && fabs(d) < 62)))
+                        nearTrees.insert(nearTrees.end(), p, p + 8);
+                    if (dst != j)
+                        memcpy(data + dst * 8, p, 32);
+                    ++dst;
+                }
+                copies = dst;
+                if (world && i < 5 && !detail.plants[i].empty()) {
+                    auto &added = detail.plants[i];
+                    if (i < 4)
+                        nearTrees.insert(nearTrees.end(), added.begin(), added.end());
+                    added.insert(added.end(), data, data + dst * 8);
+                    copies = int(added.size() / 8);
+                    inst = [dev newBufferWithBytes:added.data()
+                                            length:added.size() * 4
+                                           options:MTLResourceStorageModeShared];
+                }
+                if (!nearTrees.empty()) {
+                    auto detail = drive::foliage((const float *)buf.contents, int(buf.length / 4));
+                    auto leaves = [dev newBufferWithBytes:detail.data()
+                                                   length:detail.size() * 4
+                                                  options:MTLResourceStorageModeShared];
+                    auto trees = [dev newBufferWithBytes:nearTrees.data()
+                                                  length:nearTrees.size() * 4
+                                                 options:MTLResourceStorageModeShared];
+                    meshes.push_back({leaves, trees, int(detail.size() / 16), int(nearTrees.size() / 8)});
+                }
+            }
+            if (driving && i == 8) {
+                vector<float> hedge;
+                for (int j = 0; j < 207; ++j) {
+                    float x = 555 + 1.52f * j;
+                    if (world && (world->onRoad(x, drive::center(x) - 18.28f, 1.15f) ||
+                                  world->blocked(x, drive::center(x) - 18.28f)))
+                        continue;
+                    float scale = 1.06f + .21f * sin(37.42f * j);
+                    hedge.insert(hedge.end(), {x, 2.31f, drive::center(x) - 18.28f, scale,
+                                               .38f + .08f * sin(23.77f * j), .92f, 1.f, .88f});
+                }
+                auto plants = [dev newBufferWithBytes:hedge.data()
+                                               length:hedge.size() * 4
+                                              options:MTLResourceStorageModeShared];
+                meshes.push_back({buf, plants, int(buf.length / 64), int(hedge.size() / 8)});
+            }
+            meshes.push_back({buf, inst, int(buf.length / 64), copies});
         }
         ifstream wakes("data/wakes.txt");
         float x, z, vx, vz, beam;
@@ -208,8 +447,23 @@ struct Engine {
         [cmd waitUntilCompleted];
         check(cmd.error);
     }
-    Engine(int w, int h, bool preview = false)
-        : width(w), height(h), shadowSize(preview ? 4096 : 8192), fast(preview) {
+    // Only the screen-sized targets change when switching driving detail.
+    // The scene, acceleration structure, shadow and mirror remain resident.
+    void resizeFrame(int w, int h) {
+        width = w;
+        height = h;
+        auto rasterUse = MTLTextureUsageShaderRead | MTLTextureUsageRenderTarget;
+        auto rw = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite;
+        base = texture(w, h, MTLPixelFormatRGBA16Float, rasterUse);
+        normal = texture(w, h, MTLPixelFormatRGBA16Float, rasterUse);
+        depth = texture(w, h, MTLPixelFormatDepth32Float, rasterUse);
+        hdr = texture(w, h, MTLPixelFormatRGBA16Float, rw);
+        glow = texture((w + 3) / 4, (h + 3) / 4, MTLPixelFormatRGBA16Float, rw, true);
+        out = texture(w, h, MTLPixelFormatBGRA8Unorm, rw, false, true);
+        globals.viewport = {float(w), float(h), 0, 0};
+    }
+    Engine(int w, int h, bool preview = false, bool car = false, motor::World *live = nullptr)
+        : width(w), height(h), shadowSize(preview ? 4096 : 8192), fast(preview), driving(car), world(live) {
         dev = MTLCreateSystemDefaultDevice();
         if (!dev || !dev.supportsRaytracing)
             fail("A ray tracing capable Metal device is required");
@@ -234,19 +488,19 @@ struct Engine {
         depthState = [dev newDepthStencilStateWithDescriptor:dep];
         auto rasterUse = MTLTextureUsageShaderRead | MTLTextureUsageRenderTarget;
         auto rw = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite;
-        base = texture(w, h, MTLPixelFormatRGBA16Float, rasterUse);
-        normal = texture(w, h, MTLPixelFormatRGBA16Float, rasterUse);
-        depth = texture(w, h, MTLPixelFormatDepth32Float, rasterUse);
+        resizeFrame(w, h);
         sunDepth = texture(shadowSize, shadowSize, MTLPixelFormatDepth32Float, rasterUse);
-        hdr = texture(w, h, MTLPixelFormatRGBA16Float, rw);
-        glow = texture((w + 3) / 4, (h + 3) / 4, MTLPixelFormatRGBA16Float, rw, true);
-        out = texture(w, h, MTLPixelFormatBGRA8Unorm, rw, false, true);
+        rear = texture(world ? mirrorWidth : 1, world ? mirrorHeight : 1, MTLPixelFormatRGBA16Float, rw);
+        if (world) {
+            rearBase = texture(mirrorWidth, mirrorHeight, MTLPixelFormatRGBA16Float, rasterUse);
+            rearNormal = texture(mirrorWidth, mirrorHeight, MTLPixelFormatRGBA16Float, rasterUse);
+            rearDepth = texture(mirrorWidth, mirrorHeight, MTLPixelFormatDepth32Float, rasterUse);
+        }
         @autoreleasepool {
             loadTextures();
             loadGeometry();
         }
         setSun(0);
-        globals.viewport = {float(w), float(h), 0, 0};
         Cmd cmd = [queue commandBuffer];
         draw(cmd, true);
         [cmd commit];
@@ -258,6 +512,8 @@ struct Engine {
     // Only the interactive viewer advances the sun. Offline exposures keep the original lighting.
     void setSun(float slider) {
         V sun = simd_normalize(V{-.893f, .153f, .425f});
+        if (driving)
+            sun = simd_normalize(V{-.991f, .081f, .118f});
         if (slider > 0) {
             float elevation = (1 - slider) * asinf(sun.y) - slider * 6.f * rad;
             V west = simd_normalize(V{sun.x, 0, sun.z});
@@ -265,8 +521,8 @@ struct Engine {
         }
         V horizontal = simd_normalize(simd_cross(sun, V{0, 1, 0}));
         globals.sun = vec(sun, smooth(sun.y / .045f));
-        globals.lightX = vec(horizontal, 3400);
-        globals.lightY = vec(simd_cross(horizontal, sun), 970);
+        globals.lightX = vec(horizontal, driving ? 500 : 3400);
+        globals.lightY = vec(simd_cross(horizontal, sun), driving ? 210 : 970);
     }
     void draw(Cmd cmd, bool light) {
         auto pass = [MTLRenderPassDescriptor renderPassDescriptor];
@@ -288,15 +544,37 @@ struct Engine {
         [enc setVertexBytes:&globals length:sizeof(globals) atIndex:2];
         if (!light) {
             [enc setFragmentTexture:ground atIndex:0];
+            [enc setFragmentTexture:cover atIndex:1];
             [enc setFragmentBytes:&globals length:sizeof(globals) atIndex:2];
         }
-        for (auto &m : meshes) {
+        auto submit = [&](const Mesh &m) {
+            if (!m.copies)
+                return;
             [enc setVertexBuffer:m.vertices offset:0 atIndex:0];
             [enc setVertexBuffer:m.instances offset:0 atIndex:1];
             [enc drawPrimitives:MTLPrimitiveTypeTriangle
                     vertexStart:0
                     vertexCount:m.count
                   instanceCount:m.copies];
+        };
+        if (!world) {
+            for (auto &m : meshes)
+                submit(m);
+        } else {
+            drawBlocks(enc, light);
+            for (int i = 1; i < treeBegin; ++i)
+                submit(meshes[i]);
+            for (auto &m : vegetation)
+                submit(m);
+            for (size_t i = 0; i < fleet.size(); ++i) {
+                if (i == 0 && (globals.driveInfo.z != 0 || globals.driveInfo.w != 0) && !light)
+                    continue;
+                submit(fleet[i]);
+            }
+            for (auto &m : parkedFleet)
+                submit(m);
+            if (!light && globals.driveInfo.z != 0 && globals.driveInfo.w == 0)
+                submit(trim);
         }
         [enc endEncoding];
     }
@@ -308,6 +586,11 @@ struct Engine {
         [enc endEncoding];
     }
     void sample(Cmd cmd, Camera cam, float time, float night, float jx, float jy, int pass) {
+        if (driving && !world) {
+            globals.driveInfo = {1, float(drive::count), 0, 0};
+            for (int i = 0; i < drive::count; ++i)
+                globals.cars[i] = drive::placement(i, time);
+        }
         globals.eye = vec(cam.position, time);
         globals.right = vec(cam.right(), tan(cam.fov * rad * .5f));
         globals.up = vec(cam.up(), float(height) / width);
@@ -315,7 +598,7 @@ struct Engine {
         globals.viewport.z = jx;
         globals.viewport.w = jy;
         globals.settings = {float(pass), float(numWakes), float(fast), cam.pitch};
-        if (pass == 0)
+        if (pass == 0 && !world)
             draw(cmd, true);
         draw(cmd, false);
         auto enc = [cmd computeCommandEncoder];
@@ -325,10 +608,12 @@ struct Engine {
         [enc setTexture:sunDepth atIndex:3];
         [enc setTexture:sky atIndex:4];
         [enc setTexture:hdr atIndex:5];
+        [enc setTexture:globals.driveInfo.w == 0 ? rear : base atIndex:6];
         [enc setBuffer:meshes[0].vertices offset:0 atIndex:1];
         [enc setAccelerationStructure:city atBufferIndex:2];
         dispatch(enc, shade, hdr);
     }
+#include "motor_render.inc"
     void develop(Cmd cmd, Tex target) {
         auto enc = [cmd computeCommandEncoder];
         [enc setTexture:hdr atIndex:0];
@@ -341,6 +626,7 @@ struct Engine {
         [enc setTexture:hdr atIndex:0];
         [enc setTexture:glow atIndex:1];
         [enc setTexture:target atIndex:2];
+        [enc setTexture:cabin atIndex:3];
         dispatch(enc, finish, target);
     }
 };
@@ -361,14 +647,37 @@ static void saveJpeg(string path, int w, int h, vector<unsigned char> pixels) {
     tjDestroy(compressor);
 }
 static void viewer(bool test);
+static void motorViewer(string mode);
 int main(int argc, char **argv) {
     @autoreleasepool {
+        // Finder launches an app with an arbitrary working directory. Resolve
+        // only this bundle's sealed resources. CLI renders still use the repo.
+        NSBundle *bundle = NSBundle.mainBundle;
+        bool packaged = [bundle.bundleIdentifier isEqualToString:@"com.github.elcronos.DrivePerth"];
+        if (packaged || (argc > 1 && string(argv[1]) == "drive")) {
+            try {
+                if (packaged) {
+                    fs::current_path(bundle.resourcePath.fileSystemRepresentation);
+                    motorViewer(argc > 1 && string(argv[1]) == "test" ? "test" : "");
+                } else {
+                    string mode = argc > 2 ? argv[2] : "";
+                    if (argc > 3 || !(mode.empty() || mode == "test" || mode == "proof" || mode == "demo" ||
+                                      mode == "story" || mode == "cinema" || mode == "scout"))
+                        fail("Use perth drive [test | proof | demo | story | cinema | scout]");
+                    motorViewer(mode);
+                }
+            } catch (const std::exception &e) {
+                fail(e.what());
+            }
+            return 0;
+        }
         if (argc > 1 && string(argv[1]) == "view") {
             viewer(argc > 2);
             return 0;
         }
         if (argc < 7) {
-            cerr << "perth WIDTH HEIGHT SAMPLES FIRST LAST DIRECTORY [STEP] [--still | --portrait | --civic] | view [test]\n";
+            cerr << "perth WIDTH HEIGHT SAMPLES FIRST LAST DIRECTORY [STEP] [--still | --portrait | --civic "
+                    "| --drive] | view [test] | drive [test | proof | demo | story | cinema | scout]\n";
             return 2;
         }
         auto integer = [](const char *s) {
@@ -381,11 +690,14 @@ int main(int argc, char **argv) {
         int w = integer(argv[1]), h = integer(argv[2]), samples = integer(argv[3]);
         int from = integer(argv[4]), to = integer(argv[5]), step = argc > 7 ? integer(argv[7]) : 1;
         string mode = argc > 8 ? argv[8] : "";
+        bool driving = mode == "--drive";
         bool study = mode == "--civic";
         bool still = study || mode == "--still";
         bool portrait = mode == "--portrait";
-        if (argc > 9 || (!mode.empty() && !still && !portrait))
-            fail("Expected --still, --portrait or --civic");
+        if (argc > 9 || (!mode.empty() && !still && !portrait && !driving))
+            fail("Expected --still, --portrait, --drive or --civic");
+        if (driving && (to >= 960 || 9 * w != 16 * h))
+            fail("Drive mode expects 16:9 framing and frames 0 through 959");
         if (study && to >= int(sizeof(civic) / sizeof(civic[0])))
             fail("Civic Heart views are numbered 0 to 3");
         if (portrait && 5 * w != 4 * h)
@@ -394,7 +706,7 @@ int main(int argc, char **argv) {
             fail("Invalid dimensions, frame bounds or sample count");
         string dir = argv[6];
         fs::create_directories(dir);
-        Engine renderer(w, h);
+        Engine renderer(w, h, false, driving);
         future<void> writer;
         double gpuTotal = 0, begin = seconds();
         int rendered = 0;
@@ -417,7 +729,7 @@ int main(int argc, char **argv) {
                     for (float weight = .5f; bits; weight *= .5f, bits >>= 1)
                         jy += (bits & 1) * weight;
                     jy += .5f / samples - .5f;
-                    auto camera = reveal ? revealAt(t) : pathAt(simTime);
+                    auto camera = driving ? drive::camera(t) : (reveal ? revealAt(t) : pathAt(simTime));
                     if (portrait)
                         framePortrait(camera, simTime, reveal ? t : 0.f);
                     float night = reveal ? smooth((t - 46.5f) / 7.f) : 0.f;
@@ -454,3 +766,5 @@ int main(int argc, char **argv) {
     }
 }
 #include "viewer.hpp"
+
+#include "motor_viewer.hpp"

@@ -5,9 +5,27 @@ cd "$(dirname "$0")/.."
 case "${1:-}" in
     scene) manifest=data/SHA256SUMS ;;
     inputs) manifest=geo/SHA256SUMS ;;
-    *) echo 'Usage: ./scripts/assets.sh scene|inputs [local-archive.zip]' >&2; exit 2 ;;
+    *) echo 'Usage: ./scripts/assets.sh scene|inputs [--verify|local-archive.zip]' >&2; exit 2 ;;
 esac
-if shasum -a 256 -c "$manifest" >/dev/null 2>&1; then
+# Local source builds omit the v1 visitors. Accept exactly that second
+# landmark digest on disk, keeping the original manifest for ZIP extraction.
+installed=$(cat "$manifest")
+clean=faa747a4cee4869a60fb86f0ecbe6df9aabc94ac78da25dd29bfb797a929f167
+if [[ "$1" == scene && -f data/landmarks.bin ]] &&
+   [[ $(shasum -a 256 < data/landmarks.bin | awk '{print $1}') == "$clean" ]]; then
+    installed=$(awk -v clean="$clean" '
+        $2 == "data/landmarks.bin" { print clean "  " $2; next }
+        { print }
+    ' "$manifest")
+fi
+verify_installed() {
+    shasum -a 256 -c - <<< "$installed"
+}
+if [[ ${2:-} == --verify ]]; then
+    verify_installed
+    exit 0
+fi
+if verify_installed >/dev/null 2>&1; then
     echo "Already installed and verified: $1"
     exit 0
 fi
@@ -35,8 +53,10 @@ while read -r hash path; do
             echo "$path has local changes. Move it aside to restore the release copy." >&2
             exit 1
         fi
-        continue
     fi
+done <<< "$installed"
+while read -r hash path; do
+    if [[ -e "$path" ]]; then continue; fi
     unzip -q "$archive" "$path" -d "$tmp"
     printf '%s  %s\n' "$hash" "$tmp/$path" | shasum -a 256 -c - >/dev/null
 done < "$manifest"
@@ -46,4 +66,4 @@ while read -r hash path; do
         mv -n "$tmp/$path" "$path"
     fi
 done < "$manifest"
-shasum -a 256 -c "$manifest"
+verify_installed

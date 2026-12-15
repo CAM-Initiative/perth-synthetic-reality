@@ -2,6 +2,7 @@
 
 import base64
 import html
+import re
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -14,14 +15,27 @@ def read(name):
 
 def bundle():
     page = read("index.html")
-    shaders = read("shaders.js")
-    first, code = read("viewer.js").split("\n", 1)
-    if not first.startswith("import ") or '"./shaders.js"' not in first:
+    # Put every module that viewer.js imports in front of it. One of these modules can
+    # import only from the others.
+    imports = re.compile(r'^import\s*\{[^}]*\}\s*from\s*"\./([\w.]+)";\n', re.M)
+    code = read("viewer.js")
+    modules = imports.findall(code)
+    code = imports.sub("", code)
+    sources = [read(name) for name in modules]
+    inner = {name for source in sources for name in imports.findall(source)}
+    shaders = "\n".join(imports.sub("", source) for source in sources)
+    if (
+        "shaders.js" not in modules
+        or not inner <= set(modules)
+        or re.search(r"^import\b", shaders + code, re.M)
+    ):
         raise ValueError("Check the viewer module imports before bundling")
     for name, mime in [
         ("city.gz", "application/octet-stream"),
         ("sky.jpg", "image/jpeg"),
         ("ground.jpg", "image/jpeg"),
+        ("drive.gz", "application/octet-stream"),
+        ("minimap.jpg", "image/jpeg"),
     ]:
         key = f'"{name}"'
         if code.count(key) != 1:

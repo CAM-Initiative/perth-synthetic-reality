@@ -1,0 +1,266 @@
+[
+  {
+    "name": "The Bell Tower",
+    "file": "bell-tower.jpg",
+    "lat": -31.958949,
+    "lon": 115.858232,
+    "author": "Dietmar Rabich",
+    "license": "CC BY-SA 4.0",
+    "licenseURL": "https://creativecommons.org/licenses/by-sa/4.0/",
+    "source": "https://commons.wikimedia.org/wiki/File:Perth_%28AU%29,_The_Bell_Tower_--_2019_--_0320-4.jpg",
+    "notes": "Green light traces the ribs of the glass spire. Two curved copper shells flare around the base, leaving a narrow strip of glass between them.",
+    "approach": [
+      321,
+      -148,
+      -22
+    ],
+    "view": [
+      260,
+      5,
+      -43,
+      32,
+      21,
+      87
+    ]
+  },
+  {
+    "name": "Elizabeth Quay Bridge",
+    "file": "quay-bridge.jpg",
+    "lat": -31.959229,
+    "lon": 115.85582,
+    "author": "Dietmar Rabich (crop by Tomer_T)",
+    "license": "CC BY-SA 4.0",
+    "licenseURL": "https://creativecommons.org/licenses/by-sa/4.0/",
+    "source": "https://commons.wikimedia.org/wiki/File:Perth_%28AU%29,_Elizabeth_Quay_Bridge_--_2019_--_0346-8_%28crop%29.jpg",
+    "notes": "The deck curves between leaning white arches. Purple light picks out the cables, while warm strips along both rails light the path.",
+    "approach": [
+      0,
+      -166,
+      60
+    ],
+    "view": [
+      111,
+      6,
+      18,
+      -20,
+      13,
+      90
+    ]
+  },
+  {
+    "name": "Perth Station",
+    "file": "perth-station.jpg",
+    "lat": -31.951361,
+    "lon": 115.860387,
+    "author": "-wuppertaler",
+    "license": "CC BY 4.0",
+    "licenseURL": "https://creativecommons.org/licenses/by/4.0/",
+    "source": "https://commons.wikimedia.org/wiki/File:AUS_Perth,_Central_Business_District,_Wellington_Street_018.jpg",
+    "notes": "Cream arches frame two rows of windows in red brick. A pale awning shades the footpath behind a line of bollards on Wellington Street.",
+    "approach": [
+      460,
+      -898,
+      118
+    ],
+    "view": [
+      466.1,
+      16.25,
+      -902.09,
+      28.2,
+      8,
+      82
+    ]
+  },
+  {
+    "name": "Kings Park · State War Memorial",
+    "file": "state-war-memorial.jpg",
+    "lat": -31.960842,
+    "lon": 115.844656,
+    "author": "Silver Birch Golden Wattle",
+    "license": "CC BY-SA 4.0",
+    "licenseURL": "https://creativecommons.org/licenses/by-sa/4.0/",
+    "source": "https://commons.wikimedia.org/wiki/File:State_War_Memorial_Kings_Park,_Perth,_Western_Australia.jpg",
+    "notes": "A tapering stone obelisk rises between two flagpoles. Pale rails and steps lead up to a low platform above the river.",
+    "approach": [
+      -1036,
+      3,
+      237
+    ],
+    "view": [
+      -1008,
+      39,
+      83.14,
+      107.65,
+      -5,
+      67
+    ]
+  },
+  {
+    "name": "Civic Heart",
+    "file": "civic-heart.jpg",
+    "lat": -31.973151,
+    "lon": 115.8512,
+    "author": "Steelkamp",
+    "license": "CC0 1.0",
+    "licenseURL": "https://creativecommons.org/publicdomain/zero/1.0/",
+    "source": "https://commons.wikimedia.org/wiki/File:Civic_Heart,_South_Perth,_Western_Australia,_July_2024_12.jpg",
+    "notes": "A rounded glass corner and a straight tower rise above a shared terrace. A pale pitched roof sits at the intersection in front of them.",
+    "approach": [
+      -326,
+      1414,
+      160
+    ],
+    "view": [
+      -591,
+      74,
+      1401,
+      102,
+      2,
+      76
+    ]
+  },
+  {
+    "name": "Mends Street Jetty",
+    "file": "mends-street-jetty.jpg",
+    "lat": -31.970948,
+    "lon": 115.85381,
+    "author": "Orderinchaos",
+    "license": "CC BY-SA 4.0",
+    "licenseURL": "https://creativecommons.org/licenses/by-sa/4.0/",
+    "source": "https://commons.wikimedia.org/wiki/File:Perth_skyline_from_Mends_St_Jetty_2.jpg",
+    "notes": "From South Perth, the ferry sits low against the skyline. Short ripples break up the reflection of its white hull beside the jetty.",
+    "approach": [
+      -149,
+      1292,
+      -65
+    ],
+    "view": [
+      -153,
+      3.8,
+      1248,
+      49,
+      1,
+      70
+    ]
+  },
+  {
+    "name": "Parliament House",
+    "file": "parliament-house.jpg",
+    "lat": -31.95164,
+    "lon": 115.847083,
+    "author": "-wuppertaler",
+    "license": "CC BY 4.0",
+    "licenseURL": "https://creativecommons.org/licenses/by/4.0/",
+    "source": "https://commons.wikimedia.org/wiki/File:AUS_Perth,_Central_Business_District,_Parliament_House_002.jpg",
+    "notes": "On the West Perth side, arches in pale stone frame recessed dark windows. Low chain-linked posts line the footpath.",
+    "approach": [
+      -801,
+      -950,
+      20
+    ],
+    "view": [
+      -799,
+      38,
+      -951,
+      112,
+      -21,
+      92
+    ]
+  },
+  {
+    "name": "The Brass Monkey",
+    "file": "brass-monkey.jpg",
+    "lat": -31.948812,
+    "lon": 115.859237,
+    "author": "Nachoman-au",
+    "license": "CC BY-SA 3.0",
+    "licenseURL": "https://creativecommons.org/licenses/by-sa/3.0/",
+    "source": "https://commons.wikimedia.org/wiki/File:Great_Western_Hotel-Brass_Monkey.jpg",
+    "notes": "Two tiers of iron lacework wrap around the red-brick corner in Northbridge. Slender posts with gold brackets support the verandah.",
+    "approach": [
+      404,
+      -1219,
+      -61
+    ],
+    "view": [
+      409.85,
+      16.76,
+      -1207.69,
+      -12.8,
+      14,
+      86
+    ]
+  },
+  {
+    "name": "Perth Mint",
+    "file": "perth-mint.jpg",
+    "lat": -31.956835,
+    "lon": 115.869376,
+    "author": "David Stanley",
+    "license": "CC BY 2.0",
+    "licenseURL": "https://creativecommons.org/licenses/by/2.0/",
+    "source": "https://commons.wikimedia.org/wiki/File:Perth_Mint_%2823939754235%29.jpg",
+    "notes": "The central entrance has a deep round arch. Two rows of smaller openings and terracotta roofs stand out against the warm stone walls.",
+    "approach": [
+      1326,
+      -298,
+      -69
+    ],
+    "view": [
+      1338,
+      12.8,
+      -300.5,
+      22,
+      15,
+      103
+    ]
+  },
+  {
+    "name": "Riverside Drive",
+    "file": "riverside-drive.jpg",
+    "lat": -31.9594,
+    "lon": 115.861328,
+    "author": "Loomhigh223555",
+    "license": "CC0 1.0",
+    "licenseURL": "https://creativecommons.org/publicdomain/zero/1.0/",
+    "source": "https://commons.wikimedia.org/wiki/File:Riverside_Drive_Perth.jpg",
+    "notes": "Tall palms and clipped hedges line the median. White dashes cross coarse grey asphalt beside a pale, brick-paved traffic island.",
+    "approach": [
+      596,
+      -38,
+      -69
+    ],
+    "view": [
+      691,
+      4.5,
+      -4.7,
+      -69,
+      1,
+      72
+    ]
+  },
+  {
+    "name": "Wellington Buildings",
+    "file": "wellington-buildings.jpg",
+    "lat": -31.951529,
+    "lon": 115.858196,
+    "author": "Steelkamp",
+    "license": "CC BY 4.0",
+    "licenseURL": "https://creativecommons.org/licenses/by/4.0/",
+    "source": "https://commons.wikimedia.org/wiki/File:Buildings_on_Wellington_Street,_Perth,_Western_Australia,_November_2023_01.jpg",
+    "notes": "A dark canopy follows the clipped corner at William and Wellington Streets. Cream pilasters divide two rows of sash windows above the shopfronts.",
+    "approach": [
+      246,
+      -861,
+      21
+    ],
+    "view": [
+      287.38,
+      15.39,
+      -992.78,
+      151.7,
+      7.44,
+      66.64
+    ]
+  }
+]

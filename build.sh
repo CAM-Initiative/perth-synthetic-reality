@@ -30,6 +30,6 @@ if [[ ! -f "$sdl/include/SDL2/SDL.h" || ! -f "$jpeg/include/turbojpeg.h" ]]; the
 fi
 "$compiler" -std=c++20 -O3 -ffast-math -fobjc-arc -isysroot "$sdk" \
     -I"$jpeg/include" -L"$jpeg/lib" -I"$sdl/include/SDL2" -L"$sdl/lib" \
-    -framework AppKit -framework Foundation -framework Metal -framework QuartzCore \
-    -lSDL2 -lturbojpeg src/main.mm -o build/perth.tmp
+    -framework CoreGraphics -framework AppKit -framework Foundation -framework Metal -framework QuartzCore \
+    -lSDL2 -lturbojpeg -lz src/main.mm -o build/perth.tmp
 mv build/perth.tmp build/perth

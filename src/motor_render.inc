@@ -1,0 +1,154 @@
+// Live-only Engine methods. Buffers referenced by a submitted command buffer
+// remain immutable while the next frame's simulation advances.
+// Cull contiguous blocks independently for the windscreen, rear mirror
+// and sun. Keep triangle order and the full reflection structure intact.
+void drawBlocks(id<MTLRenderCommandEncoder> enc, bool light) {
+    auto &m = meshes.front();
+    [enc setVertexBuffer:m.vertices offset:0 atIndex:0];
+    [enc setVertexBuffer:m.instances offset:0 atIndex:1];
+    V eye = globals.eye.xyz;
+    V right = globals.right.xyz, up = globals.up.xyz;
+    V x = globals.forward.xyz * (globals.right.w * 1.01f), y = x * globals.up.w;
+    F4 planes[] = {vec(x - right), vec(x + right), vec(y - up), vec(y + up)};
+    if (light) {
+        eye = globals.driver.xyz + V{0, 32, 0};
+        F4 a = globals.lightX, b = globals.lightY;
+        planes[0] = a;
+        planes[1] = vec(-a.xyz, a.w);
+        planes[2] = b;
+        planes[3] = vec(-b.xyz, b.w);
+    }
+    size_t first = 0, last = 0;
+    auto flush = [&]() {
+        if (last > first)
+            [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:first vertexCount:last - first];
+    };
+    for (auto &bounds : cityBatches) {
+        bool visible = true;
+        for (auto plane : planes) {
+            V n = plane.xyz;
+            if (simd_dot(bounds.centre - eye, n) + simd_dot(bounds.radius, simd_abs(n)) + plane.w < 0) {
+                visible = false;
+                break;
+            }
+        }
+        if (!visible)
+            flush();
+        last = min(last + batchVertices, staticVertexCount);
+        if (!visible)
+            first = last;
+    }
+    flush();
+}
+void prepareDrive(bool cockpit, float brake, float pitch) {
+    const auto &player = world->player;
+    globals.driveInfo = {2, 0, float(cockpit), 0};
+    float roadWheel = player.wheel;
+    globals.controls = {roadWheel, player.speed, pitch, brake};
+    globals.instruments = {player.rpm / 8000.f, fabsf(player.speed) / 50.f, 0, 0};
+    globals.driver = {player.x, world->carHeight(player, player.x, player.z), player.z, player.yaw};
+    // The closest fixtures illuminate the road and clearcoat at dusk.
+    auto range = [&](F4 a) { return simd_length_squared(a.xyz - globals.driver.xyz); };
+    size_t count = min(lights.size(), std::size(globals.lamps));
+    std::partial_sort(lights.begin(), lights.begin() + count, lights.end(),
+                      [&](F4 a, F4 b) { return range(a) < range(b); });
+    std::copy_n(lights.begin(), count, globals.lamps);
+    vector<vector<F4>> batches(fleet.size()), distant(fleet.size());
+    auto place = [&](const motor::Car &car, int id, bool parked = false) {
+        float dx = car.x - player.x, dz = car.z - player.z;
+        if (dx * dx + dz * dz > (parked ? 145 * 145 : 275 * 275))
+            return;
+        auto &data = parked && dx * dx + dz * dz > 38 * 38 ? distant[id] : batches[id];
+        float a = car.yaw;
+        float h = world->carHeight(car, car.x, car.z);
+        float roadPitch = atanf((world->carHeight(car, car.x + sin(a) * 1.42f, car.z - cos(a) * 1.42f) -
+                                 world->carHeight(car, car.x - sin(a) * 1.42f, car.z + cos(a) * 1.42f)) /
+                                2.84f);
+        data.push_back(F4{car.x, h, car.z, parked ? -3.f : (id == 0 ? -2.f : -1.f)});
+        data.push_back(F4{a, car.travel, id == 0 ? roadWheel : 0.f, id == 0 ? pitch : roadPitch});
+        if (!parked && dx * dx + dz * dz < 90 * 90 && globals.driveInfo.y < 24) {
+            globals.cars[int(globals.driveInfo.y++)] = {car.x, car.z, cos(a), sin(a)};
+        }
+    };
+    place(player, 0);
+    int index = 0;
+    for (const auto &car : world->traffic)
+        place(car, 1 + (index++ * 3) % (fleet.size() - 1));
+    for (const auto &car : world->parked)
+        place(car, 1 + (index++ * 3) % (fleet.size() - 1), true);
+    for (const auto &car : world->kerbside)
+        place(car, 1 + (index++ * 3) % (fleet.size() - 1), true);
+    auto upload = [&](Mesh &m, const vector<F4> &instances) {
+        m.copies = int(instances.size() / 2);
+        if (m.copies)
+            m.instances = [dev newBufferWithBytes:instances.data()
+                                           length:instances.size() * sizeof(F4)
+                                          options:MTLResourceStorageModeShared];
+    };
+    for (size_t i = 0; i < fleet.size(); i++)
+        upload(fleet[i], batches[i]);
+    for (size_t i = 0; i < parkedFleet.size(); ++i)
+        upload(parkedFleet[i], distant[i]);
+    vegetation.clear();
+    for (size_t i = treeBegin; i < meshes.size(); i++) {
+        const Mesh &m = meshes[i];
+        const F4 *p = (const F4 *)m.instances.contents;
+        vector<F4> instances;
+        float radius = m.count > 30000 ? 66.f : (m.count > 4500 ? 268.f : 620.f);
+        for (int j = 0; j < m.copies; ++j, p += 2) {
+            float dx = p[0].x - player.x, dz = p[0].z - player.z;
+            if (dx * dx + dz * dz < radius * radius) {
+                instances.push_back(p[0]);
+                instances.push_back(p[1]);
+            }
+        }
+        auto subset = m;
+        upload(subset, instances);
+        vegetation.push_back(subset);
+    }
+}
+void driveFrame(Cmd cmd, Camera cam, float time, float night, float brake, float pitch, bool cockpit,
+                int samples = 1, int phase = -1) {
+    prepareDrive(cockpit, brake, pitch);
+    globals.eye = vec(cam.position, time);
+    draw(cmd, true);
+    if (cockpit) {
+        // A separate short render from the back window includes live traffic.
+        // Reuse the colour attachments across frames, never read from our target.
+        Camera mirror = cam;
+        mirror.yaw = globals.driver.w / rad + 180;
+        mirror.pitch = -pitch / rad - 2;
+        mirror.roll = 0;
+        mirror.fov = 70;
+        mirror.position =
+            V{globals.driver.x, globals.driver.y + 1.34f, globals.driver.z} + mirror.forward() * 1.5f;
+        int w = width, h = height;
+        width = mirrorWidth;
+        height = mirrorHeight;
+        auto exchangeTargets = [&]() {
+            swap(base, rearBase);
+            swap(normal, rearNormal);
+            swap(depth, rearDepth);
+            swap(hdr, rear);
+            globals.viewport = {float(width), float(height), 0, 0};
+        };
+        exchangeTargets();
+        globals.driveInfo.w = 1;
+        sample(cmd, mirror, time, night, 0, 0, 0);
+        globals.driveInfo.w = 0;
+        width = w;
+        height = h;
+        exchangeTargets();
+    }
+    // Rotated four-sample pattern resolves thin spokes and mullions in
+    // exported frames. The interactive window uses one centred sample.
+    if (samples == 1)
+        sample(cmd, cam, time, night, 0, 0, 0);
+    else {
+        constexpr float offset[4][2] = {{-.375f, -.125f}, {-.125f, .375f}, {.125f, -.375f}, {.375f, .125f}};
+        // A time-sampled shutter supplies a new pose for each phase.
+        for (int i = 0; i < 4; ++i)
+            if (phase < 0 || i == phase)
+                sample(cmd, cam, time, night, offset[i][0], offset[i][1], i);
+    }
+}

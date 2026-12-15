@@ -6,6 +6,8 @@ constant float pi=3.14159265;
 struct Frame {
     float4 eye,right,up,forward,sun,lightX,lightY,viewport,settings;
     float4 wake[64];
+    float4 driveInfo, cars[24];
+    float4 driver, controls, instruments, lamps[12];
 };
 struct Vertex {float4 p,n,uv,c;};
 struct Instance {float4 pos,tint;};
@@ -34,14 +36,76 @@ float sq(float a){return a*a;}
 float pow5(float a){float b=a*a;return b*b*a;}
 float3 unit(float3 v){return v*rsqrt(max(1.e-12f,dot(v,v)));}
 float3 sunCoord(float3 p,constant Frame &f){
-    p-=float3(0,90,200);
+    p-=f.driveInfo.x>1.?float3(f.driver.x, f.driver.y+32., f.driver.z):f.driveInfo.x>0.?float3(580,30,-50):float3(0,90,200);
     return float3(dot(p,f.lightX.xyz)/f.lightX.w,dot(p,f.lightY.xyz)/f.lightY.w,.5+dot(p,f.sun.xyz)/26000.);
 }
 float3 transform(float3 p,float angle){
     float s=sin(angle),c=cos(angle);
     return float3(c*p.x-s*p.z,p.y,s*p.x+c*p.z);
 }
-float3 worldPoint(Vertex a,Instance obj,float time){
+// The wheel hubs are encoded in the car template's UV channels. Roll
+// about the local axle before rotating the whole vehicle to its heading.
+void rollWheel(thread Vertex &a,constant Frame &f){
+    if(a.uv.z>-101. || a.uv.x==0.)return;
+    float4 car=f.cars[int(-101.-a.uv.z)];
+    float angle=sign(car.w)*(-car.x)*1.073/(a.uv.x-2.46);
+    float2 v=a.p.yz-a.uv.xy,n=a.n.yz;
+    float s=sin(angle),c=cos(angle);
+    a.p.yz=a.uv.xy+c*v+s*float2(-v.y,v.x);
+    a.n.yz=c*n+s*float2(-n.y,n.x);
+}
+float2 spin(float2 v,float angle){
+    return v*cos(angle)+float2(-v.y,v.x)*sin(angle);
+}
+// Negative instance scale selects the live fleet. Part numbers on the
+// interior mesh select the steering column and the two instrument needles.
+void localPose(thread Vertex &a,thread Instance &obj,constant Frame &f){
+    if(obj.pos.w<0.){
+        if(a.uv.x>0.){
+            float angle=-obj.tint.y/(a.uv.x-2.46);
+            a.p.yz=a.uv.xy+spin(a.p.yz-a.uv.xy,angle);
+            a.n.yz=spin(a.n.yz,angle);
+            if(a.uv.y<0.){
+                float2 pivot=float2(sign(a.p.x)*(a.uv.x-2.46+.469),a.uv.y);
+                a.p.xz=pivot+spin(a.p.xz-pivot,obj.tint.z);
+                a.n.xz=spin(a.n.xz,obj.tint.z);
+            }
+        }
+        if(obj.pos.w< -2.5 && a.p.w==14.)a.n.w=0.;
+        else if(obj.pos.w< -1.5 && a.p.w==14. && a.c.r>a.c.g*2.)a.n.w*=1.+4.*f.controls.w;
+        a.p.y-=2.46;
+        a.p.yz=spin(a.p.yz,obj.tint.w);
+        a.n.yz=spin(a.n.yz,obj.tint.w);
+        obj.tint.yzw=1.;
+        obj.pos.w=1.;
+    }else if(a.uv.z==-50.){
+        float part=a.uv.w;
+        if(part>0.){
+            float2 pivot=float2(.308,1.);
+            float angle=-f.controls.x*11.;
+            if(part>1.){
+                pivot=float2(part==2.?.207:.409,.958);
+                float t=part==3.?f.instruments.y:f.instruments.x;
+                angle=(.5-saturate(t))*4.3633;
+            }
+            a.p.xy=pivot+spin(a.p.xy-pivot,angle);
+            a.n.xy=spin(a.n.xy,angle);
+        }
+        a.p.yz=spin(a.p.yz,f.controls.z);
+        a.n.yz=spin(a.n.yz,f.controls.z);
+        obj.pos=float4(f.driver.xyz,1.);
+        obj.tint=float4(f.driver.w,1.,1.,1.);
+        a.uv.zw=0.;
+    }else rollWheel(a,f);
+}
+float3 worldPoint(Vertex a,Instance obj,constant Frame &f){
+    float time=f.eye.w;
+    if(a.uv.z<=-101.) {
+        float4 car=f.cars[int(-101.-a.uv.z)];
+        float2 q=a.p.xz;
+        float2 xz=car.xy+q*car.z+float2(-q.y,q.x)*car.w;
+        return float3(xz.x,a.p.y,xz.y);
+    }
     float3 p=transform(a.p.xyz,obj.tint.x)*obj.pos.w+obj.pos.xyz;
     if(a.c.w>1000.){
         // Each instance wraps at the edge of the Narrows deck as a whole car.
@@ -50,24 +114,42 @@ float3 worldPoint(Vertex a,Instance obj,float time){
         float2 u=(float2(z0,z1)-189.)/359.;
         p.xz+=a.uv.zw*((z1-z0)/a.uv.w);
         p.y+=18.4*(u.y*(1.-u.y)-u.x*(1.-u.x));
-    }else if(any(a.uv.zw!=0))p+=float3(a.uv.z,a.c.w,a.uv.w)*time;
+    }else if(any(a.uv.zw!=0)){
+        float elapsed=f.driveInfo.x>1.?40.-abs(fmod(time,80.)-40.):time;
+        p+=float3(a.uv.z,a.c.w,a.uv.w)*elapsed;
+    }
     if(a.p.w==6. && a.n.w>0.)p.x+=a.n.w*.045*sin(time*1.9+dot(p,float3(.19,.5,.1)));
     return p;
 }
 vertex float4 lightVertex(uint i [[vertex_id]],uint k [[instance_id]],device const Vertex *v [[buffer(0)]],
                           device const Instance *instances [[buffer(1)]],constant Frame &f [[buffer(2)]]){
-    return float4(sunCoord(worldPoint(v[i],instances[k],f.eye.w),f),1);
+    Vertex a=v[i]; Instance inst=instances[k]; localPose(a,inst,f);
+    return float4(sunCoord(worldPoint(a,inst,f),f),1);
+}
+// The steering column is close to the driver's eyes, especially when
+// looking sideways. Use the same reverse-Z scale for reconstruction.
+float nearPlane(constant Frame &f){
+    if(f.driveInfo.x<1.5)return .5;
+    if(f.driveInfo.z>0.)return .08;
+    // Keep nearby poles behind the camera when orbiting at the kerb.
+    float back=distance(f.eye.xz,f.driver.xz);
+    return back>8.5?.5:clamp(back-3.1,.5,3.7);
 }
 vertex Interpolants mainVertex(uint i [[vertex_id]],uint k [[instance_id]],device const Vertex *verts [[buffer(0)]],
                                device const Instance *instances [[buffer(1)]],constant Frame &f [[buffer(2)]]){
     Vertex a=verts[i];Instance inst=instances[k];
-    float3 p=worldPoint(a,inst,f.eye.w);
+    localPose(a,inst,f);
+    float3 p=worldPoint(a,inst,f);
+    if(a.uv.z<=-101.){
+        float4 car=f.cars[int(-101.-a.uv.z)];
+        a.n.xz=a.n.xz*car.z+float2(-a.n.z,a.n.x)*car.w;
+    }
     float3 d=p-f.eye.xyz;
     float z=dot(d,f.forward.xyz);
     float2 screen=float2(dot(d,f.right.xyz),dot(d,f.up.xyz)/f.up.w)/f.right.w;
     screen+=z*float2(2,-2)*f.viewport.zw/f.viewport.xy;
     Interpolants o;
-    o.pos=float4(screen,.5,z);
+    o.pos=float4(screen,nearPlane(f),z);
     o.world=p;o.normal=float4(transform(a.n.xyz,inst.tint.x),a.n.w);
     o.albedo=float4(a.c.xyz*inst.tint.yzw,a.c.w);
     o.uv=a.uv.xy;o.kind=a.p.w;
@@ -78,7 +160,25 @@ float lineAA(float x,float width,float pixel){
     float fine=1.-smoothstep(width-pixel*.45,width+pixel*.45,dx);
     return mix(fine,min(1.,2.*width),smoothstep(.28,.9,pixel));
 }
-fragment Surface materials(Interpolants in [[stage_in]],texture2d<float> map [[texture(0)]],constant Frame &f [[buffer(2)]]){
+float3 pavement(float2 q,float2 pixel,float3 base){
+    // Sandstone flags with staggered joints, bevels and exposed aggregate.
+    float2 tile=q/float2(.61,.409),fw=pixel/float2(.61,.409);
+    tile.x+=floor(tile.y)*.5;
+    float grout=max(lineAA(tile.x,.005,fw.x),lineAA(tile.y,.007,fw.y));
+    float lip=max(lineAA(tile.x-.009,.005,fw.x),lineAA(tile.y-.012,.006,fw.y));
+    float stain=.15*noise(q*.77)+.08*noise(q*3.)+.25*noise(q*69.);
+    float tone=hash21(floor(tile));
+    return base*(.66+stain+.18*tone-.61*grout+.18*lip);
+}
+float3 masonry(float2 uv,float2 pixel,float3 base){
+    float2 size=float2(.243,.086);
+    float2 b=uv/size;
+    b.x+=.5*floor(b.y);
+    float joint=max(lineAA(b.x,.019,pixel.x/size.x),lineAA(b.y,.054,pixel.y/size.y));
+    float grain=.68+.39*hash21(floor(b))+.18*noise(uv*65.);
+    return mix(base*grain,float3(.46,.397,.305),.59*joint);
+}
+fragment Surface materials(Interpolants in [[stage_in]],texture2d<float> map [[texture(0)]],texture2d<float> cover [[texture(1)]],constant Frame &f [[buffer(2)]]){
     float3 N=unit(in.normal.xyz),p=in.world;
     float3 paint=in.albedo.rgb;
     float3 c=pow(max(paint,0.),float3(2.15));
@@ -117,6 +217,10 @@ fragment Surface materials(Interpolants in [[stage_in]],texture2d<float> map [[t
             float mullion=lineAA(cell.x-.5,.011,fw.x);
             float window=(1.-lineAA(cell.x,.168+.056*building,fw.x))*(1.-lineAA(cell.y-.045,.186,fw.y));
             c*=.77+.23*smoothstep(.14,.23,local.y);
+            if(f.driveInfo.x>1. && building<.42 && footprint<.25){
+                float3 brick=masonry(uv,pixel,c);
+                c=mix(brick,c,smoothstep(.09,.25,footprint));
+            }
             c=mix(c,glassTint*(.24+.8*blinds),window);
             c=mix(c,c*.4,mullion*window);
             glass=window*.48;
@@ -125,6 +229,7 @@ fragment Surface materials(Interpolants in [[stage_in]],texture2d<float> map [[t
         float officeLight=.22+.78*smoothstep(.29,.41,local.y)*(1.-smoothstep(.81,.91,local.y));
         inhabited*=mix(.66,officeLight,resolvable);
         emission=glass*inhabited*(.015+1.28*night*night)*mix(.35,1.62,pane);
+        if(f.driveInfo.x>0.) emission+=.44*glass*inhabited*step(.58,suite)*pane;
         N=unit(N+float3(pane-.5,level-.5,suite-.5)*.012*resolvable);
     }else if(m==3){glass=.7;c*=.25;}
     else if(m==4){
@@ -136,10 +241,45 @@ fragment Surface materials(Interpolants in [[stage_in]],texture2d<float> map [[t
     }else if(m==5){
         constexpr sampler groundSampler(coord::normalized,address::clamp_to_edge,filter::linear,mip_filter::linear,max_anisotropy(4));
         c*=map.sample(groundSampler,uv).xyz;
+        float2 district=(p.xz+float2(2400.,2600.))/4800.;
+        if(f.driveInfo.x>1. && all(district>=0.) && all(district<1.)){
+            constexpr sampler pointSample(coord::normalized,address::clamp_to_edge,filter::nearest);
+            int tag=int(cover.sample(pointSample,district).x*255.+.5);
+            float grit=noise(p.xz*62.)-.5, patches=noise(p.xz*.68);
+            float2 q=float2(dot(p.xz,float2(.93,.368)),dot(p.xz,float2(-.368,.93)));
+            float3 surface;
+            if(tag==2 || tag==3 || tag==9){
+                float lawn=.64+.67*grit+.40*patches+.27*noise(p.xz*8.);
+                surface=mix(float3(.063,.105,.029),float3(.249,.22,.089),noise(q*.052))*lawn;
+                if(tag==3)surface*=.52;
+                if(tag==9)surface=mix(surface,c,.56);
+            }else if(tag==4||tag==6||tag==8){
+                surface=(tag==6?float3(.32,.089,.046):float3(.073,.075,.079))*(.83+.48*grit+.34*patches);
+            }else if(tag==7){
+                surface=float3(.288,.201,.129)*(.62+.63*patches+.35*grit+.12*noise(q*4.));
+            }else{
+                float3 stone=tag==5?float3(.37,.334,.262):float3(.242,.227,.196);
+                if(tag==10)stone*=.61;
+                surface=pavement(q,float2(footprint*.42),stone);
+            }
+            c=mix(surface,c,smoothstep(80.,230.,distance(f.eye.xz,p.xz)));
+        }else if(f.driveInfo.x>0. && p.x>286. && p.x<908. && p.y<3.2) {
+            float verge=p.z-.39*p.x+273.;
+            if(verge>5. && verge<30.) {
+                float turf=.5*noise(p.xz*56.)+.36*noise(p.xz*6.)+.14*noise(p.xz*.37);
+                c=mix(c,float3(.082,.105,.038)*(.38+1.24*turf),smoothstep(6.,9.,verge)*(1.-smoothstep(19.,26.,verge)));
+            }
+        }
         c*=.89+.15*noise(p.xz*.22)+.11*noise(p.xz*2.1);
     }else if(m==6){
         float detail=noise(seed*2.4)*.65+noise(seed*6.)*.35;
-        if(param>.1&&footprint<.55){
+        if(f.driveInfo.x>0. && param>.1){
+            float lace=noise(seed*11.7)*.37+noise((p.xy+p.z*float2(.47,.18))*23.9)*.22+.41*detail;
+            float cutoff=param>1.2?.55:(param>.98?.30:.465);
+            if(lace<cutoff)discard_fragment();
+            c*=.56+1.15*lace;
+            c+=float3(.02,.013,.003)*saturate(dot(unit(p-f.eye.xyz),f.sun.xyz));
+        }else if(param>.1&&footprint<.55){
             if(param>1.2&&detail<.41)discard_fragment();
             if(detail<.36&&abs(dot(N,unit(p-f.eye.xyz)))<.75)discard_fragment();
         }
@@ -155,8 +295,104 @@ fragment Surface materials(Interpolants in [[stage_in]],texture2d<float> map [[t
         c*=1.-.18*lineAA(seed.x*3.1,.075,footprint*2.);
     }else if(m==11){
         c*=.63+.33*noise(p.xz*.08)+.31*noise(p.xz*.7)+.12*noise(p.xz*3.);
-    }else if(m==13){glass=.21;}
+    }else if(m==13){glass=f.driveInfo.x>1.?.34:.21;}
     else if(m==0){c*=.94+.12*noise(seed*.72);}
+    else if(m==15){
+        // Aggregate, wheel tracks, broken lane line and solid fog lines.
+        float x=abs(uv.x+(uv.x< -5.?9.9:0.));
+        float micro=noise(p.xz*111.)-.5;
+        float grit=.7*micro+.46*(noise(p.xz*43.)-.5);
+        float wear=noise(uv*float2(3.,.063));
+        float tracks=smoothstep(.09,.38,abs(abs(x-1.75)-.78));
+        float patch=noise(p.xz*.56)*.48+.26*noise(uv*.15)+.26*wear;
+        float edge=1.-smoothstep(.037,.08+pixel.x,abs(x-3.54));
+        float line=(1.-smoothstep(.036,.07+pixel.x,x))*lineAA(uv.y/12.,.125,pixel.y/12.);
+        float mark=max(edge,line)*(.54+.35*noise(p.xz*21.));
+        c*=.45+.22*tracks+.42*patch+.14*wear+grit;
+        c=mix(c,float3(.61,.60,.52),mark);
+        c*=1.-.57*smoothstep(3.67,3.97,x);
+        glass=(.16+.59*smoothstep(.28,.73,patch)+.13*(1.-tracks))*(1.-.89*mark);
+        glass*=.85+grit;
+    }else if(m==16){
+        c*=(.62+.42*noise(p.xz*2.)+.31*noise(p.xz*49.))*(1.-.66*lineAA(uv.y*.55,.004,pixel.y*.55));
+    }
+    else if(m==17){
+        // Tyres follow lane centres independently of the surveyed kerbs.
+        float lane=max(abs(aux),2.5);
+        float x=abs(fract(uv.x/lane+(aux<0.?.5:0.))-.5)*lane;
+        float track=1.-smoothstep(.11,.39,abs(x-.78));
+        float wear=noise(uv*float2(3.,.063));
+        float grit=.66*(noise(p.xz*104.)-.5)+.39*(noise(p.xz*39.)-.5);
+        float patch=noise(p.xz*.47)*.47+.31*noise(p.xz*.136)+.22*wear;
+        c*=.51-.17*track+.67*patch+.10*wear+grit;
+        float inset=param-abs(uv.x);
+        // Dark wet seam, precast gutter and occasional slotted drain.
+        float close=1.-smoothstep(.035,.14,pixel.x);
+        float gutter=close*(1.-smoothstep(.245,.27,inset))*smoothstep(0.,.06,inset);
+        float joint=lineAA(uv.y/2.4,.003,pixel.y/2.4);
+        float grate=1.-smoothstep(.33,.355,abs(fract(uv.y/28.+.21)-.5)*28.);
+        float slot=lineAA(uv.y/.067,.28,pixel.y/.067);
+        c=mix(c,float3(.30,.293,.272)*(.77+.43*patch+.46*grit-.4*joint),gutter);
+        c*=1.-gutter*grate*(.29+.57*slot);
+        c*=.58+.42*smoothstep(.03,.40,inset);
+        glass=(.16+.53*smoothstep(.26,.77,patch)+.11*track)*(.89+grit);
+        glass=mix(glass,.18+.42*grate,gutter);
+    }else if(m==12 && f.driveInfo.x>1.){
+        c*=.61+.33*noise(p.xz*23.)+.12*noise(p.xz*81.);
+    }else if(m==23){
+        c=pavement(uv,pixel,c);
+    }else if(m==24){
+        // Sight lines through a display window intersect a shallow display
+        // shelf, then the back room. Keep the shop fit-out fixed as we pass.
+        float3 d=unit(p-f.eye.xyz);
+        float2 sight=float2(dot(d,float3(N.z,0.,-N.x)),d.y);
+        float2 slope=sight/max(abs(dot(d,N)),.19);
+        float shop=hash21(floor(paint.rb*63.)+floor(N.xz*11.)+floor(uv.x/8.46));
+        float2 q=uv+(1.6+shop)*slope;
+        float2 display=uv+.53*slope;
+        float2 pane=uv/float2(1.41,2.42);
+        float jamb=lineAA(pane.x,.014,pixel.x/1.41);
+        float rail=lineAA(pane.y,.012,pixel.y/2.42);
+        float safety=lineAA((uv.y-1.12)/5.,.004,pixel.y*.2);
+        float shelf=lineAA(display.y/.42,.04,pixel.y/.42)*step(display.y,1.8);
+        float downlight=length(float2((fract(q.x/2.82)-.5)*2.82,q.y-2.56));
+        float light=(1.-smoothstep(.055,.13,downlight))+.19*exp(-3.*downlight);
+        float room=hash21(floor(q*float2(1.2,.7)));
+        float2 cell=display*float2(6.4,2.38);
+        float stock=hash21(floor(cell)+floor(shop*37.));
+        float goods=step(fract(cell.y),.26+.64*stock)*step(.1,fract(cell.x))*step(display.y,1.68);
+        float window=step(.31,shop)*step(0.,display.y)*(1.-smoothstep(.06,.21,footprint));
+        float shade=step(shop,.19)*step(1.74+shop*3.,uv.y);
+        float frame=max(rail,jamb);
+        float3 back=mix(float3(.12,.074,.035),float3(.043,.061,.072),shop)*(.37+.92*room);
+        back=mix(back,mix(float3(.025,.039,.035),float3(.31,.129,.044),stock),window*goods);
+        back*=1.-.69*window*shelf;
+        back=mix(back,float3(.123,.112,.091)*(.69+.31*lineAA(uv.y/.069,.36,pixel.y/.069)),shade);
+        c=mix(back,c*.63,frame)+.30*safety;
+        glass=(.56+.16*room)*(1.-frame);
+        float lit=.19+.81*step(.24,shop);
+        emission=(.013+.041*room+.91*light+.045*window*stock*goods)*lit*(.53+2.26*night)*(1.-frame)*(1.-shade);
+    }else if(m==25){
+        c=masonry(uv,pixel,c);
+    }else if(m==18||m==19||m==21){
+        // Grain stays fixed in the hide as the car and steering wheel rotate.
+        float3 local=transform(p-f.driver.xyz,-f.driver.w);
+        local.yz=spin(local.yz,-f.controls.z);
+        float2 leatherUV=m==21?uv*float2(.171,.0142):local.xz+float2(.27,.78)*local.y;
+        float2 pattern=leatherUV*float2(770.,1040.);
+        float grain=noise(pattern)*.69+.31*noise(pattern*2.7);
+        c*=.73+.56*grain;
+        if(m==21 && abs(sin(uv.x))>.61){
+            float2 hole=leatherUV*238.;
+            hole.x+=.5*fmod(floor(hole.y),2.);
+            c*=.48+.52*smoothstep(.115,.225,length(fract(hole)-.5));
+        }
+        glass=m==19?.31:.014;
+    }else if(m==20)emission=param;
+    else if(m==22){
+        if(length(max(abs(uv-.5)*float2(.288,.078)-float2(.133,.028),0.))>.011)discard_fragment();
+        c=float3(uv,0.);
+    }
     Surface result;
     result.base=half4(half3(c),half(glass));
     result.normal=half4(half2(N.xy),half((N.z<0.?-1.:1.)*(m+1)),half(emission));
@@ -198,16 +434,17 @@ float3 aerial(float3 c,float3 v,float dist,constant Frame &f){
     float3 haze=float3(.34,.351,.408)+float3(.59,.27,.102)*broad+float3(.72,.32,.102)*sunHaze;
     haze=mix(haze,float3(.015,.021,.048)+.022*broad,f.forward.w);
     float extinction=(.000133+.00015*broad)*exp(-.00085*max(0.,f.eye.y+.5*dist*v.y));
+    if(f.driveInfo.x>0.)extinction*=2.25;
     float3 T=exp(-dist*extinction*float3(.88,1.,1.18));
     return mix(haze,c,T);
 }
 float shadeAt(float3 p,float3 N,constant Frame &f,depth2d<float> sm){
     constexpr sampler pc(coord::normalized,address::clamp_to_edge,filter::linear,compare_func::greater_equal);
-    float3 sc=sunCoord(p+N*.24,f);
+    float3 sc=sunCoord(p+N*(f.driveInfo.x>0.?.055:.24),f);
     float2 uv=sc.xy*float2(.5,-.5)+.5;
     if(f.sun.w==0.)return 0.;
     if(any(abs(sc.xy)>.999))return .80*f.sun.w;
-    float z=sc.z+.31/26000.;
+    float z=sc.z+(f.driveInfo.x>0.?.085:.31)/26000.;
     float s=0.;
     float2 r=float2(.73,.39)/float(sm.get_width());
     s+=sm.sample_compare(pc,uv+r,z);s+=sm.sample_compare(pc,uv-r,z);
@@ -297,7 +534,8 @@ float boatWake(float2 p,constant Frame &f){
     float opacity=0.;
     for(int i=0;i<int(f.settings.y);i++){
         float4 w=f.wake[i*2];
-        float2 offset=p-(w.xy+f.eye.w*w.zw);
+        float t=f.driveInfo.x>1.?40.-abs(fmod(f.eye.w,80.)-40.):f.eye.w;
+        float2 offset=p-(w.xy+t*w.zw);
         float2 course=normalize(w.zw);
         float along=-dot(offset,course);
         if(along<0.||along>210.)continue;
@@ -348,7 +586,7 @@ float occlusion(uint2 xy,float3 p,float3 n,float dist,constant Frame &f,depth2d<
         if(any(q<0.)||any(q>=f.viewport.xy))continue;
         float z=depth.read(uint2(q));
         if(z<=0.)continue;
-        float3 delta=f.eye.xyz+viewVector(q,f)*(.5/z)-p;
+        float3 delta=f.eye.xyz+viewVector(q,f)*(nearPlane(f)/z)-p;
         float len=length(delta);
         occ+=saturate((dot(delta,n)-.023)/max(.02,len)-.05)*saturate(1.-len/10.);
     }
@@ -358,13 +596,14 @@ kernel void illuminate(uint2 xy [[thread_position_in_grid]],constant Frame &f [[
             device const Vertex *mesh [[buffer(1)]],primitive_acceleration_structure city [[buffer(2)]],
             texture2d<half,access::read> albedo [[texture(0)]],texture2d<half,access::read> normals [[texture(1)]],
             depth2d<float,access::read> depth [[texture(2)]],depth2d<float> shadow [[texture(3)]],
-            texture2d<half> sky [[texture(4)]],texture2d<half,access::read_write> hdr [[texture(5)]]){
+            texture2d<half> sky [[texture(4)]],texture2d<half,access::read_write> hdr [[texture(5)]],texture2d<half> rear [[texture(6)]]){
     float3 v=viewVector(float2(xy),f);
     float3 d=unit(v);
-    float distZ=.5/max(1.e-8f,depth.read(xy));
+    float distZ=nearPlane(f)/max(1.e-8f,depth.read(xy));
     float3 p=f.eye.xyz+v*distZ;
     float dist=distZ*length(v);
     float3 color;
+    float road=0.;
     if(d.y<0.&&p.y<0.){
         dist=-f.eye.y/d.y;
         p=f.eye.xyz+d*dist;
@@ -379,34 +618,134 @@ kernel void illuminate(uint2 xy [[thread_position_in_grid]],constant Frame &f [[
         int m=int(abs(encoded.z)+.5)-1;
         float sun=shadeAt(p,n,f,shadow);
         float ao=occlusion(xy,p,n,distZ,f,depth);
-        if(f.settings.z<.5&&dist<2400.&&m!=6&&m!=7&&m!=14)
+        if(f.driveInfo.x<2.&&f.settings.z<.5&&dist<2400.&&m!=6&&m!=7&&m!=14)
             ao*=mix(ambientVisibility(p,n,xy,f,city),1.,smoothstep(1100.,2400.,dist));
         color=diffuse(b.xyz,n,p,sun,ao,m==6,f);
         float spec=b.w;
-        if(spec>.001){
+        if(m==22){
+            // The rear camera looks backwards. A mirror must reverse its image.
+            constexpr sampler tap(coord::normalized,address::clamp_to_edge,filter::linear);
+            float2 mirror=float2(1.-b.x,b.y);
+            color=float3(rear.sample(tap,mirror,level(0.)).rgb)*float3(.57,.68,.77);
+        }else if(m==18||m==19||m==21){
+            // Light through the glass above the bonnet. Sample the shadow
+            // above the roof so the exterior shell cannot shade its own trim.
+            float3 r=reflect(d,n);
+            float vis=shadeAt(p+float3(0.,1.18,0.),float3(0.,1.,0.),f,shadow);
+            float3 sunDir=f.sun.xyz;
+            float direct=saturate(dot(n,sunDir));
+            float rim=pow5(1.-saturate(abs(dot(n,d))));
+            float sheen=pow(saturate(dot(r,sunDir)),m==19?140.:46.);
+            float3 amber=float3(1.,.57,.235)*vis;
+            float3 ambient=float3(.36,.42,.49)*(.58+.51*n.y)*(1.-.76*f.forward.w);
+            float3 windshield=unit(float3(sin(f.driver.w),.37,-cos(f.driver.w)));
+            float fill=saturate(dot(windshield,f.sun.xyz));
+            float horizon=pow(saturate(dot(windshield,r)),4.);
+            // A soft highlight from the sky, with a narrower low-sun glint.
+            float3 windowLight=mix(float3(.55,.70,.96),float3(1.,.78,.54),fill);
+            float3 daylight=windowLight*(.16+.84*(1.-f.forward.w));
+            amber+=float3(1.,.66,.29)*fill*(1.-f.forward.w)*.17;
+            color=b.xyz*(ambient+amber*direct*2.35)*(.42+.58*ao);
+            color+=daylight*(.055*horizon+.010*saturate(n.y))*(m==19?2.4:1.);
+            color+=amber*(sheen*(m==19?2.2:.24)+rim*(.008+.44*direct));
+            color+=amber*.091*pow(saturate(dot(r,sunDir)),17.)*saturate(n.y+.08);
+            if(m==18){
+                // The grain breaks up broad highlights across the dash.
+                float3 q=transform(p-f.driver.xyz,-f.driver.w);
+                q.yz=spin(q.yz,-f.controls.z);
+                float2 uv=q.xz+q.y*float2(.27,.78);
+                float glint=noise(uv*float2(672.,859.));
+                color*=.72+.56*glint;
+            }
+            color+=skyLight(r,f,sky,6.)*spec*pow(saturate(.62+r.y),2.)*(.18+.55*rim)*ao;
+        }else if(m==15||m==17){
+            // Stretch running-light glints along the wet surface between the
+            // viewer and each axle. Reject points behind the lights.
+            float contact=1.;
+            float3 glint=0.;
+            float rough=noise(p.xz*27.);
+
+            for(int i=0;i<int(f.driveInfo.y);++i){
+                float4 car=f.cars[i];
+                float2 delta=p.xz-car.xy;
+                float2 q=abs(float2(dot(delta,car.zw),dot(delta,float2(-car.w,car.z))));
+                float2 axis=float2(car.w,-car.z);
+                float facing=dot(axis,car.xy-f.eye.xz);
+                float2 lamp=car.xy-axis*2.37*sign(facing)-f.eye.xz;
+                float along=dot(lamp,d.xz);
+                float gap=along-dist;
+                if(gap>0. && gap<along*.65 && along<100.){
+                    float lateral=abs(dot(lamp,float2(d.z,-d.x)));
+                    float spread=.14+.033*gap;
+                    float streak=exp(-sq((lateral-.71)/spread))*exp(-gap*.11)*saturate(1.-along*.01);
+                    glint+=streak*(facing<0.?float3(.83,.92,1.15):float3(.87,.025,.005));
+                }
+                contact*=.16+.84*smoothstep(.0,.72,length(max(q-float2(.80,1.98),0.)));
+            }
+            if(f.driveInfo.x>1.){
+                float2 axis=float2(sin(f.driver.w),-cos(f.driver.w));
+                float2 dp=p.xz-f.driver.xz;
+                float ahead=dot(dp,axis),across=abs(dot(dp,float2(axis.y,-axis.x)));
+                float beam=smoothstep(1.,5.,ahead)*(1.-smoothstep(7.,38.,ahead));
+                beam*=1.-smoothstep(.8+ahead*.09,1.7+ahead*.20,across);
+                color+=float3(.035,.038,.042)*beam*(.14+f.forward.w);
+            }
+            color=(color+glint*spec*(.015+.34*rough*rough))*contact;
+            road=spec*contact*ao;
+        }else if(spec>.001){
             if(dot(n,d)>0.)n=-n;
             float3 r=reflect(d,n);
             float3 env=skyLight(r,f,sky,3.);
             if(r.y<0.)env*=mix(.13,.87,exp(9.*r.y));
             float3 reflection=env;
-            if(dist<3600.&&f.settings.z<.5&&r.y<.9)
+            if(dist<3600.&&(f.settings.z<.5||(f.driveInfo.x>1.&&dist<20.))&&r.y<.9)
                 reflection=traceReflect(p+n*.095,r,env,.08,f,mesh,city,shadow);
             float fresnel=pow5(1.-saturate(-dot(n,d)));
             float strength=mix(.31*spec,.68,fresnel);
+            if(f.driveInfo.x>1. && (m==13||m==3)){
+                // Bright clearcoat above the base paint, with dark lower panels.
+                strength=mix(m==13?.12:.33,.82,fresnel);
+                color*=float3(.85,.90,.95)*(.64+.36*saturate(.6+n.y));
+                color+=sun*float3(.38,.27,.17)*pow(saturate(dot(r,f.sun.xyz)),95.);
+            }
             color=color*(1.-strength)+reflection*strength*float3(.63,.83,1.)*(.61+.39*ao);
             color+=sun*spec*float3(7.,4.5,2.1)*pow(saturate(dot(r,f.sun.xyz)),1100.)*(1.-f.forward.w);
         }
-        if(m==7||m==14)color+=b.xyz*encoded.w;
+        if(f.driveInfo.x>1. && f.forward.w>.01 && dist<86. && (m<18||m>22)){
+            for(int i=0;i<12;i++){
+                float4 bulb=f.lamps[i];
+                float3 ray=bulb.xyz-p;
+                float r2=dot(ray,ray);
+                if(r2>520.*bulb.w || ray.y<0.)continue;
+                float3 l=unit(ray);
+                float power=sq(1.-r2/(520.*bulb.w))*bulb.w*l.y*f.forward.w;
+                float3 tint=bulb.w<.9?float3(1.,.52,.25):float3(1.,.76,.52);
+                float edge=pow(saturate(dot(reflect(d,n),l)),m==13?95.:30.);
+                color+=tint*power*((b.xyz+.045)*saturate(dot(n,l))*26./(18.+r2)+edge*spec*.73);
+            }
+        }
+        if(f.driveInfo.x>1. && (m==3||m==9)){
+            // The existing Quay arches and Bell Tower ribs after dusk.
+            if(p.y>4. && distance(p.xz,float2(304.,-117.))<7.)
+                color+=float3(.01,.42,.23)*f.forward.w*(m==9?1.:.19);
+            if(m==9 && p.y>5. && p.y<23. && distance(p.xz,float2(78.,-85.))<58.)
+                color+=float3(.27,.034,.52)*f.forward.w;
+        }
+        if(m==12&&f.driveInfo.x>1.)color+=b.xyz*.16*f.forward.w;
+        if(m==7||m==14||m==20)color+=b.xyz*encoded.w;
         else color+=mix(float3(1.,.54,.25),float3(.69,.84,1.),noise(floor(p.xz*.022)+floor(p.y*.26)))*encoded.w;
         if(m==5||m==8){
             float light=noise(p.xz*.052);
             color+=float3(.15,.074,.026)*pow(light,5.)*f.forward.w;
         }
         color=aerial(color,d,dist,f);
+        // Reserve negative reflectivity for foreground lens softness.
+        if(m>=18&&m<=22)road=m==21?-1.:-.56;
     }
     float sample=f.settings.x;
-    if(sample>0.)color=mix(float3(hdr.read(xy).xyz),color,1./(sample+1.));
-    hdr.write(half4(half3(clamp(color,0.,48.)),1.h),xy);
+    float4 result=float4(color,road);
+    if(sample>0.)result=mix(float4(hdr.read(xy)),result,1./(sample+1.));
+    hdr.write(half4(clamp(result,float4(0.,0.,0.,-1.),float4(48.))),xy);
 }
 kernel void highlights(uint2 xy [[thread_position_in_grid]],constant Frame& f [[buffer(0)]],
        texture2d<half,access::read> hdr [[texture(0)]],texture2d<half,access::write> glow [[texture(1)]]){
@@ -424,12 +763,81 @@ float3 filmic(float3 x){
 }
 kernel void grade(uint2 xy [[thread_position_in_grid]],constant Frame &f [[buffer(0)]],
            texture2d<half> hdr [[texture(0)]],texture2d<half> glow [[texture(1)]],
-           texture2d<half,access::write> out [[texture(2)]]){
+           texture2d<half,access::write> out [[texture(2)]],texture2d<float> cabin [[texture(3)]]){
     constexpr sampler tap(coord::normalized,address::clamp_to_edge,filter::linear,mip_filter::linear);
     float2 uv=(float2(xy)+.5)/f.viewport.xy,q=uv-.5;
     float r2=dot(q,q);
     uv-=q*r2*.008;
-    float3 c=float3(hdr.sample(tap,uv,level(0)).rgb);
+    float4 beauty=float4(hdr.sample(tap,uv,level(0)));
+    float3 c=beauty.rgb;
+    float sunlit=0.;
+    float2 lens=uv;
+    if(f.driveInfo.x>0.){
+        float3 S=f.sun.xyz;
+        float solar=dot(S,f.forward.xyz);
+        float2 disc=.5+float2(dot(S,f.right.xyz),-dot(S,f.up.xyz)/f.up.w)*.5/(f.right.w*max(.001,solar));
+        float flux=0.;
+        float footprint=log2(f.viewport.x/330.);
+        for(int j=-2;j<=2;j++)
+            flux+=float(glow.sample(tap,disc+float2(.002*j,0.),level(footprint)).r);
+        // The direct solar streak can wink through leaves, while the veil
+        // and cabin respond to a much larger patch of the bright sky.
+        float broad=float(glow.sample(tap,disc,level(footprint+3.1)).r);
+        float skyFill=smoothstep(.016,.79,broad);
+        sunlit=.85*skyFill+.15*smoothstep(.54,4.2,flux);
+        float inView=smoothstep(.05,.35,solar)*(1.-smoothstep(.46,.56,max(abs(disc.x-.5),abs(disc.y-.5))))*f.sun.w;
+        sunlit*=inView;
+        flux*=inView;
+        float2 delta=(uv-disc)*float2(1.,f.up.w);
+        if(beauty.w>.001){
+            // Screen-space reflection broken up by coarse asphalt and shallow puddles.
+            float3 d=unit(viewVector(float2(xy),f));
+            float3 p=f.eye.xyz+d*(((f.driveInfo.x>1.?f.driver.y:2.46)-f.eye.y)/min(-.0001,d.y));
+            float2 ripple=float2(noise(p.xz*6.3),noise(p.zx*8.5))-.5;
+            float2 mirror=uv+float2(0.,d.y/(f.up.w*f.right.w*dot(d,f.forward.xyz)));
+            float3 reflected=0.;
+            for(int j=-5;j<=5;++j) {
+                float2 offset=float2(.005,.036)*ripple+float2(.0008*j,.012*j);
+                reflected+=min(float3(3.),float3(hdr.sample(tap,mirror+offset,level(0.)).rgb))/11.;
+            }
+            float wet=beauty.w*(.10+.56*pow5(saturate(1.+d.y)));
+            c=mix(c,reflected,wet);
+        }
+        float r=length(delta);
+        c+=float3(1.,.48,.17)*sunlit*(.135*exp(-5.*r)+.30*exp(-16.*r));
+        c+=float3(.34,.36,.49)*smoothstep(.54,4.2,flux)*exp(-abs(delta.y)*570.-abs(delta.x)*8.)*.42;
+        // Specks on the windscreen catch the sun near the axis of the lens.
+        float motes=smoothstep(.78,.97,noise(lens*float2(840.,470.)));
+        if(f.driveInfo.x==1. || f.driveInfo.z>0.)c+=float3(.15,.09,.05)*exp(-r*9.)*sunlit*motes;
+        float2 ghost=(uv-.5+(disc-.5)*.72)*float2(1.,f.up.w);
+        c+=float3(.025,.061,.058)*sunlit*exp(-sq(length(ghost)*24.));
+        float t=f.eye.w;
+        lens=.5+(uv-.5)*.986+float2(.0016*sin(t*2.24),.0021*sin(t*6.1)+.001*sin(t*13.7));
+        if(f.driveInfo.z>0.){
+            // Reflected light comes from this frame's dash, including the wheel
+            // and gauge cluster, so it changes with input, sun direction and shade.
+            if(beauty.w<0.){
+                float2 radius=float2(.00102,.00181)*(-beauty.w);
+                float3 soft=c*2.;
+                for(int j=0;j<8;j++){
+                    float a=float(j)*pi*.25;
+                    soft+=float3(hdr.sample(tap,uv+radius*float2(cos(a),sin(a)),level(0.)).rgb);
+                }
+                c=mix(c,soft*.1,.75);
+            }else{
+                float2 reflectedUV=float2(.5+(uv.x-.5)*.94,.86+(.82-uv.y)*.48);
+                float4 dash=float4(hdr.sample(tap,reflectedUV,level(0.)));
+                c+=min(dash.rgb,float3(.095))*.042*step(dash.w,-.1)*smoothstep(.46,.72,uv.y)*(1.-smoothstep(.78,.88,uv.y));
+            }
+        }else if(f.driveInfo.x==1.){
+            float4 reflection=cabin.sample(tap,float2(lens.x,.766+(.84-lens.y)*.78));
+            c+=reflection.rgb*.045*smoothstep(.43,.89,uv.y)*(.4+sunlit);
+        }
+        c*=float3(1.23,1.12,1.01);
+        c*=mix(float3(.54,.71,.78),float3(1.),smoothstep(-.05,.33,uv.y));
+        lens.y-=.016*smoothstep(23.,39.,t);
+        lens.x+=.025*smoothstep(23.,39.,t)-.028*smoothstep(1.,5.,t)*(1.-smoothstep(5.,10.,t));
+    }
     float3 bloom=0.;
     for(int i=0;i<6;i++)bloom+=float3(glow.sample(tap,uv,level(float(i)+.6)).rgb)*(.026-i*.0026);
     for(int j=-4;j<=4;j++)bloom+=float3(glow.sample(tap,uv+float2(.011*j,0),level(2)).rgb)*float3(.0008,.0014,.0025);
@@ -443,6 +851,15 @@ kernel void grade(uint2 xy [[thread_position_in_grid]],constant Frame &f [[buffe
     float luma=dot(graded,float3(.2126,.7152,.0722));
     graded=mix(float3(luma),graded,.89);
     graded=pow(saturate(graded),float3(.45455));
+    if(f.driveInfo.x==1.){
+        float4 trim=cabin.sample(tap,lens);
+        for(int j=0;j<8;j++){
+            float a=float(j)*pi*.25;
+            trim+=cabin.sample(tap,lens+.0013*float2(cos(a),1.78*sin(a)));
+        }
+        trim/=9.;
+        graded=graded*(1.-trim.a)+trim.rgb*(.63+.24*sunlit);
+    }
     float grain=(hash21(float2(xy)+fract(f.eye.w*1.17)*64.)-.5)*.013;
     graded=graded*.972+float3(.023,.024,.031)+grain;
     out.write(half4(half3(graded),1.h),xy);

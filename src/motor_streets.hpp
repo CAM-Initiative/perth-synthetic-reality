@@ -1,0 +1,242 @@
+#pragma once
+#include "motor_furniture.hpp"
+#include "motor_heritage.hpp"
+#include <array>
+
+namespace motor {
+struct Streets {
+    static constexpr int resolution = 8192;
+    std::array<std::vector<float>, 5> plants;
+    NSData *mask;
+    std::vector<F4> lights;
+    // Neighbour lookup for survey duplicates, inferred trees and parked cars.
+    struct Index {
+        std::unordered_map<int, std::vector<Point>> cells;
+        static int key(Point q) { return int(floorf(q.x / 5)) + 4096 * int(floorf(q.y / 5)); }
+        void insert(Point q) { cells[key(q)].push_back(q); }
+        bool close(Point q, float radius) const {
+            for (int a = -1; a <= 1; ++a)
+                for (int b = -1; b <= 1; ++b) {
+                    auto it = cells.find(key(q) + a + 4096 * b);
+                    if (it == cells.end())
+                        continue;
+                    for (auto p : it->second)
+                        if (simd_length_squared(q - p) < radius * radius)
+                            return true;
+                }
+            return false;
+        }
+    } trees, fixtures, parking;
+    static NSData *unzip(const char *name, size_t maxSize = 8 << 20) {
+        auto f = gzopen(name, "rb");
+        if (!f)
+            throw std::runtime_error(std::string("Cannot open ") + name);
+        NSMutableData *data = [NSMutableData dataWithLength:maxSize];
+        int count = gzread(f, data.mutableBytes, unsigned(maxSize));
+        bool ok = count > 0 && gzgetc(f) < 0 && gzeof(f);
+        if (gzclose(f) != Z_OK || !ok)
+            throw std::runtime_error(std::string("Invalid compressed data: ") + name);
+        data.length = count;
+        return data;
+    }
+    static id json(const char *path) {
+        id data = [NSJSONSerialization JSONObjectWithData:unzip(path) options:0 error:nil];
+        if (!data)
+            throw std::runtime_error(std::string("Invalid street data: ") + path);
+        return data;
+    }
+    // Replace the obelisk and Wellington Buildings extrusions without
+    // disturbing the terrain or their neighbours in the aerial mesh.
+    static size_t removeReplacedBlocks(float *v, size_t bytes) {
+        size_t dst = 0;
+        for (size_t i = 0; i < bytes / sizeof(float); i += 48) {
+            auto p = v + i;
+            if (wellingtonShell(p))
+                continue;
+            bool inside = p[3] == 0 || p[3] == 2 || p[3] == 3 || p[3] == 10;
+            for (int j = 0; inside && j < 48; j += 16)
+                inside = p[j] > -989 && p[j] < -965 && p[j + 2] > 81 && p[j + 2] < 104 && p[j + 1] > 24 &&
+                         p[j + 1] < 32;
+            if (inside)
+                continue;
+            if (dst != i)
+                std::copy_n(p, 48, v + dst);
+            dst += 48;
+        }
+        return dst * sizeof(float);
+    }
+    static bool inArea(float x, float z) { return x * x + (z + 200) * (z + 200) < 2400 * 2400; }
+    bool exclude(const World &world, float x, float z, int model) const {
+        if (!inArea(x, z))
+            return false;
+        int col = int((x + 2400) * resolution / 4800), row = int((z + 2600) * resolution / 4800);
+        int tag = static_cast<const uint8_t *>(
+            mask.bytes)[std::min(row, resolution - 1) * resolution + std::min(col, resolution - 1)];
+        if (tag == 4 || tag == 5 || tag == 6 || tag == 7 || tag == 8 || tag == 10)
+            return true;
+        // The old aerial scatter included the forecourt and the steps
+        // in front of the State War Memorial.
+        if (x > -1014 && x < -965 && z > 73 && z < 108)
+            return true;
+        float margin = model == 8 || model == 9 ? .95f : .55f;
+        if (world.blocked(x, z) || world.onRoad(x, z, margin) || parking.close({x, z}, 1.45f))
+            return true;
+        if (model == 8 || model == 9)
+            return world.onPavement(x, z);
+        return world.onRoad(x, z, 6.f) || trees.close({x, z}, 4.f);
+    }
+    static void frontage(std::vector<float> &mesh, const World &world, NSArray *row) {
+        if ([row[7] unsignedIntValue] == 148802770)
+            return; // both street elevations have a custom model
+        V a{[row[0] floatValue], 0, [row[1] floatValue]}, b{[row[2] floatValue], 0, [row[3] floatValue]};
+        V n = simd_normalize(V{[row[4] floatValue], 0, [row[5] floatValue]});
+        int style = [row[6] intValue];
+        if (style >= 2) {
+            heritage(mesh, world, style, a, b, n);
+            return;
+        }
+        V center = (a + b) * .5f;
+        float width = simd_length(b - a);
+        float ground = world.height(center.x, center.z);
+        float first = world.height(a.x, a.z), last = world.height(b.x, b.z);
+        float base = std::min({ground, first, last});
+        if (std::max({ground, first, last}) - base > 2.4f)
+            return;
+        center.y = base;
+        Masonry wall{mesh, center, n};
+        // Shorten awnings at narrow footways, building corners and alleys.
+        float depth = style ? 1.91f : .39f;
+        int steps = int(ceilf(width));
+        for (int i = 0; i <= steps; ++i) {
+            V p = a + (b - a) * (float(i) / steps);
+            // Never extend generic shop trim over an estimated road,
+            // including at the far endpoint of a long wall.
+            if (world.onRoad(p.x, p.z, .25f))
+                return;
+            while (depth > .12f) {
+                V q = p + n * depth;
+                if (!world.onRoad(q.x, q.z, .25f) && !world.blocked(q.x, q.z))
+                    break;
+                depth -= .32f;
+            }
+        }
+        unsigned id = [row[7] unsignedIntValue];
+        V colours[] = {{.13f, .21f, .23f},
+                       {.26f, .29f, .30f},
+                       {.47f, .17f, .12f},
+                       {.18f, .27f, .23f},
+                       {.13f, .14f, .15f}};
+        V enamel = colours[id % 5], frame = id % 3 ? wall.ink : wall.stone;
+        wall.panel(0, -.36f, .055f, width, 3.59f, style ? enamel : frame, 24);
+        wall.box(0, -.25f, .12f, width, .64f, .12f, frame);
+        int bays = std::max(1, int(roundf(width / 4.45f)));
+        for (int i = 0; i <= bays; ++i)
+            wall.box((width - .16f) * (float(i) / bays - .5f), -.22f, .161f, .16f, 3.46f, .15f, frame);
+        // A full-size doorway gives the eye another scale reference alongside
+        // the kerb. Keep hardware inside the checked awning clearance.
+        if (width / bays > 2.6f && depth > .26f && std::max(ground, last) - base < .38f) {
+            float door = width * ((float(id % bays) + .5f) / bays - .5f);
+            V alloy{.52f, .51f, .472f};
+            for (float sign : {-1.f, 1.f}) {
+                wall.box(door + sign * .983f, 0, .15f, .074f, 2.43f, .098f, frame);
+                wall.box(door + sign * .091f, .86f, .212f, .035f, .58f, .053f, alloy, 3);
+            }
+            wall.box(door, 0, .137f, .042f, 2.42f, .071f, frame);
+            wall.box(door, 2.39f, .15f, 2.04f, .113f, .094f, frame);
+            wall.box(door, .01f, .18f, 2.04f, .122f, .156f, alloy);
+        }
+        depth = std::max(.18f, depth);
+        wall.box(0, 3.10f, depth, width, .13f, depth, frame);
+        wall.box(0, 3.12f, depth + .03f, width, style ? .54f : .15f, .065f, style ? enamel : frame);
+        NSString *title = row[8];
+        if (title.length && title.length <= 36)
+            wall.inscription(title.uppercaseString, 0, 3.39f, depth + .055f, std::min(width - .42f, 10.f),
+                             .29f, wall.cream);
+    }
+    void load(const World &world, std::vector<float> &mesh) {
+        for (auto &c : world.parked)
+            for (float k : {-1.45f, 0.f, 1.45f})
+                parking.insert(c.point() + k * forward(c.yaw));
+        NSDictionary *layer = json("geo/street.json.gz");
+        int count = 0, treeCount = 0;
+        for (NSArray *row in layer[@"objects"]) {
+            V p{[row[0] floatValue], 0, [row[1] floatValue]}, n{[row[3] floatValue], 0, [row[4] floatValue]};
+            int type = [row[2] intValue];
+            float radius = (type == 6 || type == 9) ? .99f : .43f;
+            if (simd_length_squared(n) < .5f)
+                continue;
+            n = simd_normalize(n);
+            for (int i = 0; i < 3 && world.onRoad(p.x, p.z, radius); ++i)
+                p -= .46f * n;
+            Point q{p.x, p.z};
+            if (world.onRoad(p.x, p.z, radius) || world.blocked(p.x, p.z) || parking.close(q, 1.7f) ||
+                fixtures.close(q, 1.45f))
+                continue;
+            p.y = world.height(p.x, p.z) - (world.onPavement(p.x, p.z) ? -.04f : .135f);
+            furniture(mesh, type, p, n);
+            if (type == 3) {
+                V lamp = p + 2.15f * n;
+                lights.push_back(F4{lamp.x, lamp.y + 9.075f, lamp.z, 1.f});
+            }
+            fixtures.insert(q);
+            ++count;
+        }
+        for (NSArray *rows in @[ json("geo/perth-trees.json.gz"), layer[@"trees"] ]) {
+            for (NSArray *row in rows) {
+                float x = [row[0] floatValue], z = [row[1] floatValue], h = [row[2] floatValue];
+                Point q{x, z};
+                if (world.onRoad(x, z, .6f) || world.blocked(x, z) || parking.close(q, 1.72f) ||
+                    fixtures.close(q, 1.2f) || trees.close(q, row.count > 4 ? 1.8f : 3.3f))
+                    continue;
+                NSString *name = row.count > 4 ? row[4] : @"";
+                bool palm = [name hasPrefix:@"Washingtonia"] || [name hasPrefix:@"Phoenix"] ||
+                            [name hasPrefix:@"Livistona"] || [name hasPrefix:@"Syagrus"] ||
+                            [name hasPrefix:@"Archontophoenix"];
+                uint32_t seed = [row[3] unsignedIntValue] * 2654435761u;
+                float r = ((seed >> 8) & 65535) / 65536.f;
+                int model = palm ? 4 : [name hasPrefix:@"Eucalyptus"] ? 2 : int(seed >> 30);
+                constexpr float tall[] = {11.59f, 9.61f, 14.05f, 9.24f, 10.3f};
+                float scale = h > 0 ? std::clamp(h / tall[model], .23f, 1.58f) : .62f + .46f * r;
+                float y = world.height(x, z) - (world.onPavement(x, z) ? -.02f : .19f);
+                auto &v = plants[model];
+                v.insert(v.end(), {x, y, z, scale, 6.283f * (seed & 255) / 256.f, .85f + .25f * r,
+                                   .90f + .20f * r, .86f + .21f * r});
+                trees.insert(q);
+                ++treeCount;
+            }
+        }
+        // Remap low-poly reserve scatter to matching detailed trees. Use
+        // the original instance locations and tint, never move the trunk.
+        for (int i = 5; i <= 7; ++i) {
+            std::ifstream input("data/tree" + std::to_string(i) + ".inst", std::ios::binary);
+            float p[8];
+            while (input.read(reinterpret_cast<char *>(p), sizeof(p))) {
+                if (!inArea(p[0], p[2]) || exclude(world, p[0], p[2], i))
+                    continue;
+                auto &group = plants[i - 5];
+                group.insert(group.end(), p, p + 8);
+            }
+        }
+
+        for (NSArray *row in layer[@"fronts"])
+            @autoreleasepool {
+                auto size = mesh.size();
+                frontage(mesh, world, row);
+                if (mesh.size() > size && [row[6] intValue] == 1) {
+                    float x = .5f * ([row[0] floatValue] + [row[2] floatValue]) + [row[4] floatValue];
+                    float z = .5f * ([row[1] floatValue] + [row[3] floatValue]) + [row[5] floatValue];
+                    lights.push_back(F4{x, world.height(x, z) + 2.95f, z, .42f});
+                }
+            }
+        for (int i = 0; i < 15; ++i) {
+            float x = 332.f + 37.f * i, z = drive::center(x) - 5.31f;
+            if (!world.onRoad(x, z, .12f) && !world.blocked(x, z))
+                lights.push_back(F4{x, drive::surface + 9.62f, z, 1.35f});
+        }
+        memorial(mesh, world);
+        wellington(mesh, world);
+        std::cout << "Street layer: " << treeCount << " trees, " << count << " furnishings, "
+                  << world.parked.size() << " off-street and " << world.kerbside.size() << " kerbside cars\n";
+    }
+};
+} // namespace motor

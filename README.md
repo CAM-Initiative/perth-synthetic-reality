@@ -39,6 +39,18 @@ You can see that test in the [60-second film](https://github.com/elcronos/perth-
 
 ## Run it yourself
 
+### Drive through Perth
+
+**Apple silicon Mac** · Open **Drive Perth.app** if you have a packaged build. From this checkout, follow the [native setup](docs/RENDER.md#drive-the-city) and double-click [Drive Perth.command](Drive%20Perth.command). The drive starts on Riverside Drive at sunset. Steer with **WASD** or the arrows. Press **C** and drag to see the car from the side. Press **M** to jump to a street or browse the [photo guide](references/ATTRIBUTION.md), **N** for night and **H** for the controls. **G** opens Google Street View near the current 3D camera in your browser.
+
+The [WebGL contribution by agileandy](https://github.com/elcronos/perth-synthetic-reality/pull/1) supplies the road network, driving and map features. The Metal version adds a right-hand-drive 3D cockpit, working instruments, a live rear-view mirror, detailed cars, changing reflections and stereo sound. Across the 182 km road network, the native scene uses mapped pavements and shopfronts, street furniture, and planting locations from the City of Perth and OpenStreetMap. [City kerb lines](geo/README.md#road-widths-and-parking) inform 21 km of road widths. Select **Wellington Buildings** in the photo guide to compare the corner of William and Wellington Streets with the model, then press **W** to drive north from Murray Street.
+
+**Windows, macOS or Linux** · Build the [single-file browser edition](portable/README.md#single-file-demo) from this checkout, open it and select **Drive**. It has a chase camera and the interactive map. The original hosted release linked below predates the new driving controls.
+
+To make a 40-second film without the map or controls, run `./scripts/drive-demo.sh cinema` on a Mac with the [native setup](docs/RENDER.md#drive-the-city). It saves `film/Perth - City at Dusk.mp4`. The four cockpit shots follow Riverside Drive, Terrace Road, James Street and William Street.
+
+For the original fixed-camera shot, [render the Riverside Drive film](docs/RENDER.md#drive-into-perth-at-sunset) on an Apple silicon Mac. The 40-second shot follows the westbound lanes along the Swan River towards Barrack Square.
+
 ### Explore in a browser
 
 **[Open the live demo](https://elcronos.github.io/perth-synthetic-reality/)** on Windows, macOS or Linux in a recent browser with WebGL 2 and hardware acceleration. The whole scene loads in one 12 MB HTML file. No installation or API key is required.

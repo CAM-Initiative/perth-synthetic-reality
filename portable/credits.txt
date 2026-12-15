@@ -1,10 +1,19 @@
 Perth • Synthetic Reality
 
+Driving mode and mapz adaptation by agileandy, MIT.
+https://github.com/elcronos/perth-synthetic-reality/pull/1
+
 Map data © OpenStreetMap contributors.
 https://www.openstreetmap.org/copyright
-The adapted geographic database, including the portable city mesh and
-ground atlas, is offered under the Open Database License (ODbL) 1.0.
+The adapted geographic database, including the portable city mesh, the
+road graph, the drive data, the map image and the ground atlas, is offered
+under the Open Database License (ODbL) 1.0.
 https://opendatacommons.org/licenses/odbl/1-0/
+
+Kerb Lines © City of Perth, CC BY 4.0. Kerb geometry adapted to estimate
+mid-block widths for the drive mesh and map.
+https://www.arcgis.com/home/item.html?id=a5412ab1df0045df87b748f644831ed2
+https://creativecommons.org/licenses/by/4.0/
 
 Additional outlines and heights from Microsoft Global ML Building Footprints.
 https://github.com/microsoft/GlobalMLBuildingFootprints

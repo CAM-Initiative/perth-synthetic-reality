@@ -4,6 +4,20 @@
 
 The original source code, shaders, build scripts, prompt and project documentation are available under [MIT](LICENSE). Keep the copyright and permission notice in copies or substantial portions of the software. Third-party data, their geographic derivatives, reference material, names and marks retain the terms below. The MIT grant does not relicense these inputs or the rendered films. Host libraries, system fonts and neural voice weights are external dependencies.
 
+## Interactive driving
+
+[agileandy’s PR #1](https://github.com/elcronos/perth-synthetic-reality/pull/1) contributed the WebGL driving mode, including mapz driving physics, map and traffic code, under the repository’s MIT licence. This version uses [commit 6f22242](https://github.com/elcronos/perth-synthetic-reality/commit/6f22242a0108beb2127806c1b1d4fff6f867d4bb). The C++ version adapts that logic and shares the road, collision and map assets. The road graph in `portable/roads.json`, derived layers in `portable/drive.gz` and `portable/minimap.jpg` include OpenStreetMap contributions under ODbL 1.0.
+
+The native street layer uses OpenStreetMap building outlines, amenities, street furniture, land cover and trees from the [Perth extract](geo/README.md). The derived `geo/street.json.gz` and `geo/street-cover.gz` are available under ODbL 1.0. Storefront names are mapped points of interest. Signs, vehicle models and architectural features are artistic reconstructions.
+
+[Trees in the City](https://catalogue.data.wa.gov.au/dataset/perth-trees-in-the-city) © City of Perth, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The separate `geo/perth-trees.json.gz` snapshot contains local coordinates, tree identifiers, botanical names and reported heights within the driving area. The scene omits duplicates and conflicting placements, estimates missing heights and uses procedural vegetation models.
+
+[Kerb Lines](https://www.arcgis.com/home/item.html?id=a5412ab1df0045df87b748f644831ed2) and [Parking Bays Restrictions](https://www.arcgis.com/home/item.html?id=f0224db0c0784dd88fb5820676eced5f) © City of Perth, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The [driving layer](geo/README.md#road-widths-and-parking) converts kerb lines to estimated mid-block widths and filters parking polygons for vehicle and line placement. The adaptations are in `geo/road-widths.json`, `geo/parking-bays.json`, the road mesh, the maps and the street layer. Occupancy is simulated.
+
+The [photo guide](references/ATTRIBUTION.md) has individual source, author and licence links for all eleven Wikimedia Commons images. The interactive video shows the original Quay Bridge crop by Tomer_T from Dietmar Rabich’s photograph, the Perth Station photograph by -wuppertaler and the Wellington Buildings photograph by Steelkamp. The last photograph informed the 3D corner model. Keep the respective credits with those images. The optional Street View command opens Google Maps externally. The project includes no Google imagery.
+
+The native interactive cockpit, mirror, vehicles, icon and engine audio are procedural. The local Mac app includes SDL and libjpeg-turbo. Their notices are in `Contents/Resources/Licenses`.
+
 ## Film and still credits
 
 Map data © OpenStreetMap contributors, distributed under the Open Database License 1.0. [openstreetmap.org/copyright](https://www.openstreetmap.org/copyright)
@@ -13,6 +27,8 @@ Additional building geometry and estimates from Microsoft Global ML Building Foo
 Terrain produced using Copernicus WorldDEM-30 © DLR e.V. 2010-2014 and © Airbus Defence and Space GmbH 2014-2018 provided under COPERNICUS by the European Union and ESA; all rights reserved. The original surface model was filtered, resampled and locally graded. [Copernicus data terms](https://dataspace.copernicus.eu/explore-data/data-collections/copernicus-contributing-missions/collections-description/COP-DEM)
 
 Lighting from *Industrial Sunset (Pure Sky)* by Sergej Majboroda and Jarod Guest, Poly Haven, CC0. [Asset page](https://polyhaven.com/a/industrial_sunset_puresky) · [CC0 terms](https://polyhaven.com/license)
+
+The Riverside Drive cut also uses an AI-generated transparent [cockpit foreground](src/drive-interior.png) made with OpenAI image generation for this shot. The signs use Helvetica Neue from macOS at render time. The vehicle models and stereo cabin sound are procedural.
 
 The video files contain these credits in their metadata. Use the credits above in the description or alongside any shared film or still, since platforms can strip metadata. Supply the corresponding adapted geographic data under ODbL for public distribution. The packaged source and data provide the inputs and procedures for rebuilding them.
 

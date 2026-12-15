@@ -6,7 +6,7 @@ Orbit Elizabeth Quay, look west into the sunset or switch on the city lights. Th
 
 ## Single-file demo
 
-GitHub Pages serves the same 12 MB file you can [download for offline use](https://github.com/elcronos/perth-synthetic-reality/releases/download/v1.0.1/perth-demo.html). Double-click the downloaded file in a recent browser. Its geometry, shaders, textures and credits are embedded.
+The [v1.0.1 download](https://github.com/elcronos/perth-synthetic-reality/releases/download/v1.0.1/perth-demo.html) contains the original orbit viewer. For **Drive**, use the new file built from this checkout (about 18 MiB). Double-click it in a recent desktop browser. The scene, map, shaders and credits are embedded. The [native Mac app](../docs/RENDER.md#drive-the-city) adds the cockpit and higher-detail cars.
 
 To make your own copy with Python 3.10 or later, run `python3 portable/bundle.py` from the repository root. On Windows use `py portable/bundle.py`. Open `build/release/perth-demo.html` to check the result. For static hosting, name the generated file `index.html`. This repository publishes that file from the root of the [gh-pages branch](https://github.com/elcronos/perth-synthetic-reality/tree/gh-pages).
 
@@ -38,13 +38,28 @@ If Python is installed as `python` use that command instead. A local HTTP server
 4. Select **Swan River**, **West sunset** or **Rooftops**. Press **Play** to resume the orbit and animated ripples. The viewer starts paused when the browser requests reduced motion.
 5. Select **Civic Heart** for a closer orbit above South Perth. The Mill Point tower is on the left of the shared podium, with the shorter Mends tower to its right. Drag to inspect the rounded end, then move the light slider to see the façade at night.
 
+## Drive through the city
+
+1. Press **Drive** (or **C**). A car starts in the left lane of The Esplanade, north of Elizabeth Quay, and a chase camera follows it.
+2. Steer with the arrow keys or **W A S D**. Hold **Space** for the handbrake.
+3. The car stops at buildings, at the river, at other moving cars and at the edge of the detailed city, 2.4 km from the centre.
+4. The round map in the corner turns with the car. Press **M** for the full map, then click near a street. The car goes to a lane of the nearest road.
+5. Press **G** while driving or viewing the map to open [Google Street View](https://developers.google.com/maps/documentation/urls/get-started#street-view-action) in a new tab. This sends the simulated car's position and heading to Google Maps only when you press **G**. The nearest available panorama may be on a different street. Street View needs internet access. The drive itself works offline.
+6. Press **Esc**, **Stop driving** or a viewpoint to go back to the orbit.
+
+The car physics ([drive.js](drive.js)), the map ([minimap.js](minimap.js)) and the road start ([roads.js](roads.js)) come from the mapz drive game. [collision.py](collision.py) makes `drive.gz` and `minimap.jpg` from `city.gz`, `ground.jpg`, `roads.json` and the checked-in [width lookup](../geo/road-widths.json). A cell is open water where the mesh has no terrain and no bridge deck. A cell is a building where a solid surface is more than 0.6 m above the road. The parked cars and the trees do not stop the car. The car casts no shadow, because the shadow maps are static.
+
+In drive mode 160 cars drive on the roads near the player. They keep to the left, follow the car ahead, brake for the player and go round it when it stops. The traffic ([traffic.js](traffic.js)) comes from the mapz drive game too. The portable export drops small triangles, so each stationary vehicle of the city mesh is only some fragments. [vehicles.py](vehicles.py) finds these fragments, and the drive mode hides them. A whole parked car ([car.js](car.js)) stands in the place of each vehicle that is not on a road. The orbit views do not change. At a tunnel mouth, where a road is cut, a car turns round.
+
+In drive mode the roads show asphalt, kerbs and lane lines. `roads.json` holds the road centre lines of the mapz Perth scene, which come from OpenStreetMap ways. It has no service roads and no pedestrian streets. [collision.py](collision.py) cuts a road where its centre line is blocked, for example at a tunnel. [road_mesh.py](road_mesh.py) makes the road layer 8 cm above the terrain, and the layer is a part of `drive.gz`. A [City of Perth kerb survey](../geo/README.md#road-widths-and-parking) improves the paved width on 194 runs. The others use the original mapz estimate. Traffic uses the original lane count and width in both editions. Changing `roads.json` requires regenerating the matching width lookup before rebuilding the mesh.
+
 ## How the scene works
 
 - [export.py](export.py) takes the same baked geometry as the film. It selects triangles by size and distance from central Perth, then replaces fine tree meshes with eight-face crowns. Building outlines, land cover, shoreline and elevation come from the [geographic pipeline](../geo/README.md). Some dimensions and architectural details are estimates.
 - [viewer.js](viewer.js) decompresses the scene and uploads it to the GPU. Each vertex takes 16 bytes, down from 64 in the [native format](../FORMAT.md). The camera uses metre coordinates with east along X, elevation along Y and south along Z.
 - At the scale of the whole city, the horizontal grid measures 12.5 cm. That can swallow a narrow fin or light strip. Civic Heart keeps every original landmark triangle, stores positions relative to the podium on a 1/256 m grid and uses a second shadow map focused on the towers. Bit 4 of the material field identifies these local coordinates.
 - [shaders.js](shaders.js) projects a mirrored copy of the city below river level into an offscreen texture. A full-screen pass intersects the view ray with the water plane and distorts that reflection with moving noise. The regular city pass then draws land, buildings and trees. The slider lowers the sun from 8.8° above the horizon to 6° below it. The sun, its reflections and both shadow maps share one direction. Direct sunlight fades out at the horizon while the windows light up.
-- The preview uses rasterisation, lower-resolution textures, simplified scenery and stationary vehicles. Distant scenery fades into haze. Some small geometry can disappear or overlap near buildings. Use the macOS Metal version for ray-traced surfaces, moving traffic, frame-by-frame 4K export and the film's camera path.
+- The preview uses rasterisation, lower-resolution textures, simplified scenery and stationary vehicles in orbit mode. Drive mode adds traffic. Distant scenery fades into haze. Some small geometry can disappear or overlap near buildings. Use the macOS Metal version for ray-traced surfaces, a live mirror, frame-by-frame 4K export and the film's camera path.
 
 ## Rebuild the portable files
 
@@ -56,6 +71,20 @@ The repository already contains `city.gz`, `ground.jpg` and `sky.jpg`. To regene
 ```
 
 On Windows use `.venv\Scripts\python.exe portable\export.py` with the same packages installed. Reload the browser after the exporter finishes. Rebuilding needs significantly more memory than viewing the scene.
+
+After a new `city.gz`, make the drive data again. The step needs only NumPy and Pillow. The tests need Node 22 and pytest.
+
+```sh
+.venv/bin/python portable/collision.py
+.venv/bin/python -m pytest tests
+node --test tests/js/*.test.mjs
+```
+
+The repository already contains `roads.json`. To make it again, you need pyproj and the road graph of the mapz Perth scene.
+
+```sh
+.venv/bin/python portable/import_roads.py /path/to/mapz/web/perth/roads.json
+```
 
 The verifier checks the packed materials, both tower elevations and the image dimensions. With `--native` it also checks that every Civic Heart triangle survived export with the original material and a maximum coordinate error of half a grid step. Omit `--native data/landmarks.bin` to test only the included browser files.
 

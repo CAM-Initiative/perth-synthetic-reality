@@ -893,25 +893,15 @@ def cafe(x, z, y, angle):
         f.beam((u, v, y), (u, v, y + 0.4), 0.078, BRONZE, 0, 4)
 
 
-def pedestrian(x, z, y):
-    # Small visitors, only visible as aerial-scale silhouettes.
-    f = Frame(x, z, rng.randrange(360))
-    skin = rng.choice([(0.66, 0.44, 0.31), (0.53, 0.33, 0.235), (0.8, 0.56, 0.45)])
-    cloth = rng.choice(
-        [
-            (0.24, 0.28, 0.35),
-            (0.61, 0.53, 0.45),
-            (0.74, 0.76, 0.7),
-            (0.55, 0.26, 0.19),
-            (0.29, 0.38, 0.48),
-        ]
-    )
-    for i in (-1, 1):
-        f.beam((i * 0.11, i * 0.14, y), (i * 0.07, 0, y + 0.82), 0.077, DARK, 0, 4)
-        f.beam((i * 0.16, 0, y + 1.36), (i * 0.24, -i * 0.11, y + 0.85), 0.073, skin, 0, 4)
-    rod(f.p(0, 0, y + 0.72), f.p(0, 0, y + 1.39), 0.17, cloth, 0, 5, 0.22)
-    rod(f.p(0, 0, y + 1.39), f.p(0, 0, y + 1.65), 0.127, skin, 0, 6, 0.115)
-    rod(f.p(0, 0, y + 1.61), f.p(0, 0, y + 1.72), 0.128, DARK, 0, 6, 0.059)
+def reserve_legacy_draws(position=False):
+    # Keep garden, furniture and rooftop choices byte-identical to the first
+    # release. Three random draws used to be consumed by each visitor.
+    if position:
+        rng.random()
+        rng.random()
+    rng.randrange(360)
+    rng.randrange(3)
+    rng.randrange(5)
 
 
 def vegetation(x, z, y, scale_factor, kind):
@@ -976,7 +966,7 @@ def public_realm():
                     xx = x + offset * dz * rng.uniform(2.3, 5.4) + dx * rng.uniform(-3, 3)
                     zz = z - offset * dx * rng.uniform(2.3, 5.4) + dz * rng.uniform(-3, 3)
                     if water.distance(Point(xx, zz)) > 1.3:
-                        pedestrian(xx, zz, 2.5)
+                        reserve_legacy_draws()
     # Set out island gardens to respect the measured water boundary, two major
     # paths and the kiosk. The low ornamental planting fills the waterline.
     for i in range(145):
@@ -1064,10 +1054,9 @@ def public_realm():
             if v % 2 == 0:
                 lamp(x, z, h=4.95)
             for _ in range(3):
-                pedestrian(x + rng.uniform(-1.7, 1.7), z + rng.uniform(-2.3, 2.3), 2.45)
+                reserve_legacy_draws(position=True)
     for i in range(34):
-        x, z = f.point(rng.uniform(-15, 16), rng.uniform(20, 34))
-        pedestrian(x, z, 2.46)
+        reserve_legacy_draws(position=True)
     for (x, z), length in [
         ((197, -7), 52),
         ((235, 10), 47),
@@ -1079,7 +1068,7 @@ def public_realm():
         for a in range(0, length, 10):
             lamp(*f.point(3.72, a - length / 2), 1.85, 3.35)
             for _ in range(2):
-                pedestrian(*f.point(rng.uniform(-3, 3), a - length / 2 + rng.random() * 3), 1.85)
+                reserve_legacy_draws(position=True)
 
 
 def rooftops():

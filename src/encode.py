@@ -1,9 +1,9 @@
 """Encode a contiguous frame stream, optionally while the GPU is still writing it."""
 
-from pathlib import Path
+import subprocess
 import sys
 import time
-import subprocess
+from pathlib import Path
 
 MASTER = Path("film/Perth - Synthetic Reality.mp4")
 SOCIAL = Path("film/Perth - The Reveal.mp4")
@@ -40,11 +40,11 @@ VIDEO = [
 ]
 
 
-def encode_sequence(files, target, follow):
+def encode_sequence(files, target, follow, video_options=VIDEO):
     cmd = (
         FFMPEG
         + ["-f", "image2pipe", "-framerate", "24", "-vcodec", "mjpeg", "-i", "pipe:0"]
-        + VIDEO
+        + video_options
         + [str(target)]
     )
     with subprocess.Popen(cmd, stdin=subprocess.PIPE) as proc:
@@ -98,6 +98,25 @@ def master():
     mux(["-i", "build/flight.mp4"], "data/audio40.wav", MASTER, "Perth: Synthetic Reality")
 
 
+def drive(share=False):
+    root = Path("build/drive")
+    files = [root / "frames" / f"{i:04d}.jpg" for i in range(960)]
+    label = "1080p" if share else "4K"
+    video = root / ("drive-share.mp4" if share else "drive.mp4")
+    options = VIDEO.copy()
+    if share:
+        vf = options.index("-vf") + 1
+        options[vf] = options[vf].replace("scale=", "scale=1920:1080:flags=lanczos:")
+        options[options.index("-crf") + 1] = "19"
+    encode_sequence(files, video, "--follow" in sys.argv, options)
+    mux(
+        ["-i", str(video)],
+        str(root / "audio.wav"),
+        Path(f"film/Perth - Riverside Drive {label}.mp4"),
+        "Perth — Riverside Drive",
+    )
+
+
 def reveal():
     files = [Path("build/reveal") / f"{i:04d}.jpg" for i in range(960, 1440)]
     encode_sequence(files, Path("build/reveal.mp4"), "--follow" in sys.argv)
@@ -111,7 +130,9 @@ def reveal():
 
 
 if __name__ == "__main__":
-    if "reveal" in sys.argv:
+    if "drive" in sys.argv:
+        drive("--share" in sys.argv)
+    elif "reveal" in sys.argv:
         reveal()
     else:
         master()
