@@ -53,6 +53,11 @@ void prepareDrive(bool cockpit, float brake, float pitch) {
     std::partial_sort(lights.begin(), lights.begin() + count, lights.end(),
                       [&](F4 a, F4 b) { return range(a) < range(b); });
     std::copy_n(lights.begin(), count, globals.lamps);
+    size_t roots = min(palmBases.size(), std::size(globals.roots));
+    std::partial_sort(palmBases.begin(), palmBases.begin() + roots, palmBases.end(),
+                      [&](F4 a, F4 b) { return range(a) < range(b); });
+    std::copy_n(palmBases.begin(), roots, globals.roots);
+    globals.instruments.w = float(roots);
     vector<vector<F4>> batches(fleet.size()), distant(fleet.size());
     auto place = [&](const motor::Car &car, int id, bool parked = false) {
         float dx = car.x - player.x, dz = car.z - player.z;
@@ -66,7 +71,7 @@ void prepareDrive(bool cockpit, float brake, float pitch) {
                                 2.84f);
         data.push_back(F4{car.x, h, car.z, parked ? -3.f : (id == 0 ? -2.f : -1.f)});
         data.push_back(F4{a, car.travel, id == 0 ? roadWheel : 0.f, id == 0 ? pitch : roadPitch});
-        if (!parked && dx * dx + dz * dz < 90 * 90 && globals.driveInfo.y < 24) {
+        if (dx * dx + dz * dz < (parked ? 36 * 36 : 90 * 90) && globals.driveInfo.y < 24) {
             globals.cars[int(globals.driveInfo.y++)] = {car.x, car.z, cos(a), sin(a)};
         }
     };
@@ -74,6 +79,8 @@ void prepareDrive(bool cockpit, float brake, float pitch) {
     int index = 0;
     for (const auto &car : world->traffic)
         place(car, 1 + (index++ * 3) % (fleet.size() - 1));
+    // Parked cars cast contact shadows, with no running lights.
+    globals.instruments.z = globals.driveInfo.y;
     for (const auto &car : world->parked)
         place(car, 1 + (index++ * 3) % (fleet.size() - 1), true);
     for (const auto &car : world->kerbside)
@@ -94,7 +101,9 @@ void prepareDrive(bool cockpit, float brake, float pitch) {
         const Mesh &m = meshes[i];
         const F4 *p = (const F4 *)m.instances.contents;
         vector<F4> instances;
-        float radius = m.count > 30000 ? 66.f : (m.count > 4500 ? 268.f : 620.f);
+        float radius = m.visibility > 0  ? m.visibility
+                       : m.count > 30000 ? 66.f
+                                         : (m.count > 4500 ? 268.f : 620.f);
         for (int j = 0; j < m.copies; ++j, p += 2) {
             float dx = p[0].x - player.x, dz = p[0].z - player.z;
             if (dx * dx + dz * dz < radius * radius) {

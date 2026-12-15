@@ -23,7 +23,17 @@ static NSURL *panoramaURL(Camera view) {
 @end
 
 namespace motor {
+static float riversideSteering(const Car &p, float t) {
+    float lane = 1.75f - 3.5f * smooth((t - 2.f) / 1.9f);
+    float desired =
+        drive::heading(p.x - 6) * rad + clamp(.135f * (drive::lateral(p.x, p.z) - lane), -.30f, .30f);
+    return clamp(3.f * remainderf(desired - p.yaw, 2 * M_PI), -1.f, 1.f);
+}
+
 struct Ride {
+    bool cruising = false;
+    double cruiseTime = 0;
+    float gas = 0;
     World world;
     MotorHUD *hud;
     float clock = 0, pitch = 0, yaw = 0, look = 0, tilt = 0, braking = 0, targetNight = 0;
@@ -97,7 +107,16 @@ struct Ride {
             case SDLK_n:
                 targetNight = 1 - targetNight;
                 break;
+            case SDLK_v:
+                world.startRiverside();
+                align();
+                cruising = true;
+                cruiseTime = 0;
+                hud.cockpit = YES;
+                hud.paused = hud.mapOpen = hud.help = NO;
+                break;
             case SDLK_r:
+                cruising = false;
                 world.reset();
                 align();
                 hud.paused = hud.mapOpen = hud.help = NO;
@@ -114,6 +133,7 @@ struct Ride {
             mapClick = true;
             hud.comparisonView = camera();
             if ([hud teleportAtX:e.button.x y:e.button.y]) {
+                cruising = false;
                 NSString *landmark = hud.landmark;
                 align();
                 if (hud.visitedSite) {
@@ -145,8 +165,25 @@ struct Ride {
         if (stopped())
             return;
         auto &p = world.player;
-        if (throttle != 0 || steer != 0 || handbrake)
+        if (throttle != 0 || steer != 0 || handbrake) {
+            cruising = false;
             leavePhoto();
+        }
+        if (cruising) {
+            // Pause on the next tick so the final shutter sample and audio
+            // block of the offline shot remain free of pause UI and silence.
+            if (cruiseTime >= 40. - 1e-5) {
+                cruising = false;
+                hud.paused = YES;
+                return;
+            }
+            dt = std::min(dt, float(40. - cruiseTime));
+            constexpr float speed = 12.5f;
+            throttle = clamp((speed - p.speed) * .45f + .00033f * speed * speed, 0.f, 1.f);
+            steer = riversideSteering(p, float(cruiseTime) * .58f);
+            cruiseTime += dt;
+        }
+        gas = throttle;
         clock += dt;
         braking = handbrake || throttle * p.speed < -.1f;
         world.step(dt, throttle, steer, handbrake);
@@ -251,20 +288,10 @@ struct Ride {
         input(e);
     }
 };
-// Play the same inputs through the live simulation at fixed intervals. The
-// map tour shows the bridge, the station and the William Street approach.
-static float riversideSteering(const Car &p, float t) {
-    float lane = 1.75f - 3.5f * smooth((t - 2.f) / 1.9f);
-    float desired =
-        drive::heading(p.x - 6) * rad + clamp(.135f * (drive::lateral(p.x, p.z) - lane), -.30f, .30f);
-    return clamp(3.f * remainderf(desired - p.yaw, 2 * M_PI), -1.f, 1.f);
-}
-
-// Four cuts with the same physical eye height and lens. Start each new
-// block at cruising speed, letting traffic, suspension and reflections run.
+// One continuous Riverside shot or four city shots, all at the same eye height.
 static void cinemaFrame(Ride &ride, Engine &engine, int frame, int fps, const string &file, bool preview,
-                        float &throttle) {
-    const int shot = frame / (10 * fps);
+                        float &throttle, bool riverside) {
+    const int shot = riverside ? 0 : frame / (10 * fps);
     float t = (frame % (10 * fps)) / float(fps);
     constexpr float speeds[] = {14.f, 12.f, 13.f, 9.6f};
     constexpr Car starts[] = {{}, {806, -110, -69 * rad}, {344, -1250, -62 * rad}, {246, -861, 21 * rad}};
@@ -287,6 +314,13 @@ static void cinemaFrame(Ride &ride, Engine &engine, int frame, int fps, const st
     }
     float steer = shot ? 0 : riversideSteering(p, t);
     throttle = clamp((speed - p.speed) * .45f + .00033f * speed * speed, 0.f, 1.f);
+    if (riverside) {
+        float seconds = frame / float(fps);
+        auto glance = [&](float at, float span) { return smooth(1.f - fabsf(seconds - at) / span); };
+        ride.look = -9.f * glance(6, 5) + 8.f * glance(16, 7) - 5.f * glance(27, 5) + 4.f * glance(37, 6);
+        ride.tilt = 3.4f * glance(16, 7) + 1.7f * glance(37, 6);
+        throttle = steer = 0;
+    }
     // Four poses through a 180-degree shutter. Sum in linear HDR before
     // bloom, tone mapping and the final JPEG. Never blend across a cut.
     Cmd cmd = preview ? nil : [engine.queue commandBuffer];
@@ -300,16 +334,21 @@ static void cinemaFrame(Ride &ride, Engine &engine, int frame, int fps, const st
             engine.driveFrame(cmd, ride.camera(), ride.clock, ride.hud.night, ride.braking, ride.pitch, true,
                               4, phase);
     }
+    throttle = ride.gas;
     if (!preview) {
         engine.develop(cmd, engine.out);
         ride.saveFrame(engine, cmd, file);
     } else if (frame % fps == 0)
         ride.capture(engine, file, 1);
 }
-static void demo(Ride &ride, Engine &engine, bool preview, bool cinema) {
+static void demo(Ride &ride, Engine &engine, const string &mode) {
     constexpr int fps = 24, samples = 48000 / fps;
-    const string root =
-        string("build/motor/") + (cinema ? (preview ? "scout" : "cinema") : (preview ? "story" : "demo"));
+    bool riverside = mode == "riverside" || mode == "survey";
+    bool cinema = riverside || mode == "cinema" || mode == "scout";
+    bool preview = mode == "story" || mode == "scout" || mode == "survey";
+    if (riverside)
+        ride.key(SDLK_v);
+    const string root = "build/motor/" + mode;
     const string folder = root + "/";
     fs::create_directories(folder);
     Sound sound;
@@ -327,7 +366,7 @@ static void demo(Ride &ride, Engine &engine, bool preview, bool cinema) {
             auto &p = ride.world.player;
             float throttle = 0;
             if (cinema)
-                cinemaFrame(ride, engine, frame, fps, name.str(), preview, throttle);
+                cinemaFrame(ride, engine, frame, fps, name.str(), preview, throttle, riverside);
             else {
                 if (frame == 7 * fps) {
                     ride.key(SDLK_TAB);
@@ -488,6 +527,34 @@ static void proof(Ride &ride, Engine &engine) {
         ride.capture(engine, "build/motor/road" + to_string(int(p.x)) + ".jpg");
     }
     cout << "PASS cockpit, steering, chase, map, teleport, night, detail and pause" << endl;
+    ride.key(SDLK_v);
+    ride.key(SDLK_p);
+    ride.tick(.05f, 0, 0, false);
+    if (ride.cruiseTime != 0)
+        fail("Paused Riverside cruise moved");
+    ride.key(SDLK_p);
+    ride.tick(1 / 60.f, 0, .3f, false);
+    if (ride.cruising || ride.world.player.steer <= 0)
+        fail("Steering did not override cruise");
+    ride.key(SDLK_v);
+    ride.tick(1 / 60.f, 0, 0, true);
+    if (ride.cruising || !ride.braking)
+        fail("Brake did not override cruise");
+    ride.key(SDLK_v);
+    ride.hud.minimal = YES;
+    ride.hud.night = ride.targetNight = 0;
+    auto &car = ride.world.player;
+    for (int i = 0; i < 40 * 60; ++i) {
+        if (i == 0 || i == 14 * 60 || i == 28 * 60 || i == 39 * 60)
+            ride.capture(engine, "build/motor/riverside-" + to_string(i / 60) + ".jpg", 1);
+        ride.tick(1 / 60.f, 0, 0, false);
+        if (ride.stopped() || fabsf(drive::lateral(car.x, car.z)) > 2.1f || car.speed < 12.f)
+            fail("Riverside cruise left its lane or stopped early");
+    }
+    ride.tick(1 / 60.f, 0, 0, false);
+    if (ride.cruising || !ride.hud.paused || !ride.hud.cockpit || fabsf(car.travel - 500) > .2f)
+        fail("Riverside cruise missed its endpoint");
+    cout << "PASS Riverside takeover, pause, speed and " << car.travel << " m cruise" << endl;
 }
 } // namespace motor
 static void motorViewer(string mode) {
@@ -496,10 +563,11 @@ static void motorViewer(string mode) {
     @autoreleasepool {
         motor::Ride ride;
         bool test = mode == "test";
-        if (mode == "demo" || mode == "story" || mode == "cinema" || mode == "scout") {
-            bool preview = mode == "story" || mode == "scout";
+        if (mode == "demo" || mode == "story" || mode == "cinema" || mode == "scout" || mode == "riverside" ||
+            mode == "survey") {
+            bool preview = mode == "story" || mode == "scout" || mode == "survey";
             Engine engine(preview ? 1280 : 1920, preview ? 720 : 1080, true, true, &ride.world);
-            motor::demo(ride, engine, preview, mode == "cinema" || mode == "scout");
+            motor::demo(ride, engine, mode);
         } else if (mode == "proof") {
             Engine engine(1280, 720, true, true, &ride.world);
             motor::proof(ride, engine);
@@ -572,7 +640,7 @@ static void motorViewer(string mode) {
                     then = now;
                     ride.hud.fps += .05f * (1 / dt - ride.hud.fps);
                     ride.tick(dt, throttle, steer, keys[SDL_SCANCODE_SPACE]);
-                    sound.update(ride.world, throttle, keys[SDL_SCANCODE_SPACE], ride.stopped());
+                    sound.update(ride.world, ride.gas, keys[SDL_SCANCODE_SPACE], ride.stopped());
                     // Nothing moves on the full map. Only redraw on input
                     // or when the invalid-destination hint can expire.
                     if (!ride.hud.mapOpen || now >= nextChart) {

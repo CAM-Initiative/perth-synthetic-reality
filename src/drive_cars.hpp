@@ -236,14 +236,12 @@ static void driveCar(std::vector<float> &vertices, float x, float y, float z, fl
             Section p = section(top + (base - top) * u);
             return flank(p, k) + V{0, proud, proud};
         };
-        // Bonded border and copper heating wires follow the cambered rear glass.
+        // The bonded border follows the cambered rear glass.
         for (int k = 12; k < 15; k++) {
             auto stripe = [&](float u, float v, V color, int mat) {
                 quad(pane(k, u, .003f), pane(k, v, .003f), pane(k + 1, v, .003f), pane(k + 1, u, .003f), up,
                      color, mat);
             };
-            for (int j = 1; j <= 9; j++)
-                stripe(.1f * j, .1f * j + .004f, V{.26f, .19f, .14f}, 0);
             stripe(0, .046f, black, 13);
             stripe(.908f, 1.f, black, 13);
         }
@@ -329,8 +327,17 @@ static void driveCar(std::vector<float> &vertices, float x, float y, float z, fl
                     segment(0, .5f);
                     segment(.5f, 1);
                 } else {
+                    size_t start = vertices.size();
                     quad(flank(a, k), flank(b, k), flank(b, k + 1), flank(a, k + 1),
                          k >= 7 && k != 9 ? up : side, col, mat);
+                    if (k >= 12 && t > top && t < base && start < vertices.size()) {
+                        // Store distance down the pane. The shader can then filter
+                        // the heater wires without thin strips fighting the glass.
+                        for (int j = 0; j < 6; ++j) {
+                            float z = j == 1 || j == 2 || j == 3 ? b.station : a.station;
+                            vertices[start + 16 * j + 15] = -1.f - (z - top) / (base - top);
+                        }
+                    }
                 }
             }
         }

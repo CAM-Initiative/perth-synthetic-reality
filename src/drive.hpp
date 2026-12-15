@@ -154,7 +154,8 @@ inline std::vector<float> foliage(const float *v, int size) {
     }
     return leaves;
 }
-template <class Clear> inline void furniture(std::vector<float> &v, Clear clear) {
+template <class Clear>
+inline void furniture(std::vector<float> &v, Clear clear, const std::vector<float> &medianLights = {}) {
     V up{0, 1, 0}, steel{.32f, .34f, .36f}, dark{.14f, .16f, .17f}, white{.98f, .82f, .57f};
     auto tube = [&](V a, V b, float r, float end, V tint, float power = 0) {
         V d = simd_normalize(b - a);
@@ -169,8 +170,8 @@ template <class Clear> inline void furniture(std::vector<float> &v, Clear clear)
             }
         }
     };
-    for (int i = 0; i < 15; i++) {
-        float x = 332.f + i * 37.f, a = heading(x) * rad;
+    for (int i = 0; i < (medianLights.empty() ? 15 : int(medianLights.size())); i++) {
+        float x = medianLights.empty() ? 332.f + i * 37.f : medianLights[i], a = heading(x) * rad;
         V left{-cos(a), 0, -sin(a)};
         V p{x, surface + .15f, center(x) - 5.31f};
         if (!clear(p))
@@ -186,7 +187,7 @@ template <class Clear> inline void furniture(std::vector<float> &v, Clear clear)
             tube(head - up * .078f, head + arm * .65f - up * .078f, .084f, .071f, white, 5.f);
         }
     }
-    for (int i = 0; i < 64; ++i) {
+    for (int i = 0; medianLights.empty() && i < 64; ++i) {
         float x = 351 + i * 8.2f;
         V p{x, surface - .2f, center(x) + 7.33f};
         if (!clear(p))

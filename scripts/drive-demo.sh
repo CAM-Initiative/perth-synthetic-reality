@@ -5,7 +5,8 @@ cd "$(dirname "$0")/.."
 case ${1:-demo} in
     demo) mode=demo; title='Interactive Drive' ;;
     cinema) mode=cinema; title='City at Dusk' ;;
-    *) echo 'Usage: ./scripts/drive-demo.sh [demo|cinema]' >&2; exit 2 ;;
+    riverside) mode=riverside; title='Riverside Corridor' ;;
+    *) echo 'Usage: ./scripts/drive-demo.sh [demo|cinema|riverside]' >&2; exit 2 ;;
 esac
 ./build.sh
 ./build/perth drive "$mode"
@@ -19,6 +20,9 @@ print("https://catalogue.data.wa.gov.au/dataset/perth-trees-in-the-city")
 print("Kerb Lines and Parking Bays Restrictions, City of Perth, CC BY 4.0. Derived street widths and car placements.")
 print("https://www.arcgis.com/home/item.html?id=a5412ab1df0045df87b748f644831ed2")
 print("https://www.arcgis.com/home/item.html?id=f0224db0c0784dd88fb5820676eced5f")
+print("Riverside reference photos © Grab and KartaView Contributors, CC BY-SA 4.0. Reconstructed streetscape.")
+print("https://kartaview.org/details/1463770/392/track-info https://creativecommons.org/licenses/by-sa/4.0/")
+print("Asphalt 03 and Aerial Asphalt 01, Poly Haven, CC0. https://polyhaven.com/license")
 photos = json.load(open("references/photos.json"))
 for photo in (photos[1], photos[2], photos[10]):
     print(photo["name"], photo["author"], photo["source"], photo["licenseURL"])

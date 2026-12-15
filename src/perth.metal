@@ -7,7 +7,7 @@ struct Frame {
     float4 eye,right,up,forward,sun,lightX,lightY,viewport,settings;
     float4 wake[64];
     float4 driveInfo, cars[24];
-    float4 driver, controls, instruments, lamps[12];
+    float4 driver, controls, instruments, lamps[12], roots[24];
 };
 struct Vertex {float4 p,n,uv,c;};
 struct Instance {float4 pos,tint;};
@@ -178,7 +178,14 @@ float3 masonry(float2 uv,float2 pixel,float3 base){
     float grain=.68+.39*hash21(floor(b))+.18*noise(uv*65.);
     return mix(base*grain,float3(.46,.397,.305),.59*joint);
 }
-fragment Surface materials(Interpolants in [[stage_in]],texture2d<float> map [[texture(0)]],texture2d<float> cover [[texture(1)]],constant Frame &f [[buffer(2)]]){
+float3 parkGrass(float2 p,float2 q){
+    float lawn=.64+.67*(noise(p*62.)-.5)+.40*noise(p*.68)+.27*noise(p*8.);
+    return mix(float3(.063,.105,.029),float3(.249,.22,.089),noise(q*.052))*lawn;
+}
+fragment Surface materials(Interpolants in [[stage_in]],texture2d<float> map [[texture(0)]],texture2d<float> cover [[texture(1)]],
+                           texture2d<float> aggregate [[texture(2)]],texture2d<float> relief [[texture(3)]],
+                           texture2d<float> cracks [[texture(4)]],constant Frame &f [[buffer(2)]]){
+    constexpr sampler asphalt(coord::normalized,address::repeat,filter::linear,mip_filter::linear,max_anisotropy(4));
     float3 N=unit(in.normal.xyz),p=in.world;
     float3 paint=in.albedo.rgb;
     float3 c=pow(max(paint,0.),float3(2.15));
@@ -249,8 +256,7 @@ fragment Surface materials(Interpolants in [[stage_in]],texture2d<float> map [[t
             float2 q=float2(dot(p.xz,float2(.93,.368)),dot(p.xz,float2(-.368,.93)));
             float3 surface;
             if(tag==2 || tag==3 || tag==9){
-                float lawn=.64+.67*grit+.40*patches+.27*noise(p.xz*8.);
-                surface=mix(float3(.063,.105,.029),float3(.249,.22,.089),noise(q*.052))*lawn;
+                surface=parkGrass(p.xz,q);
                 if(tag==3)surface*=.52;
                 if(tag==9)surface=mix(surface,c,.56);
             }else if(tag==4||tag==6||tag==8){
@@ -295,9 +301,75 @@ fragment Surface materials(Interpolants in [[stage_in]],texture2d<float> map [[t
         c*=1.-.18*lineAA(seed.x*3.1,.075,footprint*2.);
     }else if(m==11){
         c*=.63+.33*noise(p.xz*.08)+.31*noise(p.xz*.7)+.12*noise(p.xz*3.);
-    }else if(m==13){glass=f.driveInfo.x>1.?.34:.21;}
+    }else if(m==13){
+        glass=f.driveInfo.x>1.?.34:.21;
+        if(aux<-.5){
+            float y=(-1.-aux)*10.;
+            float wire=lineAA(y,.016,max(fwidth(y),.001))*step(.5,y)*step(y,9.5);
+            glass*=1.-.36*wire;
+            c=mix(c,float3(.058,.029,.014),wire*.64);
+        }
+    }
     else if(m==0){c*=.94+.12*noise(seed*.72);}
-    else if(m==15){
+    else if(m==15 && f.driveInfo.x>1.){
+        // Two physical scales. Individual stones disappear into wheel wear
+        // and the broad repaired seams as the view approaches the horizon.
+        float2 tile=p.xz/2.05;
+        float chip=aggregate.sample(asphalt,tile).g;
+        float2 slope=relief.sample(asphalt,tile).rg*2.-1.;
+        float repair=cracks.sample(asphalt,p.xz/30.+.13).g;
+        float grain=noise(p.xz*82.)-.5;
+        float grit=clamp((chip-.071)*6.3+.51*grain,-.34,.54);
+        float edge=uv.x>0.?param:3.95;
+        float x=abs(uv.x+(uv.x< -4.95?9.9:0.));
+        float inset=edge-x;
+        float weather=noise(uv*float2(2.7,.07));
+        float track=1.-smoothstep(.08,.43,abs(abs(x-1.75)-.79));
+        float patch=.43*noise(p.xz*.48)+.34*noise(p.xz*.13)+.23*weather;
+        float join=1.-smoothstep(.008,.027+pixel.x,abs(x-.11-.035*noise(p.xz*.57)));
+        c*=max(.23,.40+1.87*repair+grit+.41*patch+.17*weather-.14*track-.15*join);
+        float line=(1.-smoothstep(.038,.065+pixel.x,x))*lineAA(uv.y/12.,.125,pixel.y/12.);
+        if(p.x>372. && p.x<384.)line=0.;
+        // The parking edge appears only where the carriageway fans out.
+        float parking=smoothstep(5.1,6.4,edge)*(1.-smoothstep(.033,.057+pixel.x,abs(x-3.98)));
+        line=max(line,parking*lineAA(uv.y/2.,.19,pixel.y/2.));
+        float mark=line*saturate(.64+.24*noise(p.xz*27.)+.64*grit);
+        c=mix(c,float3(.57,.56,.51),mark);
+        float gutter=1.-smoothstep(.07,.28,inset);
+        c*=1.-.46*gutter;
+        float damp=.12+.52*smoothstep(.32,.77,patch)+.13*track+.14*gutter;
+        glass=saturate(damp*(.97+grit))*(1.-.72*mark);
+        N=unit(float3(.235*slope.x,1.,-.235*slope.y));
+    }else if(m==26||m==27){
+        float2 tile=p.xz/(m==26?4.6:2.32);
+        float2 slope=relief.sample(asphalt,tile).rg*2.-1.;
+        float coarse=noise(p.xz*.64);
+        float grit=noise(p.xz*(m==26?31.:94.));
+        c*=.44+.76*grit+.39*coarse;
+        if(m==27){
+            float2 q=float2(dot(p.xz,float2(.93,.368)),dot(p.xz,float2(-.368,.93)));
+            c=mix(c,parkGrass(p.xz,q),smoothstep(.45,3.7,param));
+        }
+        N=unit(N+float3(slope.x,0.,-slope.y)*.94);
+    }else if(m==28||m==30){
+        if(dot(N,p-f.eye.xyz)>0.)N=-N;
+        float facing=pow(saturate(dot(unit(p-f.eye.xyz),f.sun.xyz)),6.);
+        c*=.82+.34*noise(seed*6.);
+        if(m==30){
+            float rib=1.-smoothstep(.01,.055+pixel.x,abs(uv.x-.5));
+            c*=.94+.19*rib+.12*uv.y;
+        }
+        c+=c*float3(1.45,.93,.29)*facing*f.sun.w;
+    }else if(m==29){
+        float2 bark=uv*float2(param>.5?15.:12.,param>.5?6.6:11.);
+        float ring=lineAA(bark.y+.15*noise(bark),.097,pixel.y*9.);
+        float scar=hash21(floor(bark+float2(.5*floor(bark.y),0.)));
+        c*=.55+.64*noise(seed*39.)+.31*scar-.24*ring;
+    }else if(m==31){
+        float grit=aggregate.sample(asphalt,p.xz/2.05).g;
+        c*=.32+3.7*grit+.52*noise(p.xz*53.);
+        glass=.115;
+    }else if(m==15){
         // Aggregate, wheel tracks, broken lane line and solid fog lines.
         float x=abs(uv.x+(uv.x< -5.?9.9:0.));
         float micro=noise(p.xz*111.)-.5;
@@ -392,6 +464,18 @@ fragment Surface materials(Interpolants in [[stage_in]],texture2d<float> map [[t
     else if(m==22){
         if(length(max(abs(uv-.5)*float2(.288,.078)-float2(.133,.028),0.))>.011)discard_fragment();
         c=float3(uv,0.);
+    }
+    if(f.driveInfo.x>1. && (m==5||m==23||m==26||m==27) && distance(f.eye.xz,p.xz)<42.){
+        // Ground contact follows the instance positions, including palms
+        // in paved tree wells. Fade before the nearest set can change.
+        float r2=1.;
+        for(int j=0;j<int(f.instruments.w);++j){
+            float2 dp=p.xz-f.roots[j].xz;
+            r2=min(r2,dot(dp,dp)*f.roots[j].w);
+        }
+        float amount=(1.-smoothstep(21.,42.,distance(f.eye.xz,p.xz)))*(1.-smoothstep(.04,1.,r2));
+        c*=1.-.68*amount;
+        if(m==27)c=mix(c,float3(.052,.031,.018),amount*.55);
     }
     Surface result;
     result.base=half4(half3(c),half(glass));
@@ -620,7 +704,7 @@ kernel void illuminate(uint2 xy [[thread_position_in_grid]],constant Frame &f [[
         float ao=occlusion(xy,p,n,distZ,f,depth);
         if(f.driveInfo.x<2.&&f.settings.z<.5&&dist<2400.&&m!=6&&m!=7&&m!=14)
             ao*=mix(ambientVisibility(p,n,xy,f,city),1.,smoothstep(1100.,2400.,dist));
-        color=diffuse(b.xyz,n,p,sun,ao,m==6,f);
+        color=diffuse(b.xyz,n,p,sun,ao,m==6||m==28||m==30,f);
         float spec=b.w;
         if(m==22){
             // The rear camera looks backwards. A mirror must reverse its image.
@@ -658,7 +742,7 @@ kernel void illuminate(uint2 xy [[thread_position_in_grid]],constant Frame &f [[
                 color*=.72+.56*glint;
             }
             color+=skyLight(r,f,sky,6.)*spec*pow(saturate(.62+r.y),2.)*(.18+.55*rim)*ao;
-        }else if(m==15||m==17){
+        }else if(m==15||m==17||m==31){
             // Stretch running-light glints along the wet surface between the
             // viewer and each axle. Reject points behind the lights.
             float contact=1.;
@@ -674,7 +758,8 @@ kernel void illuminate(uint2 xy [[thread_position_in_grid]],constant Frame &f [[
                 float2 lamp=car.xy-axis*2.37*sign(facing)-f.eye.xz;
                 float along=dot(lamp,d.xz);
                 float gap=along-dist;
-                if(gap>0. && gap<along*.65 && along<100.){
+                bool running=f.driveInfo.x<1.5 || i<int(f.instruments.z);
+                if(running && gap>0. && gap<along*.65 && along<100.){
                     float lateral=abs(dot(lamp,float2(d.z,-d.x)));
                     float spread=.14+.033*gap;
                     float streak=exp(-sq((lateral-.71)/spread))*exp(-gap*.11)*saturate(1.-along*.01);
@@ -691,6 +776,10 @@ kernel void illuminate(uint2 xy [[thread_position_in_grid]],constant Frame &f [[
                 color+=float3(.035,.038,.042)*beam*(.14+f.forward.w);
             }
             color=(color+glint*spec*(.015+.34*rough*rough))*contact;
+            if(m==15 && f.driveInfo.x>1.){
+                float gloss=pow(saturate(dot(reflect(d,n),f.sun.xyz)),155.);
+                color+=float3(3.7,1.86,.79)*gloss*spec*sun*contact;
+            }
             road=spec*contact*ao;
         }else if(spec>.001){
             if(dot(n,d)>0.)n=-n;

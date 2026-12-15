@@ -24,7 +24,7 @@ libs="$contents/Frameworks"
 res="$contents/Resources"
 notices="$res/Licenses"
 plist="$contents/Info.plist"
-mkdir -p "$contents/MacOS" "$libs" "$notices" "$res"/{data,src,portable,geo,references}
+mkdir -p "$contents/MacOS" "$libs" "$notices" "$res"/{data,src,portable,geo,references/materials}
 cp -X build/perth "$exe"
 
 # Mirror the relative paths read by the native renderer and driving world.
@@ -35,6 +35,7 @@ if [[ -s data/detail.bin ]]; then cp -X data/detail.bin "$res/data/"; fi
 cp -X src/perth.metal "$res/src/"
 cp -X portable/{drive.gz,minimap.jpg,credits.txt,CDLA-Permissive-2.0.txt} "$res/portable/"
 python3 landmarks/upgrade.py data/landmarks.bin "$res/data/landmarks.bin"
+cp -X references/materials/*.jpg "$res/references/materials/"
 cp -X references/{*.jpg,photos.json,ATTRIBUTION.md} "$res/references/"
 cp -X geo/{street.json.gz,street-cover.gz,perth-trees.json.gz,parking-bays.json,CDLA-Permissive-2.0.txt} "$res/geo/"
 cp -X LICENSE CREDITS.md "$res/"

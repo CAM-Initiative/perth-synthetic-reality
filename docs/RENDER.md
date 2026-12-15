@@ -32,6 +32,7 @@ Both ZIPs supplement the Git checkout. The installer verifies [archive hashes](.
 
 | Input | Action |
 | --- | --- |
+| V | Start or restart the Riverside Drive cruise. Any driving input takes over. |
 | W or ↑ · S or ↓ | Accelerate · brake and reverse |
 | A / D or ← / → · Space | Steer · handbrake |
 | C · hold and drag the mouse | Switch cockpit and chase views · look around |
@@ -47,7 +48,7 @@ The **Photo guide** contains eleven [licensed photographs](../references/ATTRIBU
 
 **G** and the map's **Street View** button open a [Google Maps panorama URL](https://developers.google.com/maps/documentation/urls/get-started#street-view-action). This shares the active camera’s position, heading, pitch and field of view with Google when requested. To compare a photo location, use **View in 3D and drive nearby** first. Browsing photos alone leaves the 3D camera in place. It needs internet access and sends no device GPS reading. The nearest available panorama may be offset or missing. Google imagery stays in the browser. The simulation, map and photo guide work offline.
 
-The [native simulation](../src/motor_world.hpp) reads the same data as [PR #1](https://github.com/elcronos/perth-synthetic-reality/pull/1). The native map traces 19,553 drivable segments over about 182 km. It omits three impassable spans from the shared data. The simulation runs left-hand traffic with 160 moving cars, 1,404 parked off the road and 263 in mapped kerbside bays in this snapshot. The vehicle stays within the mapped carriageways, with extra room to steer at junctions. The Narrows crossing distinguishes the upper and lower roads. Kerbside cars block the player and traffic. Off-street cars, trees and street furniture are decorative.
+The [native simulation](../src/motor_world.hpp) reads the same data as [PR #1](https://github.com/elcronos/perth-synthetic-reality/pull/1). The native map traces 19,553 drivable segments over about 182 km. It omits three impassable spans from the shared data. The simulation runs left-hand traffic with 160 moving cars, 1,404 parked off the road and 268 in mapped kerbside bays in this snapshot. The vehicle stays within the mapped carriageways, with extra room to steer at junctions. The Narrows crossing distinguishes the upper and lower roads. Kerbside cars block the player and traffic. Off-street cars, trees and street furniture are decorative.
 
 The [street layer](../geo/README.md) uses OpenStreetMap features and [City of Perth tree records](https://catalogue.data.wa.gov.au/dataset/perth-trees-in-the-city). The renderer matches ground materials to land use, adds kerbs and pavements, and places shop names near mapped businesses. The [architectural studies](../src/motor_heritage.hpp) use measured map footprints and photo references for Perth Station, Parliament House, Perth Mint, the Brass Monkey, the State War Memorial and [Wellington Buildings](../src/motor_wellington.hpp). The renderer omits pedestrian models. Some source photos contain people. The open data spans different dates, and the scene estimates lane widths, facade details, building heights, tree sizes, traffic and lighting. The map is for exploring the model.
 
@@ -66,6 +67,10 @@ Run these commands after the native build. The optional icon step needs `brew in
 ./scripts/package-drive.sh
 open 'build/release/Drive Perth.app'
 ```
+
+The **Riverside cruise** travels west at 45 km/h for 40 seconds, passing a slower car and approaching Barrack Street. Press **V** to start from anywhere, **Tab** to hide the overlay and **C** to change cameras. The car pauses at the end. Press **P** to take over there. The [street model](../src/motor_riverside.hpp) follows the westbound road and widens at the parking bay. Two palm species, the verge, street signs and faded markings use [City data and 2019 street photographs](../CREDITS.md#interactive-driving) as references. All views use local 3D geometry.
+
+For individual checks, `./build/perth drive proof` includes four Riverside stills under `build/motor/`. The optional `./build/perth drive survey` samples the route once per second in `build/motor/survey/`. To export the continuous shot, `./scripts/drive-demo.sh riverside` writes `film/Perth - Riverside Corridor.mp4` at 1080p and 24 fps with stereo sound. This command renders the entire film.
 
 For the **cinematic drive**, run `./scripts/drive-demo.sh cinema`. The film `film/Perth - City at Dusk.mp4` follows Riverside Drive, Terrace Road, James Street and William Street in four 10-second shots. The dashboard instruments remain live and the map overlay stays hidden. The drive advances physics and traffic through four shutter samples per frame. The renderer accumulates linear light before tone mapping for motion blur at 24 fps. Use `./build/perth drive scout` to preview one frame per second in `build/motor/scout/`.
 

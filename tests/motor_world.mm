@@ -39,7 +39,17 @@ int main() {
     assert(drive::lateral(car.x, car.z) > 1);
     assert(world.traffic.size() == 160);
     assert(world.kerbside.size() > 200);
+    assert(motor::riversideKerb(800) == 3.95f);
+    assert(motor::riversideKerb(445) > 7.7f);
+    assert(motor::riversideKerb(378) == 3.95f);
+    int riverBays = 0;
     for (const auto &c : world.kerbside) {
+        assert(world.carHeight(c, c.x, c.z) == world.roadHeight(c.x, c.z, false));
+        if (world.riverside(c.x, c.z)) {
+            ++riverBays;
+            assert(drive::lateral(c.x, c.z) > 4.95f);
+            assert(world.carHeight(c, c.x, c.z) == drive::surface);
+        }
         auto f = motor::forward(c.yaw);
         assert(!world.canDrive(c.point(), f, false));
         for (float a : {-2.475f, 2.475f})
@@ -52,6 +62,7 @@ int main() {
         assert(simd_distance(next.point(), c.point()) < 9);
         assert(world.clearBody(next.point(), motor::forward(next.yaw)));
     }
+    assert(riverBays == 5);
     assert(world.parked.size() > 500 && world.parked.size() < 1712);
     if (auto data = gzopen("geo/street-cover.gz", "rb")) {
         std::vector<uint8_t> cover(8192 * 8192);

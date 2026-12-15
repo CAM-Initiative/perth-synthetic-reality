@@ -553,15 +553,16 @@ inline void arrow(CGContextRef ctx, CGFloat x, CGFloat y, CGFloat yaw) {
         text(@"Driving controls", x + 26, y + 37, 23, white, 0, NSFontWeightSemibold);
         text(@"H   CLOSE", x + 461, y + 38, 11, muted, 1, NSFontWeightSemibold, 1);
         NSArray *keys = @[
-            @"WASD  /  ↑↓←→", @"Space", @"C", @"Hold + drag", @"M", @"G", @"R", @"P", @"N", @"Q", @"Tab",
-            @"F", @"H", @"Esc"
+            @"WASD  /  ↑↓←→", @"Space", @"C", @"Hold + drag", @"M", @"G", @"R", @"V", @"P", @"N", @"Q",
+            @"Tab", @"F", @"H", @"Esc"
         ];
         NSArray *labels = @[
             @"Drive", @"Brake", @"Camera", @"Look around", @"Map and photos", @"Street View ↗", @"Reset",
-            @"Pause", @"Time of day", @"Detail", @"Hide HUD", @"Full screen", @"Help", @"Back or exit"
+            @"Riverside cruise", @"Pause", @"Time of day", @"Detail", @"Hide HUD", @"Full screen", @"Help",
+            @"Back or exit"
         ];
-        for (int i = 0; i < 14; ++i) {
-            CGFloat tx = x + 26 + 230 * (i / 7), ty = y + 87 + 34 * (i % 7);
+        for (int i = 0; i < int(keys.count); ++i) {
+            CGFloat tx = x + 26 + 230 * (i / 8), ty = y + 83 + 32 * (i % 8);
             text(keys[i], tx, ty, 13, accent, 0, NSFontWeightSemibold);
             text(labels[i], tx + 204, ty, 14, white, 1);
         }
@@ -596,9 +597,9 @@ inline void arrow(CGContextRef ctx, CGFloat x, CGFloat y, CGFloat yaw) {
     text(speed < -.1 ? @"R" : @"D", w - 71, h - 77, 18, accent, 0, NSFontWeightSemibold);
     text(@"km/h", w - 71, h - 55, 13, white);
     if (std::abs(_world->player.travel) < 1 && std::abs(speed) < .1f) {
-        box(NSMakeRect(w / 2 - 194, 22, 388, 34), 17, ink(ocean, .76), ink(snow, .16));
-        text(@"WASD   Drive      C   Camera      M   Map      H   Help", w / 2, 39, 13, white, .5,
-             NSFontWeightSemibold);
+        box(NSMakeRect(w / 2 - 232, 22, 464, 34), 17, ink(ocean, .76), ink(snow, .16));
+        text(@"WASD   Drive      V   Cruise      C   Camera      M   Map      H   Help", w / 2, 39, 13, white,
+             .5, NSFontWeightSemibold);
     }
     CGContextRestoreGState(ctx);
 }

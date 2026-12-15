@@ -13,6 +13,11 @@
 // south. Use the native renderer's yaw (clockwise from north) throughout.
 namespace motor {
 using Point = simd_float2;
+// City kerb survey, expressed as signed metres from the westbound centre.
+// A parking and coach bay opens towards Barrack Square.
+inline float riversideKerb(float x) {
+    return 3.95f + smooth((x - 385.f) / 23.f) * std::clamp(.034f * (585.f - x), 0.f, 3.82f);
+}
 inline Point forward(float yaw) { return {sin(yaw), -cos(yaw)}; }
 inline Point left(Point f) { return {f.y, -f.x}; }
 
@@ -257,10 +262,26 @@ struct World {
         auto b = std::lower_bound(r.path.begin() + 1, r.path.end(), d,
                                   [](const Stop &s, float target) { return s.distance < target; });
         const Stop &a = *(b - 1);
-        Point f = simd_normalize(b->p - a.p);
-        Point p = a.p + f * (d - a.distance);
-        f *= float(c.dir);
-        p += left(f) * ((c.rightLane ? r.alternate : r.lane) + c.shift);
+        float t = (d - a.distance) / (b->distance - a.distance);
+        Point from = a.p, to = b->p;
+        float lane = c.rightLane ? r.alternate : r.lane;
+        // The mapped eastbound centre drifts ~1.6 m from the asphalt at
+        // Barrack Street. Fit path vertices so consecutive segments share
+        // the same endpoint, including where an exit peels off the road.
+        if (r.oneway && std::max(from.x, to.x) >= 315 && std::min(from.x, to.x) <= 921) {
+            auto fit = [](Point &p) {
+                float side = fabsf(drive::lateral(p.x, p.y) + 9.9f);
+                float weight =
+                    smooth((p.x - 315) / 17) * smooth((921 - p.x) / 20) * smooth((2.7f - side) / .9f);
+                p.y += weight * (drive::center(p.x) - 10.62f - p.y);
+                return weight;
+            };
+            float start = fit(from), end = fit(to);
+            float weight = start + t * (end - start);
+            lane += weight * ((c.rightLane ? -1.75f : 1.75f) - lane);
+        }
+        Point f = simd_normalize(to - from) * float(c.dir);
+        Point p = from + (to - from) * t + left(f) * (lane + c.shift);
         c.onDeck = r.deck;
         c.x = p.x;
         c.z = p.y;
@@ -339,12 +360,48 @@ struct World {
         }
     }
 
-    void seedTraffic(bool arriving = false) {
+    // Start the cruise in moving traffic. Project each starting point onto
+    // the matching carriageway and let the normal car-following model take over.
+    void riversideTraffic() {
+        size_t count = 0;
+        auto vehicle = [&](float x, bool eastbound, float speed, bool inner) {
+            Point origin{x, drive::center(x) - (eastbound ? 10.62f : 0.f)};
+            float best = 9;
+            Car next;
+            for (int id : nearby(origin)) {
+                const auto &s = segments[id];
+                float d = s.distance2(origin);
+                if (!s.playable || d >= best || (eastbound ? s.tangent.x : -s.tangent.x) < .84f)
+                    continue;
+                best = d;
+                next.edge = s.road;
+                next.s = s.start + s.along(origin);
+            }
+            if (next.edge < 0)
+                return;
+            next.speed = speed;
+            next.pace = speed / roads[next.edge].speed;
+            next.rightLane = inner;
+            place(next);
+            if (clearBody(next.point(), forward(next.yaw)))
+                traffic[count++] = next;
+        };
+        vehicle(798, false, 10.65f, false);
+        vehicle(731, false, 12.2f, true);
+        vehicle(758, true, 12.4f, false);
+        vehicle(650, true, 13.1f, true);
+        vehicle(614, true, 12.3f, false);
+        vehicle(439, true, 12.8f, true);
+        vehicle(342, true, 11.5f, false);
+    }
+    void seedTraffic(bool arriving = false, bool cruise = false) {
         rng.seed(204802);
         recycleClock = 0;
         traffic.assign(160, Car{});
         for (int i = 0; i < int(traffic.size()); ++i)
             traffic[i].pace = .85f + .2f * fmodf(i * .6180339f, 1.f);
+        if (cruise)
+            riversideTraffic();
         populate(33, arriving);
     }
 
@@ -397,6 +454,13 @@ struct World {
                 return true;
         return false;
     }
+    void park(Car car) {
+        Point p = car.point();
+        for (int z = tileZ(p.y - 6); z <= tileZ(p.y + 6); z++)
+            for (int x = tileX(p.x - 6); x <= tileX(p.x + 6); x++)
+                parkedTiles[z * cols + x].push_back(int(kerbside.size()));
+        kerbside.push_back(car);
+    }
     void streetParking() {
         // Surveyed bay positions. The use of each bay at sunset is simulated.
         // On-street cars rest on the asphalt and participate in collisions.
@@ -431,10 +495,15 @@ struct World {
             uint32_t seed = [row[5] unsignedIntValue] * 2654435761u;
             if ((seed >> 24) >= 156)
                 continue;
-            for (int z = tileZ(p.y - 6); z <= tileZ(p.y + 6); z++)
-                for (int x = tileX(p.x - 6); x <= tileX(p.x + 6); x++)
-                    parkedTiles[z * cols + x].push_back(int(kerbside.size()));
-            kerbside.push_back(car);
+            park(car);
+        }
+        // City of Perth bay centroids on the taper towards Barrack Square.
+        // Leave two bays vacant and keep the longer charter zone clear.
+        for (Point bay : {Point{502.17f, 5.66f}, Point{495.61f, 5.82f}, Point{482.49f, 6.19f},
+                          Point{475.93f, 6.35f}, Point{463.40f, 6.50f}}) {
+            Car car{bay.x, drive::center(bay.x) + 1.073f * bay.y, drive::heading(bay.x) * rad - .028f};
+            if (clearBody(car.point(), forward(car.yaw)))
+                park(car);
         }
     }
     void trafficStep(float dt) {
@@ -730,7 +799,7 @@ struct World {
     bool onRoad(float x, float z, float margin = 0) const {
         if (x >= 315 - margin && x <= 920 + margin) {
             float d = drive::lateral(x, z);
-            if (std::min(fabsf(d), fabsf(d + 9.9f)) < 3.95f + margin)
+            if ((d > -3.95f - margin && d < riversideKerb(x) + margin) || fabsf(d + 9.9f) < 3.95f + margin)
                 return true;
         }
         Point p{x, z};
@@ -821,14 +890,15 @@ struct World {
     }
     static bool riverside(float x, float z) {
         float d = drive::lateral(x, z);
-        return x >= 315 && x <= 920 && d >= -14 && d <= 4;
+        return x >= 315 && x <= 920 && d >= -14 && d <= riversideKerb(x) + .05f;
     }
     static float joinSurface(float x, float z, float height) {
         // Ramp from the level film set to the surveyed grade at its ends.
         if (x < 303 || x > 932)
             return height;
         float d = drive::lateral(x, z);
-        float fade = std::max(std::max(315.f - x, x - 920.f) / 12.f, std::max(-14.f - d, d - 4.f) / 6.f);
+        float fade = std::max(std::max(315.f - x, x - 920.f) / 12.f,
+                              std::max(-14.f - d, d - riversideKerb(x) - .05f) / 6.f);
         return drive::surface + (height - drive::surface) * smooth(fade);
     }
     float coarseHeight(float x, float z) const {
@@ -943,6 +1013,12 @@ struct World {
         return true;
     }
 
+    void startRiverside() {
+        constexpr float x = 828.f;
+        player = {x, drive::center(x) + 1.75f * 1.073f, drive::heading(x) * rad, 12.5f};
+        seedTraffic(false, true);
+    }
+
     void reset() {
         player = {800.f, drive::center(800) + 1.75f * 1.073f, drive::heading(800) * rad};
         seedTraffic();
@@ -1046,7 +1122,7 @@ struct World {
                     if (inside(a) || inside(b) || blocked(a.x, a.y) || blocked(b.x, b.y))
                         return false;
                     if (a.x > 315 && a.x < 921 && drive::lateral(a.x, a.y) > -16.3f &&
-                        drive::lateral(a.x, a.y) < 6.4f)
+                        drive::lateral(a.x, a.y) < riversideKerb(a.x) + 2.45f)
                         return false;
                     return !onRoad(a.x, a.y, .05f) && !onRoad(b.x, b.y, .18f);
                 };

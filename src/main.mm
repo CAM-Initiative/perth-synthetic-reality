@@ -19,6 +19,7 @@
 #include "motor_interior.hpp"
 #include "motor_world.hpp"
 #include "motor_streets.hpp"
+#include "motor_palms.hpp"
 #include <CommonCrypto/CommonDigest.h>
 namespace fs = std::filesystem;
 using namespace std;
@@ -31,12 +32,13 @@ struct Uniforms {
     F4 eye, right, up, forward, sun, lightX, lightY, viewport, settings;
     F4 wake[64];
     F4 driveInfo, cars[24];
-    F4 driver, controls, instruments, lamps[12];
+    F4 driver, controls, instruments, lamps[12], roots[24];
     static_assert(drive::count <= 24);
 };
 struct Mesh {
     Buffer vertices, instances;
     int count, copies;
+    float visibility = 0;
 };
 static auto startTime = Clock::now();
 static double seconds() { return chrono::duration<double>(Clock::now() - startTime).count(); }
@@ -93,7 +95,7 @@ struct Engine {
     Tex rear, rearBase, rearDepth, rearNormal;
     Mesh trim;
     vector<Mesh> fleet, parkedFleet;
-    vector<F4> lights;
+    vector<F4> lights, palmBases;
     vector<Mesh> vegetation;
     struct Bounds {
         V centre, radius;
@@ -110,6 +112,7 @@ struct Engine {
     Pipeline surface, shadowPipe;
     id<MTLComputePipelineState> shade, finish, bloom;
     Tex base, normal, depth, sunDepth, sky, ground, cover, hdr, glow, out, cabin;
+    Tex aggregate, relief, cracks;
     vector<Mesh> meshes;
     Uniforms globals = {};
     size_t staticVertexCount = 0, totalTriangles = 0;
@@ -147,6 +150,28 @@ struct Engine {
         check(err);
         return result;
     }
+    Tex jpeg(string path, MTLPixelFormat format = MTLPixelFormatRGBA8Unorm_sRGB) {
+        int w = 1, h = 1, sub, color;
+        vector<unsigned char> pixels(4, 255);
+        if (!path.empty()) {
+            auto jpg = readFile(path);
+            tjhandle decoder = tjInitDecompress();
+            if (tjDecompressHeader3(decoder, (const unsigned char *)jpg.bytes, jpg.length, &w, &h, &sub,
+                                    &color))
+                fail("Bad JPEG");
+            pixels.resize(size_t(w) * h * 4);
+            if (tjDecompress2(decoder, (const unsigned char *)jpg.bytes, jpg.length, pixels.data(), w, 0, h,
+                              TJPF_RGBA, 0))
+                fail("Material decode failed");
+            tjDestroy(decoder);
+        }
+        Tex image = texture(w, h, format, MTLTextureUsageShaderRead, true, true);
+        [image replaceRegion:MTLRegionMake2D(0, 0, w, h)
+                 mipmapLevel:0
+                   withBytes:pixels.data()
+                 bytesPerRow:4 * w];
+        return image;
+    }
     void loadTextures() {
         if (!driving || world) {
             // Keep the optional foreground sampler bound for the aerial pipeline.
@@ -179,29 +204,21 @@ struct Engine {
                mipmapLevel:0
                  withBytes:data.bytes
                bytesPerRow:8192 * 8];
-        int w = 1, h = 1, sub, color;
-        vector<unsigned char> pixels(4, 255);
-        if (fs::exists("data/ground.jpg")) {
-            auto jpg = readFile("data/ground.jpg");
-            tjhandle decoder = tjInitDecompress();
-            if (tjDecompressHeader3(decoder, (const unsigned char *)jpg.bytes, jpg.length, &w, &h, &sub,
-                                    &color))
-                fail("Bad JPEG");
-            pixels.resize(size_t(w) * h * 4);
-            if (tjDecompress2(decoder, (const unsigned char *)jpg.bytes, jpg.length, pixels.data(), w, 0, h,
-                              TJPF_RGBA, 0))
-                fail("Ground decode failed");
-            tjDestroy(decoder);
+        ground = jpeg(fs::exists("data/ground.jpg") ? "data/ground.jpg" : "");
+        if (world) {
+            aggregate = jpeg("references/materials/asphalt_03_diff_1k.jpg");
+            relief = jpeg("references/materials/asphalt_03_nor_gl_1k.jpg", MTLPixelFormatRGBA8Unorm);
+            cracks = jpeg("references/materials/aerial_asphalt_01_diff_1k.jpg");
         }
-        ground = texture(w, h, MTLPixelFormatRGBA8Unorm_sRGB, MTLTextureUsageShaderRead, true, true);
-        [ground replaceRegion:MTLRegionMake2D(0, 0, w, h)
-                  mipmapLevel:0
-                    withBytes:pixels.data()
-                  bytesPerRow:4 * w];
         auto cmd = [queue commandBuffer];
         auto enc = [cmd blitCommandEncoder];
         [enc generateMipmapsForTexture:ground];
         [enc generateMipmapsForTexture:sky];
+        if (world) {
+            [enc generateMipmapsForTexture:aggregate];
+            [enc generateMipmapsForTexture:relief];
+            [enc generateMipmapsForTexture:cracks];
+        }
         [enc endEncoding];
         [cmd commit];
         [cmd waitUntilCompleted];
@@ -241,15 +258,14 @@ struct Engine {
         }
         vector<float> street;
         if (driving) {
-            street = drive::street();
+            street = world ? motor::riversideStreet(*world) : drive::street();
             if (world)
                 world->openJunctions(street);
-            auto clear = [&](V p) {
-                return !world || (!world->onRoad(p.x, p.z, .12f) && !world->blocked(p.x, p.z));
-            };
-            drive::furniture(street, clear);
-            driveSigns(street, clear);
-            if (world) {
+            if (!world) {
+                auto clear = [](V) { return true; };
+                drive::furniture(street, clear);
+                driveSigns(street, clear);
+            } else {
                 detail.load(*world, street);
                 lights = std::move(detail.lights);
                 auto roads = world->roadMesh();
@@ -266,8 +282,11 @@ struct Engine {
             if (!ifstream(path, ios::binary).read((char *)all.contents + cursor, n))
                 fail("Mesh read failed");
             auto bytes = (char *)all.contents + cursor;
-            if (path == "data/landmarks.bin")
+            if (path == "data/landmarks.bin") {
                 n = cleanLandmarks(bytes, n);
+                if (world)
+                    n = motor::Streets::removeRoadPalm((float *)bytes, n);
+            }
             if (world && path == "data/geo.bin") {
                 world->fitBridge((float *)bytes, n / 64);
                 n = motor::Streets::removeReplacedBlocks((float *)bytes, n);
@@ -399,13 +418,10 @@ struct Engine {
                     meshes.push_back({leaves, trees, int(detail.size() / 16), int(nearTrees.size() / 8)});
                 }
             }
-            if (driving && i == 8) {
+            if (driving && !world && i == 8) {
                 vector<float> hedge;
                 for (int j = 0; j < 207; ++j) {
                     float x = 555 + 1.52f * j;
-                    if (world && (world->onRoad(x, drive::center(x) - 18.28f, 1.15f) ||
-                                  world->blocked(x, drive::center(x) - 18.28f)))
-                        continue;
                     float scale = 1.06f + .21f * sin(37.42f * j);
                     hedge.insert(hedge.end(), {x, 2.31f, drive::center(x) - 18.28f, scale,
                                                .38f + .08f * sin(23.77f * j), .92f, 1.f, .88f});
@@ -416,6 +432,24 @@ struct Engine {
                 meshes.push_back({buf, plants, int(buf.length / 64), int(hedge.size() / 8)});
             }
             meshes.push_back({buf, inst, int(buf.length / 64), copies});
+        }
+        for (int i = 0; i < 2; ++i) {
+            const auto &locations = detail.riverPalms[i];
+            if (locations.empty())
+                continue;
+            for (size_t j = 0; j < locations.size(); j += 8) {
+                auto p = &locations[j];
+                float radius = p[3] * (i == 0 ? .54f : 1.32f);
+                palmBases.push_back(F4{p[0], p[1], p[2], 1.f / (radius * radius)});
+            }
+            auto crown = motor::riversidePalm(i);
+            auto verts = [dev newBufferWithBytes:crown.data()
+                                          length:crown.size() * sizeof(float)
+                                         options:MTLResourceStorageModeShared];
+            auto inst = [dev newBufferWithBytes:locations.data()
+                                         length:locations.size() * sizeof(float)
+                                        options:MTLResourceStorageModeShared];
+            meshes.push_back({verts, inst, int(crown.size() / 16), int(locations.size() / 8), 620.f});
         }
         ifstream wakes("data/wakes.txt");
         float x, z, vx, vz, beam;
@@ -545,6 +579,9 @@ struct Engine {
         if (!light) {
             [enc setFragmentTexture:ground atIndex:0];
             [enc setFragmentTexture:cover atIndex:1];
+            [enc setFragmentTexture:(world ? aggregate : ground) atIndex:2];
+            [enc setFragmentTexture:(world ? relief : ground) atIndex:3];
+            [enc setFragmentTexture:(world ? cracks : ground) atIndex:4];
             [enc setFragmentBytes:&globals length:sizeof(globals) atIndex:2];
         }
         auto submit = [&](const Mesh &m) {
@@ -662,8 +699,10 @@ int main(int argc, char **argv) {
                 } else {
                     string mode = argc > 2 ? argv[2] : "";
                     if (argc > 3 || !(mode.empty() || mode == "test" || mode == "proof" || mode == "demo" ||
-                                      mode == "story" || mode == "cinema" || mode == "scout"))
-                        fail("Use perth drive [test | proof | demo | story | cinema | scout]");
+                                      mode == "story" || mode == "cinema" || mode == "scout" ||
+                                      mode == "riverside" || mode == "survey"))
+                        fail("Use perth drive [test | proof | demo | story | cinema | scout | riverside | "
+                             "survey]");
                     motorViewer(mode);
                 }
             } catch (const std::exception &e) {
@@ -677,7 +716,8 @@ int main(int argc, char **argv) {
         }
         if (argc < 7) {
             cerr << "perth WIDTH HEIGHT SAMPLES FIRST LAST DIRECTORY [STEP] [--still | --portrait | --civic "
-                    "| --drive] | view [test] | drive [test | proof | demo | story | cinema | scout]\n";
+                    "| --drive] | view [test] | drive [test | proof | demo | story | cinema | scout | "
+                    "riverside | survey]\n";
             return 2;
         }
         auto integer = [](const char *s) {
