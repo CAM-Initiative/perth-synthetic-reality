@@ -16,7 +16,11 @@ The native street layer uses OpenStreetMap building outlines, amenities, street 
 
 [KartaView sequence 1463770](https://kartaview.org/details/1463770/392/track-info) © Grab and KartaView Contributors, [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/). Eleven westbound views from 31 May 2019 informed the [Riverside Drive plantings](src/motor_riverside.hpp), [palms](src/motor_palms.hpp) and [road markings and signs](src/motor_river_signs.hpp). The scene uses reconstructed geometry. It does not embed the photographs. Tree heights, sign positions, drainage, lighting between mapped poles and the shape of the parking taper are estimates.
 
+The [foreshore cruise reference guide](references/ATTRIBUTION.md#foreshore-cruise-references) identifies the scenes from DL Studio – Australia's [Scenic Perth Drive](https://www.youtube.com/watch?v=44W-iCisZ60), additional architectural photographs and the mapped waterfront features. The video and external hotel photographs served as visual references only. All modelled signs, building details, scenery and lighting are local geometry or shader effects.
+
 The [Poly Haven CC0 materials](https://polyhaven.com/license) in `references/materials/` are [Asphalt 03](https://polyhaven.com/a/asphalt_03) by Charlotte Baglioni and Dario Barresi and [Aerial Asphalt 01](https://polyhaven.com/a/aerial_asphalt_01) by Rob Tuytel. The shader combines aggregate colour, relief and seams with simulated rain and traffic wear.
+
+The app uses the [Grass Ground](https://polyhaven.com/a/grass_ground) scan by Charlotte Baglioni, Poly Haven, [CC0](https://polyhaven.com/license), for grass colour and surface relief. The [diffuse map](references/materials/grass_ground_diff_1k.jpg) and [normal map](references/materials/grass_ground_nor_gl_1k.jpg) ship with the app.
 
 The [photo guide](references/ATTRIBUTION.md) has individual source, author and licence links for all eleven Wikimedia Commons images. The interactive video shows the original Quay Bridge crop by Tomer_T from Dietmar Rabich’s photograph, the Perth Station photograph by -wuppertaler and the Wellington Buildings photograph by Steelkamp. The last photograph informed the 3D corner model. Keep the respective credits with those images. The optional Street View command opens Google Maps externally. The project includes no Google imagery.
 

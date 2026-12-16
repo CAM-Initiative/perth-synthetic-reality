@@ -95,3 +95,39 @@ Steelkamp / Wikimedia Commons / [“Buildings on Wellington Street, Perth, Weste
 [Local photograph](wellington-buildings.jpg) · 2023 · [OpenStreetMap way 148802770](https://www.openstreetmap.org/way/148802770)
 
 A dark canopy follows the clipped corner at William and Wellington Streets. Cream pilasters divide two rows of sash windows above the shopfronts.
+
+## Foreshore cruise references
+
+[DL Studio – Australia, Scenic Perth Drive, City to Swanbourne Beach](https://www.youtube.com/watch?v=44W-iCisZ60) supplied the street-level sequence. The reference copy is 1280 × 720 at 25 fps. We compared stills against mapped locations and modelled the scenery in 3D. The app includes no frames, soundtrack or textures from this video. These time ranges identify the reference views. Traffic and turn speeds can change the simulation timing.
+
+| Video | Location | Details to look for |
+| --- | --- | --- |
+| [0:01–1:22](https://www.youtube.com/watch?v=44W-iCisZ60&t=1s) | Plain Street to Victoria Avenue | Right turn, river path, Langley Park, median fan palms, Norfolk pines and paired signal warnings |
+| [1:22–2:06](https://www.youtube.com/watch?v=44W-iCisZ60&t=82s) | Riverside Drive to the Bell Tower | Date palms, kerbside parking, hotel frontage, jetty sign, left pocket, KEEP CLEAR, paired right arrows, purple banners and yellow signal poles |
+| [2:06–2:14](https://www.youtube.com/watch?v=44W-iCisZ60&t=126s) | Barrack Street turn | Ritz-Carlton sandstone podium, recessed arrival court, bronze screens and the metal relief on The Towers |
+| [2:14–2:28](https://www.youtube.com/watch?v=44W-iCisZ60&t=134s) | Barrack Street north | Green cycle strip, rounded Chevron podium, white fins and advance direction board |
+| [2:28–3:04](https://www.youtube.com/watch?v=44W-iCisZ60&t=148s) | The Esplanade | Left turn, colonnades, trees and signs for the freeway and convention centre |
+| [3:04–3:31](https://www.youtube.com/watch?v=44W-iCisZ60&t=184s) | William Street | Elizabeth Quay station canopy, directional signage and construction frontage |
+| [3:31–4:42](https://www.youtube.com/watch?v=44W-iCisZ60&t=211s) | Birdiya Drive | Freeway split, red cycle shoulder, grass median and palm row, left branch under the Narrows Bridge |
+| [4:42–6:22](https://www.youtube.com/watch?v=44W-iCisZ60&t=282s) | Mounts Bay Road | Merge chevrons, river railing, Old Swan Brewery, overhead link, escarpment and palms before the map boundary |
+
+The cruise follows the main carriageway as the camera does. Barrack Square is a separate, explorable side street. Its three one-way sections follow OpenStreetMap ways [795128840](https://www.openstreetmap.org/way/795128840), [266334228](https://www.openstreetmap.org/way/266334228) and [769460921](https://www.openstreetmap.org/way/769460921). Its width, kerb returns, paver courses, lights, seating and timber walkway are estimates. The riverside paths follow ways 4728567, 258753590, 422329307, 4728561 and 24377736. The brewery and overhead connection use ways 4990183 and 150811233.
+
+In addition to the Bell Tower photograph above, these pages informed the landmark models. They are visual references only.
+
+- [DoubleTree by Hilton Perth Waterfront, SKS Group](https://sksgroup.com.au/portfolio/doubletree-waterfront/) and [Unios, photographs by Richie Lu and Andrew Purvis](https://unios.com/projects/double-tree-by-hilton-perth-waterfront/) informed the folded facade, entrance, pool terrace and rooftop.
+- [The Ritz-Carlton, Perth gallery](https://www.ritzcarlton.com/en/hotels/perrz-the-ritz-carlton-perth/photos/), [Australian Traveller's hotel review](https://www.australiantraveller.com/wa/perth/ritz-carlton-perth/) and [Elizabeth Quay Lots 9 and 10, BG&E](https://bgeeng.com/projects/lots-9-10-elizabeth-quay-ritz-carlton-hotel/) informed the sandstone cladding, glazing, covered drop-off and upper floors.
+- [Rider Levett Bucknall's Australian project showcase, p. 11](https://www.rlb.com/wp-content/uploads/sites/1/2025/09/RLB-Project-Showcase-Australia-2025.pdf#page=11) informed the three-storey podium at One The Esplanade.
+- [Barrack Square, Wikimedia Commons](https://commons.wikimedia.org/wiki/File:AUS_Perth,_Central_Business_District,_Barrack_Square_010.jpg) and the [Bell Tower project description](https://www.hamessharley.com.au/index.php/project/swan-bells-tower/) informed the copper sails, glass drum and lantern.
+
+Sign offsets, canopy heights where the tree inventory lacks heights, hotel elevations, colours and evening illumination are estimated. Civic banners use Perth lettering in place of the temporary event artwork. The video is a daytime reference for the existing dusk and night lighting modes.
+
+## Sedan, ferry and station references
+
+These photographs and drawings guided the 3D models. The app includes none of the source images. [Asset credits](../CREDITS.md#interactive-driving) cover the textures used in the app.
+
+- [CarExpert’s Mazda6 cabin photographs](https://www.carexpert.com.au/car-reviews/2023-mazda-6-review) and [Mazda’s dimension drawing, p. 7](https://www.mazda.co.jp/content/dam/mazda/official/mazda-co-jp/cars/mazda6/common/pdf/mazda6_specification_202212.pdf#page=7) guided the sedan’s proportions and interior trim.
+- [SBF Marine Solutions](https://sbfms.com.au/vessel-designs/passenger/ferry/phillip-pendal/) lists the *Phillip Pendal* ferry’s overall length as 21.7 m and its beam as 5.5 m.
+- Elizabeth Quay station’s [entrance](https://commons.wikimedia.org/wiki/File:OIC_esplanade_station_front_with_artwork.jpg), [canopy](https://commons.wikimedia.org/wiki/File:Elizabeth_Quay_station_from_The_Esplanade.jpg) and [forecourt](https://commons.wikimedia.org/wiki/File:Elizabeth_Quay_stn_from_Mounts_Bay_Road.jpg) informed the William Street approach. The [WA Public Art Inventory](https://www.wapublicartinventory.com/inventory/oushi-zokei-mobius-in-space) and [Art Services Perth](https://artservicesperth.com.au/art-services-perth-consultation-fabrication-installation-and-design/restoration-relocate-oushi-zokei) show Keizo Ushio’s *Oushi Zokei, Mobius in Space* at [OpenStreetMap node 4148987763](https://www.openstreetmap.org/node/4148987763).
+- The [City of Perth’s Chancery House photographs](https://perth.wa.gov.au/-/media/Project/COP/COP/COP/Documents-and-Forms/Develop/Documents/Planning-Framework/Planning-registers-and-lists/Local-Heritage-Survey/The-Esplanade/563---Heritage-Place-Record---The-Esplanade---30---Chancery-House---4336.pdf#page=5) show the stone facade and corner entrance at Howard Street and The Esplanade.
+- The Public Transport Authority’s [artwork gallery](https://www.pta.wa.gov.au/our-system/public-art-gallery/boobook) and [installation notice](https://pta.wa.gov.au/news/media-statements/new-artworks-dazzle-at-perth-station-precinct) document Stuart Green’s seven-metre *Boobook* in Perth Station’s forecourt at [OpenStreetMap node 13333194874](https://www.openstreetmap.org/node/13333194874).

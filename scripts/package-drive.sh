@@ -24,7 +24,7 @@ libs="$contents/Frameworks"
 res="$contents/Resources"
 notices="$res/Licenses"
 plist="$contents/Info.plist"
-mkdir -p "$contents/MacOS" "$libs" "$notices" "$res"/{data,src,portable,geo,references/materials}
+mkdir -p "$contents/MacOS" "$libs" "$notices" "$res"/{data,src,portable,geo,landmarks,references/materials}
 cp -X build/perth "$exe"
 
 # Mirror the relative paths read by the native renderer and driving world.
@@ -32,6 +32,7 @@ cp -X build/perth "$exe"
 cp -X data/{geo.bin,ground.jpg,life.bin,sky.rgba16,wakes.txt} \
       data/tree{0..11}.{bin,inst} "$res/data/"
 if [[ -s data/detail.bin ]]; then cp -X data/detail.bin "$res/data/"; fi
+cp -X landmarks/footprints.json "$res/landmarks/"
 cp -X src/perth.metal "$res/src/"
 cp -X portable/{drive.gz,minimap.jpg,credits.txt,CDLA-Permissive-2.0.txt} "$res/portable/"
 python3 landmarks/upgrade.py data/landmarks.bin "$res/data/landmarks.bin"

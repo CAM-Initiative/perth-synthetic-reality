@@ -38,7 +38,7 @@ struct Mesh {
 
     // The park access returns into the verge instead of ending on
     // a pair of square exposed cuts. Each radius runs to a dropped kerb.
-    void corner(float x, float sign, V stone, V grass) {
+    void corner(float x, float sign, V stone, V grass, float offset = 3.95f) {
         float radius = 2.55f;
         auto point = [&](int i, float w, float h) -> V {
             float angle = std::min(i, 8) * (.5f * float(M_PI) / 8);
@@ -48,7 +48,7 @@ struct Mesh {
                 d = 6.6f;
                 h *= .2f;
             }
-            return at(x + u, 3.95f + d, h);
+            return at(x + u, offset + d, h);
         };
         for (int i = 0; i < 9; ++i) {
             auto strip = [&](float a, float h, float b, float k, V c, int m) {
@@ -119,8 +119,40 @@ inline std::vector<float> riversideStreet(const World &world) {
                       material);
         };
         auto flat = [&](float a, float b, float h, V c, int m) { band(0, 0, a, b, h, h, c, m); };
-        mesh.quad(at(x, -3.95f, 0), at(x, lo, 0), at(y, hi, 0), at(y, -3.95f, 0), road, 15);
-        flat(-13.85f, -5.95f, 0, road, 15);
+        // Turn the last four metres of asphalt into the Barrack Square
+        // return. Match the stone shoulder to the shared-street apron.
+        if (x == 315) {
+            auto fillet = [&](int j, float w, float h) {
+                float a = j * 7.5f * rad;
+                // Skew the end of the apron along the diagonal granite
+                // band so the raised footway stops outside the jetty lane.
+                float end = sinf(a) * sinf(a);
+                float d = -1.74f + (5.69f + w) * cosf(a) + .91f * w * end * end;
+                return at(319 - (4 + w) * sinf(a), d, h);
+            };
+            for (int j = 0; j < 12; ++j) {
+                V a = fillet(j, 0, 0), b = fillet(j + 1, 0, 0);
+                mesh.quad(at(b.x, -3.95f, 0), b, a, at(a.x, -3.95f, 0), road, 15);
+                auto edge = [&](float u, float h, float v, float k, V color, int mat) {
+                    mesh.quad(fillet(j, u, h), fillet(j, v, k), fillet(j + 1, v, k),
+                              fillet(j + 1, u, h), color, mat);
+                };
+                edge(0, 0, .057f, .113f, limestone * .84f, 16);
+                edge(.057f, .113f, .09f, .138f, limestone * 1.06f, 16);
+                edge(.09f, .138f, .262f, .143f, limestone, 16);
+                edge(.262f, .143f, 2.42f, .158f, pavers, 23);
+                edge(2.42f, .158f, 2.62f, -.108f, limestone, 16);
+            }
+            // Oblique far edge between the jetty apron and the hotel's
+            // northbound gutter. Avoid projecting a square into the plaza.
+            mesh.quad(at(318.2f, -13.85f, 0), at(315, -9.8f, 0), at(319, -9.8f, 0),
+                      at(319, -13.85f, 0), road, 15);
+            mesh.quad(at(315, -9.8f, 0), at(315, -5.95f, 0), at(319, -5.95f, 0),
+                      at(319, -9.8f, 0), road, 15);
+        } else if (x >= 319) {
+            mesh.quad(at(x, -3.95f, 0), at(x, lo, 0), at(y, hi, 0), at(y, -3.95f, 0), road, 15);
+            flat(-13.85f, -5.95f, 0, road, 15);
+        }
         // Continue the base through breaks in the island, including the
         // westbound turning pocket at Barrack Square.
         flat(-5.95f, -3.95f, 0, road, 15);
@@ -134,7 +166,9 @@ inline std::vector<float> riversideStreet(const World &world) {
         };
         // Set each nose back from the cross-street swept widths. The
         // approach at x=375 angles across the west end of the island.
-        bool island = x >= 331 && !(x >= 367 && x < 383) && !(x >= 851 && x < 869);
+        // The pedestrian crossing continues through a level gap in the
+        // refuge. Keep the noses on the outside of the two rows of paint.
+        bool island = x >= 331 && !(x >= 337 && x < 345) && !(x >= 367 && x < 383) && !(x >= 851 && x < 869);
         if (island) {
             kerb(-3.95f, -3.95f, -1);
             kerb(-5.95f, -5.95f, 1);
@@ -148,9 +182,9 @@ inline std::vector<float> riversideStreet(const World &world) {
                     mesh.quad(at(x, d, .143f), at(x, -4.95f, .117f), at(y, -4.95f, .117f), at(y, d, .143f),
                               ballast, 26, shade);
             }
-            if (x == 331 || x == 383 || x == 869)
+            if (x == 331 || x == 345 || x == 383 || x == 869)
                 mesh.islandEnd(x, -1, limestone, pavers);
-            if (y == 367 || y == 851)
+            if (y == 337 || y == 367 || y == 851)
                 mesh.islandEnd(y, 1, limestone, pavers);
         }
         // Crossfall fades into the city's ground mesh. Sampling both sides of
@@ -174,18 +208,49 @@ inline std::vector<float> riversideStreet(const World &world) {
                           turf, 27);
             }
         };
-        kerb(-13.85f, -13.85f, -1);
-        verge(-13.85f, -13.85f, -1, 3.55f, x < 555);
+        // Dropped kerbs on both sides of the signalised crossing.
+        auto ramp = [&](float d, float side, float width) {
+            band(d, d, 0, side * .37f, .01f, .019f, limestone, 16);
+            band(d, d, side * .37f, side * 2.36f, .019f, .158f, pavers, 23);
+            band(d, d, side * 2.36f, side * (width - .20f), .158f, .158f, pavers, 23);
+            band(d, d, side * (width - .20f), side * width, .158f, -.108f, limestone, 16);
+            if (x == 335 || x == 339 || x == 341 || x == 345) {
+                float end = x == 335 || x == 341 ? x : y;
+                auto p = [&](float u, float h) { return at(end, d + side * u, h); };
+                mesh.quad(p(0, .01f), p(0, .144f), p(2.38f, .158f), p(.37f, .019f), limestone, 16);
+            }
+        };
+        if (x < 319)
+            continue;
+        if (x == 325) {
+            // The northbound signal island replaces this fragment of
+            // straight kerb. Fill the triangle between the two road meshes.
+            band(-13.85f, -13.85f, 0, -5.5f, -.008f, -.007f, road, 8);
+        } else if (x >= 341 && x < 347)
+            ramp(-13.85f, -1, 3.55f);
+        else {
+            kerb(-13.85f, -13.85f, -1);
+            verge(-13.85f, -13.85f, -1, 3.55f, x < 555);
+        }
         // Park entrance between the palm rows. The paved apron dips to
         // meet the riverside path beyond the grass.
-        if (x >= 649 && x < 667) {
+        if (x >= 335 && x < 341) {
+            ramp(lo, 1, 2.62f);
+        } else if (x >= 367 && x < 381) {
+            // The pocket drops into the cobbled vehicle crossing. Keep
+            // both flared corners out of the full-width approach lane.
+            if (x == 367)
+                mesh.corner(x, 1, limestone, turf, lo);
+            if (y == 381)
+                mesh.corner(y, -1, limestone, turf, hi);
+        } else if (x >= 649 && x < 667) {
             band(lo, hi, 0, 10.5f, 0, .025f, road, 8);
             if (x == 649)
                 mesh.corner(x, 1, limestone, turf);
             if (y == 667)
                 mesh.corner(y, -1, limestone, turf);
         } else {
-            bool paved = (x < 535 && x >= 391) || x < 353;
+            bool paved = (x < 535 && x >= 381) || x < 353;
             kerb(lo, hi, 1);
             verge(lo, hi, 1, paved ? 2.62f : 6.6f, paved);
         }
@@ -236,7 +301,7 @@ struct Planting : Mesh {
 
     // A shaded inner mass and sprays of small, porous branches. Spiral
     // sampling breaks the silhouette on the crown as well as the flanks.
-    void shrub(V centre, float radius, float height, V tint) {
+    void shrub(V centre, float radius, float height, V tint, int sprays = 78) {
         float phase = 6.283f * random();
         auto ray = [&](float a) -> V { return {cos(a), 0, sin(a)}; };
         V core = centre + up * (height * .38f);
@@ -264,8 +329,8 @@ struct Planting : Mesh {
             rim(b);
             vertex(centre + up * (height * .91f), up, tint * .8f, 6, .99f);
         }
-        for (int i = 0; i < 78; ++i) {
-            float h = float(i) / 78.f, spread = sqrtf(1.f - h * h);
+        for (int i = 0; i < sprays; ++i) {
+            float h = float(i) / sprays, spread = sqrtf(1.f - h * h);
             V d = ray(phase + i * 2.39996f), side{-d.z, 0, d.x};
             V n = simd_normalize(d * spread + up * h);
             V p =
@@ -303,7 +368,7 @@ struct Planting : Mesh {
 inline void riversideDetail(std::vector<float> &mesh, const World &world) {
     using riverside::at;
     riverside::Planting garden{{mesh}};
-    for (float x : {368.f, 430.f, 484.f, 531.f, 579.f, 622.f, 668.f, 719.f, 765.f, 823.f})
+    for (float x : {365.f, 430.f, 484.f, 531.f, 579.f, 622.f, 668.f, 719.f, 765.f, 823.f})
         garden.drain(x, riversideKerb(x), -1);
     for (float x : {478.f, 542.f, 645.f, 708.f, 809.f})
         garden.drain(x, -3.95f, 1);

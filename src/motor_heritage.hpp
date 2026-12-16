@@ -1,5 +1,6 @@
 #pragma once
 #include "motor_world.hpp"
+#include "motor_riverside.hpp"
 #include "drive_signs.hpp"
 
 namespace motor {
@@ -11,6 +12,7 @@ struct Masonry {
     V origin, front, up{0, 1, 0}, right = simd_cross(up, front);
     V cream{.88f, .821f, .691f}, ink{.067f, .081f, .083f}, stone{.683f, .588f, .475f};
     V bronze{.70f, .487f, .205f}, pane{.12f, .158f, .189f}, tiles{.636f, .257f, .144f};
+    int glazing = 3;
     V at(float x, float y, float z) { return origin + right * x + up * y + front * z; }
     void quad(V a, V b, V c, V d, V facing, V color, int mat = 0) {
         V n = simd_cross(c - a, d - b);
@@ -56,6 +58,16 @@ struct Masonry {
             quad(p + r * a, p + r * b, q + cap * b, q + cap * a, a + b, c, m);
         }
     }
+    void globe(float x, float y, float z, float radius) {
+        size_t first = out.size();
+        for (int i = -3; i < 3; i++) {
+            float a = i * M_PI / 6, b = (i + 1) * M_PI / 6;
+            shaft(x, y + radius * sinf(a), z, radius * (sinf(b) - sinf(a)),
+                  radius * cosf(a), radius * cosf(b), {1.f, .951f, .822f}, 10, 14);
+        }
+        for (size_t i = first + 7; i < out.size(); i += 16)
+            out[i] = .72f;
+    }
     void inscription(NSString *text, float x, float y, float z, float width, float cap, V c) {
         drive::lettering(text, x, y, width, cap, [&](V a, V b, V d, V e) {
             auto to = [&](V v) { return at(v.x, v.y, z); };
@@ -82,11 +94,11 @@ struct Masonry {
                  c * (.94f + .014f * (i * 7 % 6)));
             quad(p, q, b, a, at(x, spring, z) - a, c * .68f);
             if (glass)
-                quad(at(x, spring, z - depth), p, q, at(x, spring, z - depth), front, pane, 3);
+                quad(at(x, spring, z - depth), p, q, at(x, spring, z - depth), front, pane, glazing);
         }
     }
     void window(float x, float y, float r, float h, float z, V surround, bool arched = true) {
-        panel(x, y, z, r * 2, h, pane, 3);
+        panel(x, y, z, r * 2, h, pane, glazing);
         if (arched)
             arch(x, y + h, z + .125f, r, .15f, .125f, surround);
         else
@@ -156,6 +168,20 @@ inline void heritage(std::vector<float> &mesh, const World &world, int style, V 
     m.box(mid, -1.6f, .176f, w, 2.f, .221f, facade * .68f, 25);
     m.box(mid, H - .35f, .45f, w + .08f, .35f, .63f, pale);
     auto bays = [&](float pitch) { return std::max(1, int(std::round(w / pitch))); };
+    auto ground = [&](float x, float z) {
+        V p = m.at(x, 0, z);
+        return world.height(p.x, p.z) - foot.y;
+    };
+    riverside::Planting garden{{mesh}};
+    auto hedge = [&](float x, float z, float width, float h) {
+        int count = std::max(2, int(width * 2.13f));
+        for (int j = 0; j < count; j++) {
+            float u = x + width * ((j + .5f) / count - .5f), y = ground(u, z);
+            float v = z + .067f * sinf(7.5f * j);
+            V green = V{.39f, .485f, .192f} * (.91f + .16f * sinf(8.25f * u));
+            garden.shrub(m.at(u, y - .045f, v), .58f, h, green, 26);
+        }
+    };
     if (style == 2) {
         // Wellington Street: double arcade in red brick, striped piers, a
         // projecting pediment on the main pavilion and a corrugated canopy.
@@ -227,7 +253,7 @@ inline void heritage(std::vector<float> &mesh, const World &world, int style, V 
                 m.arch(mid + s * 1.22f, H + .66f, .582f, .36f, .114f, .04f, iron, false);
                 m.arch(mid + s * 2.03f, H + .58f, .582f, .20f, .108f, .04f, iron, false);
             }
-        } else if (w > 8 && a.x < 549) {
+        } else if (w > 8 && a.x > 495 && a.x < 549) {
             V p = m.at(0, 4.48f, .24f), q = m.at(0, 3.92f, 3.48f);
             m.quad(p, p + w * right, q + w * right, q, m.up, pale, 9);
             m.box(mid, 3.77f, 3.49f, w, .17f, .16f, pale);
@@ -237,6 +263,8 @@ inline void heritage(std::vector<float> &mesh, const World &world, int style, V 
     } else if (style == 3) {
         // Harvest Terrace arcade. The recessed eastern and western wings
         // follow the distinct breaks in the mapped stone frontage.
+        m.glazing = 0;
+        m.pane = {.091f, .143f, .169f};
         int n = bays(w > 40 ? 4.1f : 3.52f);
         m.box(mid, 5.48f, .49f, w, .44f, .56f, pale);
         m.box(mid, H - .77f, .30f, w, .17f, .34f, pale);
@@ -249,6 +277,31 @@ inline void heritage(std::vector<float> &mesh, const World &world, int style, V 
                 m.box(x + f * w / n, H - .81f, .45f, .34f, .47f, .42f, pale);
         }
         if (w > 40) {
+            // Low limestone bollards along the garden, interrupted at the porticoes.
+            hedge(mid, 1.38f, w - 9.8f, 1.17f);
+            int posts = int((w - 9.8f) / 2.32f);
+            float pitch = (w - 9.8f) / posts;
+            for (int i = 0; i <= posts; i++) {
+                float x = 4.9f + i * pitch, z = 3.82f, y = ground(x, z);
+                if (i) {
+                    garden.rush(m.at(x - .67f, ground(x - .67f, 2.72f), 2.72f), 1.32f);
+                    garden.shrub(m.at(x - 1.56f, ground(x - 1.56f, 2.35f), 2.35f), .43f, .47f,
+                                 {.485f, .505f, .287f}, 18);
+                }
+                m.box(x, y - .12f, z + .158f, .316f, .89f, .316f, pale);
+                m.box(x, y + .76f, z + .19f, .38f, .08f, .38f, pale);
+                m.shaft(x, y + .84f, z, .154f, .192f, .005f, pale, 8);
+                if (!i)
+                    continue;
+                auto link = [&](float t) {
+                    float u = x - pitch * t;
+                    return m.at(u, ground(u, z) + .71f - 1.20f * t * (1.f - t), z);
+                };
+                for (int j = 0; j < 8; j++) {
+                    V a = link(j / 8.f), b = link((j + 1) / 8.f), rise = m.up * .055f;
+                    m.quad(a, b, b + rise, a + rise, normal, m.bronze);
+                }
+            }
             for (float x : {w * .5f / n, w - w * .5f / n}) {
                 m.pediment(x, 5.95f, 4.82f, 1.24f, m.stone);
                 for (float s : {-1.f, 1.f})
@@ -275,17 +328,46 @@ inline void heritage(std::vector<float> &mesh, const World &world, int style, V 
             wing(1320.7225f, -321.4479f, 1328.9819f, -318.3208f);
             wing(1329.4827f, -319.6515f, 1338.4791f, -316.2472f);
             m.box(mid, H, .11f, w, 2.67f, .34f, facade, 25);
+            m.pane = facade * .82f;
+            m.glazing = 0;
             m.arch(mid, 3.23f, .98f, 2.03f, .562f, .81f, pale);
+            m.arch(mid, 3.23f, .82f, 1.86f, .17f, .63f, pale * .87f, false);
+            m.pane = m.ink * .66f;
+            m.arch(mid, 3.32f, .37f, .65f, .109f, .146f, pale);
+            m.column(mid, .39f, .54f, 2.07f, .153f, pale);
+            m.shaft(mid, 9.91f, .77f, 7.5f, .056f, .032f, pale);
+            for (int i = 0; i < 3; i++)
+                m.box(mid, -.48f, 2.12f - .38f * i, 5.42f, .601f + .134f * i, 2.08f - .38f * i, pale);
             m.panel(mid, .37f, .17f, 4.06f, 2.88f, m.ink);
             for (float s : {-1.f, 1.f}) {
+                hedge(mid + s * 4.64f, 3.48f, 5.82f, .83f);
+                m.box(mid + s * 3.37f, 4.37f, .56f, .16f, .14f, .5f, m.bronze);
+                m.globe(mid + s * 3.37f, 4.46f, .61f, .215f);
                 m.column(mid + s * 2.32f, .39f, .641f, 2.84f, .31f, pale);
-                m.window(mid + s * .965f, .40f, .769f, 2.0f, .22f, pale);
+                // Open twin entrances and clipped standards in the forecourt.
+                float door = mid + s * .965f, tree = mid + s * 3.38f;
+                m.arch(door, 2.40f, .44f, .769f, .174f, .212f, pale);
+                m.box(door + .847f * s, .39f, .44f, .175f, 2.01f, .213f, pale);
+                m.panel(door, .395f, .223f, 1.54f, 2.01f, m.pane);
+                m.shaft(tree, -.15f, 1.69f, .61f, .341f, .484f, pale, 12);
+                m.shaft(tree, .46f, 1.69f, .09f, .50f, .50f, pale, 12);
+                m.shaft(tree, .46f, 1.69f, 1.61f, .068f, .043f, iron);
+                garden.shrub(m.at(tree, 1.54f, 1.69f), .85f, 1.07f, {.419f, .513f, .271f}, 82);
+                garden.shrub(m.at(tree, .48f, 1.69f), .51f, .48f, {.29f, .37f, .15f}, 32);
+                float urn = mid + s * 2.18f;
+                m.shaft(urn, .39f, 1.12f, .43f, .23f, .32f, m.stone);
+                garden.shrub(m.at(urn, .78f, 1.12f), .48f, .57f, {.39f, .51f, .19f}, 32);
             }
             for (float h : {6.14f, 9.8f}) {
                 m.box(mid, h, .52f, w, .24f, .52f, pale);
-                m.panel(mid, h + .25f, .156f, 8.81f, 2.41f, m.ink);
+                m.panel(mid, h + .25f, .156f, 8.81f, 2.41f, facade * .38f);
                 for (int j = -3; j <= 3; j++) {
                     float x = mid + 1.26f * j;
+                    m.panel(x, h + .25f, .176f, .75f, 2.41f, {.189f, .159f, .124f});
+                    if (h < 9) {
+                        m.panel(x, h + .25f, .206f, 1.25f, .46f, facade, 25);
+                        m.box(x, h + .704f, .51f, 1.26f, .09f, .404f, pale);
+                    }
                     m.column(x - .63f, h + .2f, .43f, 2.61f, .156f, pale);
                     if (h > 9)
                         m.arch(x, h + 2.67f, .58f, .48f, .164f, .36f, pale);
@@ -296,17 +378,36 @@ inline void heritage(std::vector<float> &mesh, const World &world, int style, V 
         } else if (south) {
             bool wing = a.x < 1324 || a.x > 1356;
             int n = 3;
+            if (!wing) {
+                m.glazing = 0;
+                m.panel(mid, .41f, .147f, w, 4.f, facade * .43f, 25);
+                m.panel(mid, 5.11f, .147f, w, 4.f, facade * .31f, 25);
+                m.box(mid, 8.88f, 1.63f, w, .249f, 1.58f, pale);
+            }
             for (int j = 0; j < n; j++) {
                 float x = (j + .5f) * w / n;
                 m.window(x, .83f, .52f, 2.15f, .19f, pale);
                 m.window(x, 6.07f, .60f, 2.29f, .19f, pale, false);
                 if (!wing) {
-                    m.arch(x, 2.81f, 1.47f, w / (2 * n) - .172f, .21f, .62f, pale, false);
+                    float radius = w / (2 * n) - .172f;
+                    m.arch(x, 2.81f, 1.47f, radius, .21f, .62f, pale, false);
+                    m.box(x - radius - .17f, 2.81f, 1.447f, .34f, 1.61f, .55f, facade, 25);
+                    auto arc = [&](int i) {
+                        float a = i * M_PI / 12;
+                        return m.at(x + radius * cosf(a), 2.81f + radius * sinf(a), 1.45f);
+                    };
+                    for (int i = 0; i < 12; i++) {
+                        V a = arc(i), b = arc(i + 1);
+                        V cap = m.up * (m.origin.y + 4.42f);
+                        m.quad(a, b, b + cap - m.up * b.y, a + cap - m.up * a.y, normal, facade, 25);
+                    }
                     m.column(j * w / n, .30f, 1.17f, 2.56f, .203f, pale);
                     m.column(j * w / n, 5.21f, 1.06f, 3.8f, .085f, pale);
                 }
             }
             if (!wing) {
+                m.box(w, 2.81f, 1.447f, .34f, 1.61f, .55f, facade, 25);
+                m.column(w, 5.21f, 1.06f, 3.8f, .085f, pale);
                 m.column(w, .30f, 1.17f, 2.56f, .203f, pale);
                 m.box(mid, 4.41f, 1.48f, w, .70f, 1.47f, facade, 25);
                 for (int j = 0; j < int(w * 4); j++)
@@ -381,7 +482,10 @@ inline void heritage(std::vector<float> &mesh, const World &world, int style, V 
                 m.shaft(x, h - 3.93f, 1.956f, 3.68f, .058f, .048f, iron);
                 m.shaft(x, h - .62f, 1.956f, .28f, .066f, .18f, m.bronze);
                 if (!tier && !corner && j > 0 && j < columns && j % 2 == 1) {
-                    m.box(x, h + .21f, 2.23f, .67f, 2.42f, .037f, red);
+                    size_t first = mesh.size();
+                    m.box(x, h + .21f, 2.23f, .91f, 2.66f, .037f, {.887f, .079f, .068f}, 14);
+                    for (size_t i = first + 7; i < mesh.size(); i += 16)
+                        mesh[i] = .24f;
                     m.inscription(@"BRASS", x, h + 1.53f, 2.246f, .588f, .173f, pale);
                     m.inscription(@"MONKEY", x, h + 1.25f, 2.246f, .588f, .173f, pale);
                 }
@@ -402,6 +506,20 @@ inline void heritage(std::vector<float> &mesh, const World &world, int style, V 
                         std::max(.008f, 1.96f * cosf(b)), iron, 16, 9);
             }
             m.shaft(mid, H + 3.89f, -1.34f, .86f, .091f, .012f, m.bronze);
+            // Clear drop screens across the corner balcony.
+            m.panel(mid, 4.86f, 1.921f, span, 2.38f, {.251f, .279f, .31f}, 3);
+            for (int i = -1; i <= 1; i++)
+                m.box(mid + i * (span * .5f - .056f), 4.86f, 1.962f, .052f, 2.38f, .068f, m.bronze);
+            for (float side : {-1.f, 1.f}) {
+                float x = mid + side * (span * .5f - .14f);
+                m.shaft(x, -.41f, 2.37f, 4.05f, .073f, .045f, iron);
+                m.box(x, 3.32f, 2.43f, .83f, .073f, .12f, m.bronze);
+                for (int j = -1; j <= 1; j++) {
+                    float u = x + .386f * j, h = j ? .21f : .53f;
+                    m.shaft(u, 3.35f, 2.37f, h, .036f, .087f, iron);
+                    m.globe(u, 3.52f + h, 2.37f, .187f);
+                }
+            }
             m.box(mid, 4.25f, 2.21f, 3.72f, .71f, .13f, iron);
             m.inscription(@"BRASS MONKEY", mid, 4.63f, 2.226f, 3.4f, .31f, pale);
         }
@@ -415,7 +533,7 @@ inline void memorial(std::vector<float> &mesh, const World &world) {
     V approach = origin + front * 7.66f;
     origin.y = world.height(approach.x, approach.z);
     Masonry m{mesh, origin, front};
-    const V granite{.483f, .476f, .466f}, dressed{.667f, .665f, .639f}, white{.902f, .907f, .885f};
+    const V granite{.483f, .476f, .466f}, dressed{.667f, .665f, .639f}, white{1.125f, 1.132f, 1.109f};
     m.box(0, -7.5f, 4.75f, 14.2f, 8.96f, 12.46f, granite, 25);
     for (int i = 0; i < 7; i++) {
         float top = .26f + .2f * i;
@@ -424,7 +542,17 @@ inline void memorial(std::vector<float> &mesh, const World &world) {
     for (float s : {-1.f, 1.f}) {
         m.box(s * 6.59f, -2.f, 6.82f, 1.12f, 4.54f, 2.19f, granite, 25);
         m.box(s * 6.59f, 2.52f, 6.89f, 1.19f, .14f, 2.27f, dressed);
-        m.shaft(s * 5.98f, 1.43f, .85f, 13.56f, .064f, .042f, white, 12, 9);
+        // Bronze wreaths centred on the two side blocks.
+        for (int i = 0; i < 24; i++) {
+            float angle = i * M_PI / 12;
+            V centre = m.at(s * 6.59f, 1.85f, 6.834f);
+            V radial = m.right * cosf(angle) + m.up * sinf(angle);
+            V tangent = m.up * cosf(angle) - m.right * sinf(angle);
+            V p = centre + radial * .301f, q = p + tangent * .071f;
+            m.quad(p - tangent * .067f, q - radial * .076f, q + front * .064f,
+                   q + radial * .076f, front, V{.221f, .194f, .106f});
+        }
+        m.shaft(s * 5.98f, 1.43f, .85f, 13.56f, .077f, .055f, white, 12);
         m.shaft(s * 5.98f, 14.94f, .85f, .142f, .107f, .082f, m.bronze, 8, 9);
         // A draped return of cloth between the hoist and the free edge.
         auto cloth = [&](float u, float v) {
@@ -495,29 +623,47 @@ inline void memorial(std::vector<float> &mesh, const World &world) {
             float t = i / 20.f;
             V p = point(t), delta = p - origin;
             m.shaft(simd_dot(delta, m.right), delta.y - .18f, simd_dot(delta, front), 1.32f,
-                    i % 20 ? .016f : .051f, .018f, white, 6);
+                    i % 20 ? .031f : .061f, .031f, white, 6);
             if (i == 20)
                 continue;
             for (float h : {.16f, 1.05f}) {
                 V a = p + h * m.up, b = point(t + .05f) + h * m.up;
-                m.quad(a, b, b + m.up * .048f, a + m.up * .048f, m.right * s, white);
+                m.quad(a, b, b + m.up * .083f, a + m.up * .083f, m.right * s, white);
             }
+        }
+    }
+    // The centre of the flight bows out towards the approach.
+    for (int i = 0; i < 7; i++) {
+        float top = .26f + .2f * i, z = 7.73f - .40f * i;
+        auto nose = [&](int k) {
+            float t = k / 12.f;
+            return m.at(t * (2.69f - .097f * i), top + .004f, z + .61f * (1.f - t * t));
+        };
+        for (int j = -12; j < 12; j++) {
+            V a = nose(j), b = nose(j + 1), rise = m.up * .202f;
+            m.quad(a - rise, b - rise, b, a, front, dressed);
+            m.quad(a, b, b - front * .46f, a - front * .46f, m.up, dressed * 1.05f);
         }
     }
     // White palisade on the front terrace, with a bowed central inscription.
     auto edge = [&](float x) { return 4.45f + .64f * smooth((2.77f - std::abs(x)) / 2.25f); };
     for (int i = 0; i < 85; i++) {
         float x = (i - 42) * .143f, z = edge(x);
-        m.shaft(x, 1.46f, z, 1.215f, i % 14 ? .016f : .042f, .014f, white, 5);
+        m.shaft(x, 1.46f, z, 1.215f, i % 14 ? .03f : .059f, .03f, white, 6);
+        m.shaft(x, 2.675f, z, .118f, .047f, .003f, white, 6);
+        if (i % 14 == 0) {
+            m.shaft(x, 1.46f, z, 1.31f, .069f, .064f, white);
+            m.shaft(x, 2.77f, z, .128f, .097f, .005f, white);
+        }
         if (i == 84)
             continue;
-        for (float y : {1.64f, 2.44f}) {
+        for (float y : {1.64f, 2.29f, 2.54f}) {
             V p = m.at(x, y, z), q = m.at(x + .143f, y, edge(x + .143f));
-            m.quad(p, q, q + m.up * .047f, p + m.up * .047f, front, white);
+            m.quad(p, q, q + m.up * .085f, p + m.up * .085f, front, white);
         }
     }
-    m.box(0, 1.08f, 5.66f, 5.53f, .68f, .66f, granite);
-    m.inscription(@"LEST WE FORGET", 0, 1.404f, 5.686f, 4.57f, .297f, m.bronze);
+    m.box(0, 1.247f, 6.02f, 5.53f, .513f, 1.02f, granite);
+    m.inscription(@"LEST WE FORGET", 0, 1.512f, 6.042f, 4.57f, .297f, m.cream);
 }
 } // namespace motor
 

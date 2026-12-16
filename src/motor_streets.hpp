@@ -3,7 +3,20 @@
 #include "motor_heritage.hpp"
 #include "motor_riverside.hpp"
 #include "motor_river_signs.hpp"
+#include "motor_ritz.hpp"
+#include "motor_doubletree.hpp"
+#include "motor_bells.hpp"
+#include "motor_barrack.hpp"
+#include "motor_pines.hpp"
+#include "motor_east.hpp"
+#include "motor_esplanade.hpp"
+#include "motor_birdiya.hpp"
+#include "motor_perth_station.hpp"
+#include "motor_ferry.hpp"
+#include "motor_civic.hpp"
 #include <array>
+#include <fstream>
+#include <iostream>
 
 namespace motor {
 struct Streets {
@@ -72,7 +85,7 @@ struct Streets {
         size_t dst = 0;
         for (size_t i = 0; i < bytes / sizeof(float); i += 48) {
             auto p = v + i;
-            if (wellingtonShell(p))
+            if (wellingtonShell(p) || stationShell(p))
                 continue;
             bool inside = p[3] == 0 || p[3] == 2 || p[3] == 3 || p[3] == 10;
             for (int j = 0; inside && j < 48; j += 16)
@@ -90,6 +103,8 @@ struct Streets {
     bool exclude(const World &world, float x, float z, int model) const {
         if (!inArea(x, z))
             return false;
+        if (eastReserve(x, z))
+            return true;
         int col = int((x + 2400) * resolution / 4800), row = int((z + 2600) * resolution / 4800);
         int tag = static_cast<const uint8_t *>(
             mask.bytes)[std::min(row, resolution - 1) * resolution + std::min(col, resolution - 1)];
@@ -111,7 +126,7 @@ struct Streets {
         return world.onRoad(x, z, 6.f) || trees.close({x, z}, 4.f);
     }
     static void frontage(std::vector<float> &mesh, const World &world, NSArray *row) {
-        if ([row[7] unsignedIntValue] == 148802770)
+        if ([row[7] unsignedIntValue] == 148802770 || [row[7] unsignedIntValue] == 502654479)
             return; // both street elevations have a custom model
         V a{[row[0] floatValue], 0, [row[1] floatValue]}, b{[row[2] floatValue], 0, [row[3] floatValue]};
         V n = simd_normalize(V{[row[4] floatValue], 0, [row[5] floatValue]});
@@ -181,14 +196,15 @@ struct Streets {
     void load(const World &world, std::vector<float> &mesh) {
         // Y-arm lamps at mapped points with interpolated gaps, placed
         // between consecutive trunks in the two-metre median.
-        const std::vector<float> poles = {354.f, 386.f,   449.f,  467.6f, 528.53f, 594.11f,
-                                          654.f, 714.74f, 773.5f, 835.f,  880.1f};
+        const std::vector<float> poles = {449.f,   467.6f, 528.53f, 594.11f, 654.f,
+                                          714.74f, 773.5f, 835.f,   880.1f};
         drive::furniture(
             mesh,
             [&](V p) {
                 if (world.blocked(p.x, p.z))
                     return false;
-                if (p.x != 341.f)
+                // The Barrack signal poles do not carry street lights.
+                if (p.x > 400.f)
                     lights.push_back(F4{p.x, drive::surface + 9.62f, p.z, 1.35f});
                 fixtures.insert({p.x, p.z});
                 return true;
@@ -229,6 +245,11 @@ struct Streets {
                 NSString *name = row.count > 4 ? row[4] : @"";
                 float d = drive::lateral(x, z);
                 bool river = x > 330 && x < 921 && d > -27.f && d < 32.f;
+                if (row.count > 4 && (quayPine([row[3] unsignedIntValue]) ||
+                                      mountsPine([row[3] unsignedIntValue]) || eastTree(x, z, name))) {
+                    trees.insert({x, z});
+                    continue;
+                }
                 bool fan = river && x < 850 && [name hasPrefix:@"Washingtonia"] && fabsf(d + 4.95f) < 2.f;
                 bool date = river && [name hasPrefix:@"Phoenix"];
                 // The survey and the smoothed centreline differ laterally
@@ -241,9 +262,12 @@ struct Streets {
                     z = std::min(z, drive::center(x) - 1.073f * 14.8f);
                 if (!fan && river && d > -5.95f && d < -3.95f)
                     continue; // Only the fitted row belongs on the median.
+                // The outer Phoenix sits in the paved forecourt. Its surveyed
+                // position is clear of the carriageway and the entrance canopy.
+                bool stationPalm = row.count > 4 && [row[3] intValue] == 4575 && [name hasPrefix:@"Phoenix"];
                 Point q{x, z};
-                if ((!fan && world.onRoad(x, z, .6f)) || world.blocked(x, z) || parking.close(q, 1.72f) ||
-                    fixtures.close(q, 1.2f) || trees.close(q, row.count > 4 ? 1.8f : 3.3f))
+                if (!stationPalm && ((!fan && world.onRoad(x, z, .6f)) || world.blocked(x, z) || parking.close(q, 1.72f) ||
+                    fixtures.close(q, 1.2f) || trees.close(q, row.count > 4 ? 1.8f : 3.3f)))
                     continue;
                 bool palm = [name hasPrefix:@"Washingtonia"] || [name hasPrefix:@"Phoenix"] ||
                             [name hasPrefix:@"Livistona"] || [name hasPrefix:@"Syagrus"] ||
@@ -253,11 +277,43 @@ struct Streets {
                 int model = palm ? 4 : [name hasPrefix:@"Eucalyptus"] ? 2 : int(seed >> 30);
                 constexpr float tall[] = {11.59f, 9.61f, 14.05f, 9.24f, 10.3f};
                 float scale = h > 0 ? std::clamp(h / tall[model], .23f, 1.58f) : .62f + .46f * r;
+                // Dense shade trees along the Esplanade and above the
+                // bus station. Keep surveyed heights wherever recorded.
+                bool canopy = (x > 80 && x < 309 && fabsf(z - .393f * x + 478.f) < 22.f) ||
+                              (x > 27 && x < 95 && z < -290 && z > -425 && fabsf(x + .39f * z + 83.f) < 18.f);
+                if (canopy && !palm && h <= 0)
+                    scale = std::max(scale, 1.03f + .21f * r);
+                // The mature figs close over the east side of Barrack in
+                // the northbound view. Small street magnolias sit opposite.
+                float park = x - 320.3f + .386f * (z + 158.5f);
+                if (h <= 0 && !palm && z > -300 && z < -166 && park > 13 && park < 40)
+                    scale = std::max(scale, (13.2f + 4.8f*r) / tall[model]);
+                // Matching the crown line above the station awning in the
+                // Wellington Street reference. Retain the surveyed positions.
+                int id = [row[3] intValue];
+                if (row.count > 4 && h <= 0 && id >= 4578 && id <= 4581 && [name hasPrefix:@"Platanus"])
+                    scale = (12.3f + 1.94f * r) / tall[model];
+                if (stationPalm)
+                    date = true;
+                // Three Magnolia heights are missing in the survey. Match the
+                // young trees along the Ritz frontage at 2:12–2:16.
+                if (row.count > 4 && [row[3] intValue] >= 13859 && [row[3] intValue] <= 13861 &&
+                    h <= 0 && [name hasPrefix:@"Magnolia"])
+                    scale = (2.4f + 1.23f * r) / tall[model];
+                // Young jacarandas between the jetty and the lights at 2:04.
+                if (x > 338 && x < 367 && d > 4 && d < 11 && [name hasPrefix:@"Jacaranda"])
+                    scale = .4f;
                 float y = world.height(x, z) - (world.onPavement(x, z) ? -.02f : .19f);
+                if (x < -55 && x > -1974 && z > -191 && z < 1178) {
+                    fan = [name hasPrefix:@"Washingtonia"];
+                    date = [name hasPrefix:@"Phoenix"];
+                }
                 if (fan || date) {
                     scale = fan ? 1.28f + .37f * r : .9f + .32f * r;
                     // Embed each base below both the terrain and the raised verge.
-                    y = std::min(world.height(x, z) - .32f, drive::surface - .12f);
+                    y = world.height(x, z) - .32f;
+                    if (river)
+                        y = std::min(y, drive::surface - .12f);
                 }
                 auto &v = fan || date ? riverPalms[int(date)] : plants[model];
                 v.insert(v.end(), {x, y, z, scale, 6.283f * (seed & 255) / 256.f, .85f + .25f * r,
@@ -289,9 +345,20 @@ struct Streets {
                     lights.push_back(F4{x, world.height(x, z) + 2.95f, z, .42f});
                 }
             }
-        riversideSigns(mesh, world);
+        riversideSigns(mesh, world, lights);
         riversideDetail(mesh, world);
+        barrack::streets(mesh, world, lights);
+        quayPines(mesh, world);
+        eastRiverside(mesh, world, lights, riverPalms);
+        esplanade(mesh, world, lights, &plants);
+        birdiya(mesh, world, lights, riverPalms, &plants);
         memorial(mesh, world);
+        perthStation(mesh, world);
+        jettyFerry(mesh);
+        civicTerrace(mesh, world);
+        for (int i=0;i<7;++i)
+            lights.push_back(F4{399.f+3.34f*i,17.62f,-969.5f+1.78f*i,.76f});
+        lights.push_back(F4{390.23f,18.15f,-959.68f,.65f});
         wellington(mesh, world);
         std::cout << "Street layer: " << treeCount << " trees, " << count << " furnishings, "
                   << world.parked.size() << " off-street and " << world.kerbside.size() << " kerbside cars\n";

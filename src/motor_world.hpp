@@ -16,8 +16,35 @@ using Point = simd_float2;
 // City kerb survey, expressed as signed metres from the westbound centre.
 // A parking and coach bay opens towards Barrack Square.
 inline float riversideKerb(float x) {
-    return 3.95f + smooth((x - 385.f) / 23.f) * std::clamp(.034f * (585.f - x), 0.f, 3.82f);
+    // In the dashcam at 2:00 the parking strip becomes a left-turn
+    // pocket. Only the two through lanes continue past the jetty.
+    if (x < 408.f)
+        return 3.95f + 3.15f * smooth((x - 367.f) / 14.f);
+    float parking = std::clamp(.034f * (585.f - x), 0.f, 3.82f);
+    return x >= 422.f ? 3.95f + parking : 7.1f + (parking - 3.15f) * smooth((x - 408.f) / 14.f);
 }
+// One-way shared street in front of the jetty. These OSM service ways
+// (795128840, 266334228, 769460921) are absent from the portable road export.
+// The ends meet the exact Riverside Drive nodes in that export.
+namespace barrack {
+constexpr float halfWidth = 3.7f;
+constexpr Point path[] = {{375.8f, -126.5f},   {370.29f, -113.36f}, {364.80f, -99.62f}, {361.23f, -89.95f},
+                          {354.72f, -73.13f},  {340.36f, -36.17f},  {338.04f, -33.81f}, {335.18f, -31.48f},
+                          {331.43f, -30.55f},  {327.06f, -31.23f},  {276.09f, -51.61f}, {262.41f, -56.55f},
+                          {259.03f, -60.41f},  {258.31f, -64.92f},  {259.11f, -69.24f}, {287.22f, -136.48f},
+                          {291.92f, -141.45f}, {300.93f, -147.14f}, {303.7f, -148.78f}, {320.3f, -158.5f}};
+constexpr size_t count = std::size(path);
+// The swept turn starts outside the 7.4 m shared street. Match the
+// quarter-circle kerb on the east side, tapering to the first road join.
+inline bool apron(float x, float d, float margin) {
+    if (x < 369.55f - margin || x > 381.f || d < 3.9f - margin)
+        return false;
+    float h = std::max(0.f, d - margin - 7.1f);
+    float curve = sqrtf(std::max(0.f, h * (5.1f - 2.f * margin - h)));
+    float edge = 381.f - std::max(1.26f * h, curve);
+    return x < edge && d < 13.f + margin;
+}
+} // namespace barrack
 inline Point forward(float yaw) { return {sin(yaw), -cos(yaw)}; }
 inline Point left(Point f) { return {f.y, -f.x}; }
 
@@ -46,6 +73,7 @@ struct Car {
 };
 
 struct World {
+    friend struct Foreshore;
     Car player;
     std::vector<Car> traffic, parked, kerbside;
 
@@ -97,6 +125,7 @@ struct World {
     };
     std::vector<Road> roads;
     std::vector<Segment> segments;
+    size_t packedSegments = 0; // native additions do not have portable mesh quads
     // Small, padded spatial bins. Road, kerb and lamp probes usually need
     // one tile, even at a bend or across a tile boundary.
     static constexpr float tile = 16, padding = 8;
@@ -246,6 +275,25 @@ struct World {
             }
             if (road.path.empty() || road.length() < .5f || road.speed <= 0)
                 continue;
+            // Howard Street has an inferred 7 m paved width. The second
+            // inferred lane intersects Chancery House (OSM 147699179).
+            // Keep a single through lane and ease the last 40 m away from
+            // the west wall. Preserve both graph nodes and the baked asphalt.
+            if (road.oneway && !record[@"lanes"] &&
+                simd_distance(road.path.front().p, Point{235.8f, -548.2f}) < .15f &&
+                simd_distance(road.path.back().p, Point{184.7f, -417.3f}) < .15f) {
+                road.lanes = 1;
+                road.lane = road.alternate = 0;
+                road.halfTravel = 1.75f;
+                road.halfWidth = 2.03f;
+                for (size_t i = 1; i < road.path.size(); ++i) {
+                    Stop &s = road.path[i];
+                    float offset = smooth((s.p.y + 479.f) / 22.f) * smooth((-417.3f - s.p.y) / 9.f);
+                    s.p += Point{.87f, .343f} * offset;
+                    const Stop &previous = road.path[i - 1];
+                    s.distance = previous.distance + simd_distance(s.p, previous.p);
+                }
+            }
             int id = int(roads.size());
             exits[road.a].push_back({id, 1});
             if (!road.oneway)
@@ -254,6 +302,29 @@ struct World {
         }
         if (roads.empty())
             throw std::runtime_error("Missing drive network");
+        // Preserve the ordering of the packed mesh. Link the new road to
+        // matching graph endpoints without relying on serialized node IDs.
+        Road square{};
+        square.a = square.b = -1;
+        for (auto &road : roads) {
+            if (simd_distance_squared(road.path.front().p, barrack::path[0]) < .04f)
+                square.a = road.a;
+            if (simd_distance_squared(road.path.back().p, barrack::path[barrack::count - 1]) < .04f)
+                square.b = road.b;
+        }
+        if (square.a < 0 || square.b < 0)
+            throw std::runtime_error("Missing Barrack Square junction");
+        square.oneway = true;
+        square.lanes = 1;
+        square.halfWidth = barrack::halfWidth;
+        square.halfTravel = 1.75f;
+        square.speed = 5.f;
+        for (Point p : barrack::path) {
+            float d = square.path.empty() ? 0 : square.length() + simd_distance(p, square.path.back().p);
+            square.path.push_back({p, d});
+        }
+        exits[square.a].push_back({int(roads.size()), 1});
+        roads.push_back(std::move(square));
     }
 
     void place(Car &c) const {
@@ -710,6 +781,7 @@ struct World {
             }
             network(h[@"roads"]);
             indexRoads();
+            packedSegments = segments.size() - (barrack::count - 1);
             indexGround();
             parkedTiles.clear();
             kerbside.clear();
@@ -799,6 +871,8 @@ struct World {
     bool onRoad(float x, float z, float margin = 0) const {
         if (x >= 315 - margin && x <= 920 + margin) {
             float d = drive::lateral(x, z);
+            if (barrack::apron(x, d, margin))
+                return true;
             if ((d > -3.95f - margin && d < riversideKerb(x) + margin) || fabsf(d + 9.9f) < 3.95f + margin)
                 return true;
         }
@@ -863,6 +937,8 @@ struct World {
             bool crossing = false;
             if (p[3] != 15) {
                 for (int id : nearby(centre)) {
+                    if (size_t(id) >= packedSegments)
+                        continue; // Barrack Square has its own radiused returns.
                     const Segment &s = segments[id];
                     if (fabsf(s.tangent.y) < .6f)
                         continue;
@@ -1013,6 +1089,13 @@ struct World {
         return true;
     }
 
+    void approachJetty() {
+        // Park just inside the dedicated pocket, clear of the through traffic.
+        constexpr float x = 403.f;
+        player = {x, drive::center(x) + 5.5f * 1.073f, drive::heading(x) * rad};
+        seedTraffic(true);
+    }
+
     void startRiverside() {
         constexpr float x = 828.f;
         player = {x, drive::center(x) + 1.75f * 1.073f, drive::heading(x) * rad, 12.5f};
@@ -1039,7 +1122,7 @@ struct World {
         // by junction fans and lane paint. Reuse the shared mitres exactly and
         // replace the WebGL kerb underlay with raised footways.
         auto asphalt = std::find_if(mesh.begin(), mesh.end(), [](RoadVertex v) { return v.rgba[0] == 54; });
-        if (size_t(mesh.end() - asphalt) < segments.size() * 6)
+        if (size_t(mesh.end() - asphalt) < packedSegments * 6)
             throw std::runtime_error("Missing drive asphalt");
         std::vector<float> verts;
         verts.reserve(segments.size() * 60 * 16);
@@ -1076,7 +1159,7 @@ struct World {
             return {p.x, y, p.y};
         };
         auto inside = [](Point p) { return riverside(p.x, p.y); };
-        for (size_t i = 0; i < segments.size(); i++) {
+        for (size_t i = 0; i < packedSegments; i++) {
             const Segment &s = segments[i];
             if (!s.playable)
                 continue;
@@ -1104,7 +1187,16 @@ struct World {
                          project(at(hi, l), s), 17, road, s);
                 }
             }
-            if (r.speed >= 22 || r.deck || narrows(s.a.x, s.a.y))
+            // These verges follow the dashcam's grass shoulders and
+            // shared paths. A second raised pavement would cut through them.
+            bool langley =
+                (r.a == 2812 && r.b == 511) || (r.a == 1242 && r.b == 2812) || (r.a == 2495 && r.b == 2759);
+            bool birdiya =
+                (r.a == 1702 && r.b == 1992) || (r.a == 1992 && r.b == 1993) ||
+                (r.a == 1993 && r.b == 2601) || (r.a == 2601 && r.b == 91) || (r.a == 91 && r.b == 92) ||
+                (r.a == 92 && r.b == 2803) || (r.a == 2803 && r.b == 2605) || (r.a == 2605 && r.b == 2606) ||
+                (r.a == 89 && r.b < 0) || (r.a == 2726 && r.b == 2727) || (r.a == 2727 && r.b == 2803);
+            if (r.speed >= 22 || r.deck || narrows(s.a.x, s.a.y) || langley || birdiya)
                 continue;
             // Test each side separately. Group clear spans so junction gaps
             // and driveway crossings don't incur one quad per metre.
@@ -1112,6 +1204,10 @@ struct World {
                 auto along = [&](float t, float extra) {
                     return at(t, .5f + .5f * sign * (1 + extra / r.halfWidth));
                 };
+                // The divider in Barrack Street ends in a rounded signal
+                // island. A generic path here would cut across its nose.
+                if (r.a == 1780 && r.b == 1781 && along(.5f, 0).x < s.at(.5f * s.length).x)
+                    continue;
                 auto clear = [&](float t) {
                     Point a = along(t, .25f), b = along(t, 2.28f);
                     for (float offset : {0.f, 1.2f, 2.35f}) {
@@ -1176,7 +1272,7 @@ struct World {
         }
         // Fan triangles share the elevation of the adjoining carriageway.
         // For paint, prefer the local segment aligned with its long side.
-        for (auto t = asphalt + segments.size() * 6; t < mesh.end(); t += 3) {
+        for (auto t = asphalt + packedSegments * 6; t < mesh.end(); t += 3) {
             Point a = flat(t[0]), b = flat(t[1]), c = flat(t[2]), centre = (a + b + c) / 3.f;
             bool paint = t->rgba[0] == 228;
             if ((inside(a) && inside(b) && inside(c)) || (paint && inside(centre)))

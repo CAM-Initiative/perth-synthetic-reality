@@ -196,18 +196,24 @@ inline void furniture(std::vector<float> &v, Clear clear, const std::vector<floa
         tube(p + up * .99f, p + up * 1.07f, .067f, .067f, white, 1.32f);
         tube(p + up * 1.07f, p + up * 1.12f, .068f, 0, dark);
     }
-    // Traffic signals at the Barrack Street approach.
+    // The centre refuge is staggered east of the kerbside pole. Aligned
+    // eastings would put the median pole in the pedestrian crossing.
     for (float offset : {-4.95f, 4.5f}) {
-        V p{341.f, surface + .15f, center(341) + 1.073f * offset};
+        bool native = !medianLights.empty();
+        float x = native && offset < 0 ? 345.f : 341.f;
+        V p{x, surface + .15f, center(x) + 1.073f * offset};
         if (!clear(p))
             continue;
         V toward{.934f, 0, .357f};
-        tube(p, p + up * 4.35f, .075f, .065f, steel);
+        // The interactive corridor supplies the surveyed median lights
+        // and adds the white-rimmed backboards in riversideSigns().
+        tube(p, p + up * 4.35f, .075f, .065f, native ? V{1.f, .76f, .13f} : steel);
         tube(p + up * 3, p + up * 4.31f, .234f, .234f, dark);
         for (int i = 0; i < 3; i++) {
             V q = p + up * (3.29f + .365f * i);
             tube(q, q + toward * .35f, .154f, .15f, dark);
-            tube(q + toward * .343f, q + toward * .37f, .132f, 0, i ? dark : V{.1f, .95f, .6f}, i ? 0 : 9);
+            V off = native ? (i == 1 ? V{.43f, .26f, .05f} : V{.35f, .055f, .05f}) : dark;
+            tube(q + toward * .343f, q + toward * .37f, .132f, 0, i ? off : V{.1f, .95f, .6f}, i ? 0 : 9);
         }
     }
 }

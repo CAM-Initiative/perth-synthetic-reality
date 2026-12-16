@@ -59,9 +59,7 @@ static NSData *readFile(string file) {
 }
 // Older releases have visitor models interleaved with the landmark triangles.
 // Only apply the removal manifest to the exact v1 geometry that produced it.
-static size_t cleanLandmarks(char *bytes, size_t size) {
-    if (size != 185467968)
-        return size;
+static size_t cleanLandmarks(char *bytes, size_t size, bool &replaceQuay) {
     auto digest = [&](size_t n) {
         unsigned char sha[CC_SHA256_DIGEST_LENGTH];
         CC_SHA256(bytes, CC_LONG(n), sha);
@@ -71,28 +69,49 @@ static size_t cleanLandmarks(char *bytes, size_t size) {
             out << setw(2) << x;
         return out.str();
     };
-    if (digest(size) != "5e34b6cb949b00a07cc9b0ca63cd17afbfd542a433ebbfc477c2de7210a12bff")
-        return size;
-    ifstream ranges("landmarks/v1-visitors.txt");
-    size_t start, end, src = 0, dst = 0;
-    while (ranges >> start >> end) {
-        if (start < src || end <= start || end > size / 192)
-            fail("Invalid landmark manifest");
-        memmove(bytes + dst * 192, bytes + src * 192, (start - src) * 192);
-        dst += start - src;
-        src = end;
+    auto remove = [&](istream &ranges) {
+        constexpr size_t stride = 3 * 16 * sizeof(float);
+        size_t start, end, src = 0, dst = 0;
+        while (ranges >> start >> end) {
+            if (start < src || end <= start || end > size / stride)
+                fail("Invalid landmark manifest");
+            memmove(bytes + dst * stride, bytes + src * stride, (start - src) * stride);
+            dst += start - src;
+            src = end;
+        }
+        memmove(bytes + dst * stride, bytes + src * stride, size - src * stride);
+        size -= (src - dst) * stride;
+    };
+    constexpr auto clean = "faa747a4cee4869a60fb86f0ecbe6df9aabc94ac78da25dd29bfb797a929f167";
+    if (size == 185467968 && digest(size) == "5e34b6cb949b00a07cc9b0ca63cd17afbfd542a433ebbfc477c2de7210a12bff") {
+        ifstream ranges("landmarks/v1-visitors.txt");
+        remove(ranges);
+        if (digest(size) != clean)
+            fail("Missing or invalid landmarks/v1-visitors.txt");
+    } else if (!replaceQuay || size != 181869120 || digest(size) != clean) {
+        replaceQuay = false; // A custom bake has different triangle offsets.
     }
-    memmove(bytes + dst * 192, bytes + src * 192, size - src * 192);
-    size -= (src - dst) * 192;
-    if (digest(size) != "faa747a4cee4869a60fb86f0ecbe6df9aabc94ac78da25dd29bfb797a929f167")
-        fail("Missing or invalid landmarks/v1-visitors.txt");
+    if (replaceQuay) {
+        // Half-open triangle ranges in the visitor-free release, in draw order.
+        // Keep the original landmark file intact for the aerial camera.
+        istringstream ranges(
+            "13321 13341 13349 13429 16513 16761 " // Ritz podium walls, bands and columns. Retain roof.
+            "48833 49498 50461 55637 "    // DoubleTree, roof terrace and Bell Tower
+            "266045 270221 "             // island planting through the south bridge arch
+            "481295 481527 "              // jetty cafe furniture on the bend
+            "484327 484755 485611 486039 " // palms on the loop and Riverside
+            "489463 490033 "              // old pool, steps and plaza lamps
+            "891009 934727");             // DoubleTree facade
+        remove(ranges);
+        motor::ritzRoofline(reinterpret_cast<float *>(bytes), size);
+    }
     return size;
 }
 struct Engine {
     int width, height, shadowSize;
     bool fast, driving;
     motor::World *world;
-    Tex rear, rearBase, rearDepth, rearNormal;
+    Tex rear, leftMirror, rightMirror, rearBase, rearDepth, rearNormal;
     Mesh trim;
     vector<Mesh> fleet, parkedFleet;
     vector<F4> lights, palmBases;
@@ -103,7 +122,7 @@ struct Engine {
     static constexpr size_t batchVertices = 3 * 512;
     vector<Bounds> cityBatches;
     int treeBegin = 0;
-    static constexpr int mirrorWidth = 400, mirrorHeight = 112;
+    static constexpr int mirrorWidth = 400, mirrorHeight = 192;
     id<MTLDevice> dev;
     id<MTLCommandQueue> queue;
     id<MTLLibrary> library;
@@ -112,7 +131,7 @@ struct Engine {
     Pipeline surface, shadowPipe;
     id<MTLComputePipelineState> shade, finish, bloom;
     Tex base, normal, depth, sunDepth, sky, ground, cover, hdr, glow, out, cabin;
-    Tex aggregate, relief, cracks;
+    Tex aggregate, relief, cracks, grass, grassNormal;
     vector<Mesh> meshes;
     Uniforms globals = {};
     size_t staticVertexCount = 0, totalTriangles = 0;
@@ -209,6 +228,8 @@ struct Engine {
             aggregate = jpeg("references/materials/asphalt_03_diff_1k.jpg");
             relief = jpeg("references/materials/asphalt_03_nor_gl_1k.jpg", MTLPixelFormatRGBA8Unorm);
             cracks = jpeg("references/materials/aerial_asphalt_01_diff_1k.jpg");
+            grass = jpeg("references/materials/grass_ground_diff_1k.jpg");
+            grassNormal = jpeg("references/materials/grass_ground_nor_gl_1k.jpg", MTLPixelFormatRGBA8Unorm);
         }
         auto cmd = [queue commandBuffer];
         auto enc = [cmd blitCommandEncoder];
@@ -218,6 +239,8 @@ struct Engine {
             [enc generateMipmapsForTexture:aggregate];
             [enc generateMipmapsForTexture:relief];
             [enc generateMipmapsForTexture:cracks];
+            [enc generateMipmapsForTexture:grass];
+            [enc generateMipmapsForTexture:grassNormal];
         }
         [enc endEncoding];
         [cmd commit];
@@ -257,6 +280,7 @@ struct Engine {
             world->filterParking((const uint8_t *)mask.bytes);
         }
         vector<float> street;
+        size_t baseStreet = 0;
         if (driving) {
             street = world ? motor::riversideStreet(*world) : drive::street();
             if (world)
@@ -270,6 +294,10 @@ struct Engine {
                 lights = std::move(detail.lights);
                 auto roads = world->roadMesh();
                 street.insert(street.end(), roads.begin(), roads.end());
+                baseStreet = street.size();
+                motor::doubleTree(street, *world);
+                motor::ritzQuay(street, *world);
+                motor::swanBells(street, *world);
             }
             staticVertexCount += street.size() / 16;
         }
@@ -283,9 +311,13 @@ struct Engine {
                 fail("Mesh read failed");
             auto bytes = (char *)all.contents + cursor;
             if (path == "data/landmarks.bin") {
-                n = cleanLandmarks(bytes, n);
-                if (world)
+                bool replaceQuay = world != nullptr;
+                n = cleanLandmarks(bytes, n, replaceQuay);
+                if (world && !replaceQuay) {
+                    cerr << "Custom landmarks detected, retaining original waterfront buildings.\n";
+                    street.resize(baseStreet);
                     n = motor::Streets::removeRoadPalm((float *)bytes, n);
+                }
             }
             if (world && path == "data/geo.bin") {
                 world->fitBridge((float *)bytes, n / 64);
@@ -524,7 +556,12 @@ struct Engine {
         auto rw = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite;
         resizeFrame(w, h);
         sunDepth = texture(shadowSize, shadowSize, MTLPixelFormatDepth32Float, rasterUse);
-        rear = texture(world ? mirrorWidth : 1, world ? mirrorHeight : 1, MTLPixelFormatRGBA16Float, rw);
+        auto mirror = [&]() {
+            return texture(world ? mirrorWidth : 1, world ? mirrorHeight : 1, MTLPixelFormatRGBA16Float, rw);
+        };
+        rear = mirror();
+        leftMirror = mirror();
+        rightMirror = mirror();
         if (world) {
             rearBase = texture(mirrorWidth, mirrorHeight, MTLPixelFormatRGBA16Float, rasterUse);
             rearNormal = texture(mirrorWidth, mirrorHeight, MTLPixelFormatRGBA16Float, rasterUse);
@@ -582,6 +619,8 @@ struct Engine {
             [enc setFragmentTexture:(world ? aggregate : ground) atIndex:2];
             [enc setFragmentTexture:(world ? relief : ground) atIndex:3];
             [enc setFragmentTexture:(world ? cracks : ground) atIndex:4];
+            [enc setFragmentTexture:(world ? grass : ground) atIndex:5];
+            [enc setFragmentTexture:(world ? grassNormal : ground) atIndex:6];
             [enc setFragmentBytes:&globals length:sizeof(globals) atIndex:2];
         }
         auto submit = [&](const Mesh &m) {
@@ -646,6 +685,8 @@ struct Engine {
         [enc setTexture:sky atIndex:4];
         [enc setTexture:hdr atIndex:5];
         [enc setTexture:globals.driveInfo.w == 0 ? rear : base atIndex:6];
+        [enc setTexture:globals.driveInfo.w == 0 ? leftMirror : base atIndex:7];
+        [enc setTexture:globals.driveInfo.w == 0 ? rightMirror : base atIndex:8];
         [enc setBuffer:meshes[0].vertices offset:0 atIndex:1];
         [enc setAccelerationStructure:city atBufferIndex:2];
         dispatch(enc, shade, hdr);
@@ -700,9 +741,9 @@ int main(int argc, char **argv) {
                     string mode = argc > 2 ? argv[2] : "";
                     if (argc > 3 || !(mode.empty() || mode == "test" || mode == "proof" || mode == "demo" ||
                                       mode == "story" || mode == "cinema" || mode == "scout" ||
-                                      mode == "riverside" || mode == "survey"))
+                                      mode == "riverside" || mode == "survey" || mode == "foreshore"))
                         fail("Use perth drive [test | proof | demo | story | cinema | scout | riverside | "
-                             "survey]");
+                             "survey | foreshore]");
                     motorViewer(mode);
                 }
             } catch (const std::exception &e) {
@@ -717,7 +758,7 @@ int main(int argc, char **argv) {
         if (argc < 7) {
             cerr << "perth WIDTH HEIGHT SAMPLES FIRST LAST DIRECTORY [STEP] [--still | --portrait | --civic "
                     "| --drive] | view [test] | drive [test | proof | demo | story | cinema | scout | "
-                    "riverside | survey]\n";
+                    "riverside | survey | foreshore]\n";
             return 2;
         }
         auto integer = [](const char *s) {

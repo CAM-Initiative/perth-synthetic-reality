@@ -32,7 +32,8 @@ Both ZIPs supplement the Git checkout. The installer verifies [archive hashes](.
 
 | Input | Action |
 | --- | --- |
-| V | Start or restart the Riverside Drive cruise. Any driving input takes over. |
+| V | Follow the 4.85 km foreshore route from Plain Street to the western map boundary. Any driving input takes over. |
+| B | Start in the left-turn pocket for Barrack Square. Steer left to enter the one-way loop past the DoubleTree and jetty. |
 | W or ↑ · S or ↓ | Accelerate · brake and reverse |
 | A / D or ← / → · Space | Steer · handbrake |
 | C · hold and drag the mouse | Switch cockpit and chase views · look around |
@@ -42,17 +43,17 @@ Both ZIPs supplement the Git checkout. The installer verifies [archive hashes](.
 | Tab · F · H | Hide instruments overlay · full screen · control guide and frame rate |
 | P · R · Esc | Pause or resume · return to Riverside Drive · close panels or quit |
 
-Start by watching the gold mark on the steering wheel and the traffic in the mirror as you change lanes. Press **C** and drag sideways to see the wheels and reflections. Press **M**, click **Elizabeth Quay**, then **N** to drive towards the lit offices. Losing focus pauses the simulation. Press **P** to resume.
+From the right-hand driver's seat, hold the left mouse button and drag to either side to see the wing mirrors. Look farther left to see the passenger seat or drag up to see the visors and roof. Release to face forward. Press **C** and drag sideways for a view of the car from outside. Press **M**, click **Elizabeth Quay**, then **N** to drive towards the lit offices. Losing focus pauses the simulation. Press **P** to resume.
 
 The **Photo guide** contains eleven [licensed photographs](../references/ATTRIBUTION.md). Use the arrows to pick one. Select **View in 3D and drive nearby** to see that site in the renderer. The camera can sit over water or in a pedestrian area for this view. Press **W** to drive from the nearby lane or **C** to return to the car. Ordinary map clicks go straight to the car. Use **N** at Elizabeth Quay Bridge to compare the evening lighting.
 
 **G** and the map's **Street View** button open a [Google Maps panorama URL](https://developers.google.com/maps/documentation/urls/get-started#street-view-action). This shares the active camera’s position, heading, pitch and field of view with Google when requested. To compare a photo location, use **View in 3D and drive nearby** first. Browsing photos alone leaves the 3D camera in place. It needs internet access and sends no device GPS reading. The nearest available panorama may be offset or missing. Google imagery stays in the browser. The simulation, map and photo guide work offline.
 
-The [native simulation](../src/motor_world.hpp) reads the same data as [PR #1](https://github.com/elcronos/perth-synthetic-reality/pull/1). The native map traces 19,553 drivable segments over about 182 km. It omits three impassable spans from the shared data. The simulation runs left-hand traffic with 160 moving cars, 1,404 parked off the road and 268 in mapped kerbside bays in this snapshot. The vehicle stays within the mapped carriageways, with extra room to steer at junctions. The Narrows crossing distinguishes the upper and lower roads. Kerbside cars block the player and traffic. Off-street cars, trees and street furniture are decorative.
+The [native simulation](../src/motor_world.hpp) reads the same data as [PR #1](https://github.com/elcronos/perth-synthetic-reality/pull/1). The native map traces 19,572 drivable segments over 182.6 km, including the 309 m Barrack Square loop. It omits three impassable spans from the shared data. The simulation runs left-hand traffic with 160 moving cars, 1,404 parked off the road and 268 in mapped kerbside bays in this snapshot. The vehicle stays within the mapped carriageways, with extra room to steer at junctions. The Narrows crossing distinguishes the upper and lower roads. Kerbside cars block the player and traffic. Off-street cars, trees and street furniture are decorative.
 
 The [street layer](../geo/README.md) uses OpenStreetMap features and [City of Perth tree records](https://catalogue.data.wa.gov.au/dataset/perth-trees-in-the-city). The renderer matches ground materials to land use, adds kerbs and pavements, and places shop names near mapped businesses. The [architectural studies](../src/motor_heritage.hpp) use measured map footprints and photo references for Perth Station, Parliament House, Perth Mint, the Brass Monkey, the State War Memorial and [Wellington Buildings](../src/motor_wellington.hpp). The renderer omits pedestrian models. Some source photos contain people. The open data spans different dates, and the scene estimates lane widths, facade details, building heights, tree sizes, traffic and lighting. The map is for exploring the model.
 
-The [3D interior](../src/motor_interior.hpp) rotates the wheel with the steering rack. A second camera renders rear traffic into the mirror. Car paint and glass reflect the sky and static geometry. Wet asphalt and windscreen reflections use the current frame and can lose detail at the screen edges. The original 40-second film below keeps its separate cockpit image.
+The [3D interior](../src/motor_interior.hpp) rotates the wheel with the steering rack. The [cockpit camera](../src/motor_ride.hpp) follows the road grade and damps short bumps and braking motion. Each visible mirror uses a separate live view of the street and traffic behind the car. Mirror angles approximate the view from the driver's seat. Low sunlight catches the windscreen and side glass as you turn. Wet asphalt and cabin reflections use the current frame and can lose detail at the screen edges. The original 40-second film below keeps its separate cockpit image.
 
 **Browser and Windows.** Open `build/release/perth-demo.html` in Chrome or Edge with hardware acceleration. To recreate it on Windows with Python 3.10 or later, run `py portable/bundle.py` in PowerShell. On macOS or Linux use `python3 portable/bundle.py`. Select **Drive** or press **C** to enter the chase camera. Use **M** to move on the map, **G** to open Street View and **Esc** to return to orbit. This lighter version starts on The Esplanade. The cockpit, stereo engine and detailed fleet require the Mac app.
 
@@ -68,9 +69,21 @@ Run these commands after the native build. The optional icon step needs `brew in
 open 'build/release/Drive Perth.app'
 ```
 
-The **Riverside cruise** travels west at 45 km/h for 40 seconds, passing a slower car and approaching Barrack Street. Press **V** to start from anywhere, **Tab** to hide the overlay and **C** to change cameras. The car pauses at the end. Press **P** to take over there. The [street model](../src/motor_riverside.hpp) follows the westbound road and widens at the parking bay. Two palm species, the verge, street signs and faded markings use [City data and 2019 street photographs](../CREDITS.md#interactive-driving) as references. All views use local 3D geometry.
+### Foreshore cruise
 
-For individual checks, `./build/perth drive proof` includes four Riverside stills under `build/motor/`. The optional `./build/perth drive survey` samples the route once per second in `build/motor/survey/`. To export the continuous shot, `./scripts/drive-demo.sh riverside` writes `film/Perth - Riverside Corridor.mp4` at 1080p and 24 fps with stereo sound. This command renders the entire film.
+The [visual review](FORESHORE_REVIEW.md) maps the cabin, station entrances, road markings and landmark views to the real reference images and dashcam times.
+
+Press **V** to start the [dashboard-camera route](../references/ATTRIBUTION.md#foreshore-cruise-references). The drive takes about 6 minutes 20 seconds. It begins on Plain Street and turns right onto Riverside Drive, then continues via Barrack Street, The Esplanade, William Street and Birdiya Drive. Stay on board to pass beneath the Narrows Bridge and beside the Old Swan Brewery on Mounts Bay Road. The car stops a few metres inside the mapped road boundary. The road remains visible around the next bend as background scenery.
+
+The amber line on the inset and full map shows the remaining drive. Press **C** for the chase camera or **Tab** to hide the overlay. Press **P** to pause or resume. Steer, accelerate or brake to take over. **V** restarts the trip. To explore Barrack Square, press **B** and drive into the paved turn past the jetty sign. Follow the bollards around the two right bends to return to Barrack Street. The Bell Tower photo in the map gallery places the car just inside the entrance when you resume driving.
+
+To record the full route, run `./scripts/drive-demo.sh foreshore` with the [production tools](#prepare-the-production-tools) installed. It writes `film/Perth - Foreshore Cruise.mp4` at 1080p and 24 fps with stereo sound and a chapter for each street. The view stays in the driver's seat with the instruments and mirrors visible and the map hidden. Four exposures per frame sample the motion between 60 Hz simulation steps.
+
+The recording uses several gigabytes in `build/motor/foreshore/`. To resume an interrupted render with unchanged assets and code, run `PERTH_RESUME_CRUISE=1 ./scripts/drive-demo.sh foreshore`. This replays the simulation and soundtrack from the start and reuses completed images. If only the MP4 encoding needs to be repeated, run `./scripts/drive-demo.sh foreshore --encode-only`.
+
+Run `./scripts/test-foreshore.sh` to test native physics, map connectivity, cruise timing, the Barrack Square loop and generated scenery without rendering. `./build/perth drive proof` saves individual camera checks as `build/motor/foreshore-*.jpg` and `build/motor/barrack-*.jpg`. The numbered foreshore stills use approximate metres along the mapped road.
+
+The separate **40-second Riverside shot** still covers the 500 m approach to Barrack Street. The proof command includes four stills from that shot. The optional `./build/perth drive survey` samples it once per second in `build/motor/survey/`. To export the continuous shot, `./scripts/drive-demo.sh riverside` writes `film/Perth - Riverside Corridor.mp4` at 1080p and 24 fps with stereo sound. This command renders the entire film.
 
 For the **cinematic drive**, run `./scripts/drive-demo.sh cinema`. The film `film/Perth - City at Dusk.mp4` follows Riverside Drive, Terrace Road, James Street and William Street in four 10-second shots. The dashboard instruments remain live and the map overlay stays hidden. The drive advances physics and traffic through four shutter samples per frame. The renderer accumulates linear light before tone mapping for motion blur at 24 fps. Use `./build/perth drive scout` to preview one frame per second in `build/motor/scout/`.
 

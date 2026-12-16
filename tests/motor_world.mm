@@ -29,6 +29,21 @@ static void checkSeparation(const motor::World &world) {
 int main() {
     motor::World world;
     world.load();
+    // Snap to the open lane past the west wall on Howard Street and
+    // ensure the full sedan, including the rear corners, fits at each point.
+    const motor::Point from{201.77f, -456.76f}, to{187.88f, -423.f};
+    const auto south = simd_normalize(to - from);
+    for (int i = 0; i <= 100; ++i) {
+        motor::Point p = from + (to - from) * (i * .01f);
+        motor::Car candidate;
+        assert(world.roadSpot(p.x, p.y, atan2f(south.x, -south.y), candidate));
+        auto facing = motor::forward(candidate.yaw);
+        assert(simd_dot(south, facing) > .96f);
+        assert(simd_distance(candidate.point(), p) < .85f);
+        assert(world.clearBody(candidate.point(), facing));
+        assert(world.canDrive(candidate.point(), facing, false));
+    }
+    assert(!world.onRoad(197.84f, -454.19f)); // Chancery House window
     auto &car = world.player;
     auto spawn = car.point();
     assert(!world.blocked(car.x, car.z));
@@ -41,7 +56,11 @@ int main() {
     assert(world.kerbside.size() > 200);
     assert(motor::riversideKerb(800) == 3.95f);
     assert(motor::riversideKerb(445) > 7.7f);
-    assert(motor::riversideKerb(378) == 3.95f);
+    assert(motor::riversideKerb(364) == 3.95f);
+    for (float x : {381.f, 393.f, 407.f}) {
+        assert(fabsf(motor::riversideKerb(x) - 7.1f) < .01f);
+        assert(world.onRoad(x, drive::center(x) + 5.5f * 1.073f, -1.f));
+    }
     int riverBays = 0;
     for (const auto &c : world.kerbside) {
         assert(world.carHeight(c, c.x, c.z) == world.roadHeight(c.x, c.z, false));

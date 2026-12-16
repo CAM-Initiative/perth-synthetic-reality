@@ -116,38 +116,50 @@ void prepareDrive(bool cockpit, float brake, float pitch) {
         vegetation.push_back(subset);
     }
 }
-void driveFrame(Cmd cmd, Camera cam, float time, float night, float brake, float pitch, bool cockpit,
+void driveFrame(Cmd cmd, Camera cam, float time, float night, float brake, float pitch, float cabinHeight, bool cockpit,
                 int samples = 1, int phase = -1) {
     prepareDrive(cockpit, brake, pitch);
+    if (cockpit) globals.driver.y = cabinHeight;
     globals.eye = vec(cam.position, time);
     draw(cmd, true);
     if (cockpit) {
-        // A separate short render from the back window includes live traffic.
-        // Reuse the colour attachments across frames, never read from our target.
-        Camera mirror = cam;
-        mirror.yaw = globals.driver.w / rad + 180;
-        mirror.pitch = -pitch / rad - 2;
-        mirror.roll = 0;
-        mirror.fov = 70;
-        mirror.position =
-            V{globals.driver.x, globals.driver.y + 1.34f, globals.driver.z} + mirror.forward() * 1.5f;
-        int w = width, h = height;
-        width = mirrorWidth;
-        height = mirrorHeight;
-        auto exchangeTargets = [&]() {
-            swap(base, rearBase);
-            swap(normal, rearNormal);
-            swap(depth, rearDepth);
-            swap(hdr, rear);
-            globals.viewport = {float(width), float(height), 0, 0};
+        // Independent live rear and wing cameras. Skip a feed only when
+        // the entire glass is outside the viewing frustum. All three draws
+        // share the same scratch colour, normal and depth attachments.
+        Camera body{globals.driver.xyz, globals.driver.w / rad, pitch / rad, 0, 70};
+        auto offset = [&](V p) {
+            return body.position + p.x * body.right() + p.y * body.up() - p.z * body.forward();
         };
-        exchangeTargets();
-        globals.driveInfo.w = 1;
-        sample(cmd, mirror, time, night, 0, 0, 0);
-        globals.driveInfo.w = 0;
-        width = w;
-        height = h;
-        exchangeTargets();
+        float sx = tanf(cam.fov * rad * .5f), sy = sx * height / width;
+        auto visible = [&](V centre) {
+            V v = centre - cam.position;
+            float depth = simd_dot(v, cam.forward());
+            return depth > -.18f && fabsf(simd_dot(v, cam.right())) < sx * depth + .25f &&
+                   fabsf(simd_dot(v, cam.up())) < sy * depth + .23f;
+        };
+        auto feed = [&](Tex __strong &target, float side) {
+            Camera mirror{
+                side ? offset(motor::wingGlass(side)) : offset(V{0, 1.34f, 1.50f}),
+                body.yaw + 180 - side * 17.f, -body.pitch - (side ? 5.f : 2.f), 0, side ? 59.f : 70.f};
+            int w = mirrorWidth, h = mirrorHeight;
+            auto exchangeTargets = [&]() {
+                swap(width, w);
+                swap(height, h);
+                swap(base, rearBase);
+                swap(normal, rearNormal);
+                swap(depth, rearDepth);
+                swap(hdr, target);
+                globals.viewport = {float(width), float(height), 0, 0};
+            };
+            exchangeTargets();
+            globals.driveInfo.w = 1;
+            sample(cmd, mirror, time, night, 0, 0, 0);
+            globals.driveInfo.w = 0;
+            exchangeTargets();
+        };
+        if (visible(offset(motor::rearGlass))) feed(rear, 0);
+        if (visible(offset(motor::wingGlass(-1)))) feed(leftMirror, -1);
+        if (visible(offset(motor::wingGlass(1)))) feed(rightMirror, 1);
     }
     // Rotated four-sample pattern resolves thin spokes and mullions in
     // exported frames. The interactive window uses one centred sample.

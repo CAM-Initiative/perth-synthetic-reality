@@ -1,9 +1,13 @@
 #pragma once
-#include "camera.hpp"
+#include "drive.hpp"
 #include "drive_signs.hpp"
 #include <vector>
 
 namespace motor {
+// Shared between the mirror glass and the live-feed visibility tests.
+constexpr V rearGlass{-.084f, 1.541f, -.453f};
+constexpr V wingGlass(float side) { return {1.135f * side, 1.10f, -.278f}; }
+
 // Cockpit dimensions are in metres, measured from the car centre. Local -Z
 // looks forward. Per-vertex part IDs drive rotation in the vertex shader.
 inline std::vector<float> interior() {
@@ -13,11 +17,19 @@ inline std::vector<float> interior() {
     V X{1, 0, 0}, Y{0, 1, 0}, Z{0, 0, 1};
     float part = 0;
     auto face = [&](V a, V b, V c, V d, V normal, V col, float m, float emission = 0) {
-        for (int j : {0, 1, 2, 2, 3, 0}) {
-            V p = j == 0 ? a : j == 1 ? b : j == 2 ? c : d;
-            V n = simd_normalize(normal);
-            data.insert(data.end(), {p.x, p.y, p.z, m, n.x, n.y, n.z, emission, float(j == 1 || j == 2),
-                                     float(j < 2), -50.f, part, col.x, col.y, col.z, 0.f});
+        V points[] = {a, b, c, d};
+        // Dials, lettering and caps include triangular end faces.
+        V n = simd_normalize(normal);
+        for (int first : {0, 2}) {
+            int last = 2 - first;
+            V area = simd_cross(points[first + 1] - points[first], points[last] - points[first]);
+            if (simd_length_squared(area) < 1.e-16f)
+                continue;
+            for (int j : {first, first + 1, last}) {
+                V p = points[j];
+                data.insert(data.end(), {p.x, p.y, p.z, m, n.x, n.y, n.z, emission, float(j == 1 || j == 2),
+                                         float(j < 2), -50.f, part, col.x, col.y, col.z, 0.f});
+            }
         }
     };
     auto box = [&](V p, V size, V col, float m) {
@@ -77,8 +89,8 @@ inline std::vector<float> interior() {
     };
     for (int i = 0; i < 200; ++i) {
         float x = -1.f + i * .01f, x2 = x + .01f;
-        for (int j = 0; j < 18; ++j) {
-            float t = j / 18.f, s = (j + 1) / 18.f;
+        for (int j = 0; j < 9; ++j) {
+            float t = j / 9.f, s = (j + 1) / 9.f;
             smoothPanel(dash(x, t), dash(x2, t), dash(x2, s), dash(x, s), dashNormal(x, t), dashNormal(x2, t),
                         dashNormal(x2, s), dashNormal(x, s), j == 0 ? black : leather, 18);
         }
@@ -105,7 +117,7 @@ inline std::vector<float> interior() {
     for (float s : {-1.f, 1.f}) {
         // Wrap the pillar into the side of the windshield. The inboard lip
         // only enters the lower corner of the straight-ahead view.
-        V foot{s * .979f, .902f, -.59f}, head{s * .922f, 1.86f, -.235f};
+        V foot{s * .979f, .902f, -.59f}, head{s * .907f, 1.616f, -.301f};
         V axis = simd_normalize(head - foot), front = simd_normalize(simd_cross(X, axis));
         auto ring = [&](float a) { return X * cosf(a) + front * sinf(a); };
         for (int i = 0; i < 36; i++) {
@@ -114,77 +126,102 @@ inline std::vector<float> interior() {
             smoothPanel(foot + r, foot + q, head + q * .68f, head + r * .68f, n, m, m, n,
                         s * n.x < -.72f ? leather : black, 18);
         }
-        box(V{s * .963f, .707f, -.056f}, V{.121f, .552f, 1.05f}, black, 18);
+
         // Soft padded sill and the moulding between the door and the glass.
         V pad{s * .975f, .985f, -.565f};
         for (int j = 0; j < 16; ++j) {
             float a = j * rad * 11.25f;
             V n = X * cosf(a) + Y * sinf(a), m = X * cosf(a + rad * 11.25f) + Y * sinf(a + rad * 11.25f);
             V u = pad + n * V{.068f, .022f, 1}, v = pad + m * V{.068f, .022f, 1};
-            smoothPanel(u, v, v + Z * .98f, u + Z * .98f, n, m, m, n, black * 1.48f, 18);
+            smoothPanel(u, v, v + Z * 1.19f, u + Z * 1.19f, n, m, m, n, black * 1.48f, 18);
         }
         V base{s * .935f, .983f, -.641f};
         V outside{s * 1.018f, .993f, -.39f};
         face(base, base + X * (.071f * s), outside, outside - X * (.110f * s), Y, black, 18);
-        // Recessed side vents. A narrow curved silver surround catches the sky.
-        V vent{.308f + s * .452f, .977f, -.346f};
-        auto edge = [&](int i, float r) {
-            int side = (i % 36) / 9;
-            float t = rad * (90 * side + 11.25f * (i % 9));
-            return vent + V{(side == 0 || side == 3 ? .097f : -.097f) + r * cosf(t),
-                            (side < 2 ? .030f : -.030f) + r * sinf(t), 0.f};
-        };
-        for (int i = 0; i < 36; i++) {
-            V a = edge(i, .018f), b = edge(i + 1, .018f);
-            face(a, b, vent, vent, Z, black, 18);
-            face(a, b, edge(i + 1, .015f) + Z * .004f, edge(i, .015f) + Z * .004f, Z + Y, steel * .70f, 19);
-        }
-        for (int i = -2; i <= 2; ++i)
-            box(vent + V{0, .012f * i, .002f}, V{.213f, .003f, .005f}, steel * .31f, 19);
     }
 
+#include "motor_cabin.inc"
 #include "motor_gauges.inc"
     part = 1;
     V pivot{.308f, 1.000f, -.116f};
-    // A padded rim with raised welt, recessed cross-stitching and a narrow
-    // bronze alignment mark. All details turn around the same column.
-    rim(pivot, .171f, .0142f, V{.127f, .125f, .121f}, 21, true, 256);
-    rim(pivot + Z * .0097f, .1604f, .0008f, black, 18, false, 192);
-    for (int j = 0; j < 208; ++j) {
-        float t = j * 2 * M_PI / 208;
-        V a = xy(t), b = xy(t + .021f);
-        V p = pivot + Z * .0115f;
-        face(p + a * .1618f, p + b * .1632f, p + b * .1640f, p + a * .1626f, Z, thread * .82f, 18);
+    // A 370 mm wheel with a sculpted 32–38 mm grip and two resting
+    // ledges for the thumbs. All trim rotates about the shader pivot.
+    constexpr int segments = 192;
+    for (int i = 0; i < segments; ++i) {
+        float t = i * (2 * M_PI / segments), u = (i + 1) * (2 * M_PI / segments);
+        float angle = fabsf(cosf((t + u) * .5f));
+        V colour = angle > .81f ? V{.145f, .140f, .134f} : graphite;
+        if (i == 0 || i == segments - 1)
+            colour = gold;
+        if (i == 19 || i == segments - 20 || i == 76 || i == segments - 77)
+            colour *= .53f;
+        for (int j = 0; j < 18; ++j) {
+            auto vertex = [&](float a, float h) {
+                float grip = smooth((.74f - fabsf(cosf(a))) / .35f);
+                float thumb = expf(-sq((cosf(a) - .323f) / .135f));
+                V n = xy(a) * cosf(h) + Z * sinf(h);
+                V q = pivot + xy(a) * (.169f - .005f * thumb - .002f * grip) +
+                      n * (.0167f + .0023f * grip + .005f * thumb);
+                data.insert(data.end(), {q.x, q.y, q.z, 21, n.x, n.y, n.z, 0, a, h, -50, part, colour.x,
+                                         colour.y, colour.z, 0});
+            };
+            float a = j * 20 * rad, b = (j + 1) * 20 * rad;
+            vertex(t, a);
+            vertex(u, a);
+            vertex(u, b);
+            vertex(u, b);
+            vertex(t, b);
+            vertex(t, a);
+        }
     }
+    // The saddle stitching follows the inside relief of the grip.
+    for (int j = 0; j < 198; ++j) {
+        auto edge = [&](float index, float h) {
+            float a = index * (2 * M_PI / 198);
+            float grip = smooth((.74f - fabsf(cosf(a))) / .35f);
+            float thumb = expf(-sq((cosf(a) - .323f) / .135f));
+            V n = xy(a) * cosf(h) + Z * sinf(h);
+            return pivot + xy(a) * (.169f - .005f * thumb - .002f * grip) +
+                   n * (.0174f + .0023f * grip + .005f * thumb);
+        };
+        face(edge(j, 2.16f), edge(j + .67f, 2.34f), edge(j + .67f, 2.41f), edge(j, 2.23f), Z, thread * .73f,
+             18);
+    }
+    // Split lower spoke. The two switch banks are carried by shaped
+    // horizontal spokes with an alloy return along the underside.
     for (float s : {-1.f, 1.f}) {
-        V a = pivot + s * X * .044f, b = pivot + s * X * .166f + Y * .018f - Z * .01f;
-        face(a - Y * .04f, b - Y * .015f, b + Y * .026f, a + Y * .026f, Z, black, 18);
-        face(a - Y * .04f, b - Y * .015f, b - Y * .009f, a - Y * .032f, Z, steel, 19);
-        for (int j = 0; j < 3; j++)
-            box(pivot + V{s * (.086f + j * .02f), .01f, .008f}, V{.017f, .018f, .009f}, leather, 18);
+        V a = pivot + X * (s * .019f) - Y * .047f - Z * .009f,
+          b = pivot + X * (s * .034f) - Y * .163f - Z * .005f;
+        welt(a, b, .011f, graphite);
+        welt(a + Z * .009f, b + Z * .009f, .005f, satin, 19);
+        V spoke = pivot + X * (s * .101f) - Z * .004f + Y * .003f;
+        inset(spoke, X * .123f, Y * .050f, .020f, .028f, graphite);
+        V bank = spoke + Z * .006f;
+        inset(bank, X * .078f, Y * .047f, .015f, .014f, satin, 19);
+        inset(bank + Z * .001f, X * .074f, Y * .043f, .013f, .008f, black);
+        V thumb = bank + X * (s * .015f) + Z * .004f;
+        inset(thumb, X * .029f, Y * .029f, .014f, .007f, graphite * 1.45f);
+        inset(thumb + Z * .001f, X * .016f, Y * .016f, .007f, .003f, black);
+        for (float sign : {-1.f, 1.f}) {
+            V rocker = bank - X * (s * .014f) + Z * .004f + Y * (sign * .009f);
+            inset(rocker, X * .018f, Y * .014f, .004f, .009f, graphite * 1.3f);
+            inset(rocker + Z * .001f, X * .007f, Y * .0013f, .0005f, 0, white, 20, .47f);
+            if (sign > 0)
+                inset(rocker + Z * .0011f, X * .0013f, Y * .007f, .0005f, 0, white, 20, .47f);
+            inset(thumb + Z * .002f + Y * (sign * .011f), X * .004f, Y * .0015f, .0006f, 0, white, 20, .36f);
+        }
+        label(s < 0 ? @"VOL" : @"SET", thumb + Z * .002f, X, Y, .011f, .0033f, white, .46f);
     }
-    dial(pivot + Z * .006f, .066f, black, 18);
-    rim(pivot + Z * .009f, .021f, .0018f, steel, 19);
+    inset(pivot + Z * .007f, X * .127f, Y * .124f, .059f, .074f, black);
+    inset(pivot + Z * .012f, X * .122f, Y * .120f, .058f, .028f, graphite * 1.2f);
+    rim(pivot + Z * .014f, .021f, .0016f, steel, 19, false, 48);
+    dial(pivot + Z * .014f, .019f, black, 18);
+    for (float s : {-1.f, 1.f}) {
+        V badge = pivot + Z * .015f;
+        face(badge - Y * .008f, badge - Y * .003f, badge + X * (s * .015f) + Y * .006f,
+             badge + X * (s * .009f) - Y * .002f, Z, steel, 19);
+    }
     part = 0;
-    // Rear camera feed behind a thin bevel with clipped corners.
-    V mirror{-.232f, 1.574f, -.416f};
-    box(mirror + Y * .092f - Z * .02f, V{.021f, .144f, .025f}, black, 18);
-    // Rounded mirror housing and a metallic lip around the glass.
-    auto outline = [&](int i, float r, float depth) -> V {
-        int side = (i % 36) / 9;
-        float theta = rad * (side * 90.f + (i % 9) * 11.25f);
-        return mirror + V{(side == 0 || side == 3 ? .133f : -.133f) + r * cos(theta),
-                          (side < 2 ? .028f : -.028f) + r * sin(theta), depth};
-    };
-    for (int j = 0; j < 36; j++) {
-        V p = outline(j, .018f, .009f), q = outline(j + 1, .018f, .009f);
-        face(mirror, p, q, mirror, Z, black, 18);
-        face(p, q, q - Z * .021f, p - Z * .021f, simd_cross(q - p, Z), black, 18);
-        face(p, q, outline(j + 1, .015f, .011f), outline(j, .015f, .011f), Z, steel * .53f, 19);
-    }
-    mirror += Z * .012f;
-    V w = X * .144f, h = Y * .039f;
-    face(mirror - w - h, mirror + w - h, mirror + w + h, mirror - w + h, Z, ice, 22);
     return data;
 }
 } // namespace motor

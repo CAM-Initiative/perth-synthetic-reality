@@ -1,6 +1,7 @@
 #pragma once
 #include "motor_hud.hpp"
 #include "motor_sound.hpp"
+#include "motor_ride.hpp"
 
 // Google Maps URLs select the closest available panorama on the user's
 // device. Send the active camera pose only on explicit request. A landmark
@@ -31,12 +32,19 @@ static float riversideSteering(const Car &p, float t) {
 }
 
 struct Ride {
+    Foreshore route;
     bool cruising = false;
+    void cancelCruise() {
+        cruising = false;
+        hud.route = nullptr;
+        hud.routeFinished = NO;
+    }
     double cruiseTime = 0;
     float gas = 0;
     World world;
     MotorHUD *hud;
-    float clock = 0, pitch = 0, yaw = 0, look = 0, tilt = 0, braking = 0, targetNight = 0;
+    CabinPose cabin;
+    float clock = 0, yaw = 0, look = 0, tilt = 0, braking = 0, targetNight = 0;
     Camera vista{};
     bool photo = false, returnToCabin = false, mapClick = false;
     bool running = true, fullscreen = false;
@@ -60,9 +68,20 @@ struct Ride {
     void align() {
         leavePhoto();
         yaw = world.player.yaw;
-        pitch = look = tilt = 0;
+        cabin.update(world, 0, false);
+        look = tilt = 0;
     }
     bool stopped() const { return hud.paused || hud.mapOpen || hud.help; }
+    // Preserve the fixed-duration film shot independently of live cruise.
+    void startFilmShot() {
+        cancelCruise();
+        world.startRiverside();
+        align();
+        cruising = true;
+        cruiseTime = 0;
+        hud.cockpit = YES;
+        hud.paused = hud.mapOpen = hud.help = NO;
+    }
     void input(SDL_Event e) {
         if (e.type == SDL_QUIT)
             running = false;
@@ -107,8 +126,16 @@ struct Ride {
             case SDLK_n:
                 targetNight = 1 - targetNight;
                 break;
+            case SDLK_b:
+                cancelCruise();
+                world.approachJetty();
+                align();
+                hud.paused = hud.mapOpen = hud.help = NO;
+                break;
             case SDLK_v:
-                world.startRiverside();
+                route.start(world);
+                hud.route = &route;
+                hud.routeFinished = NO;
                 align();
                 cruising = true;
                 cruiseTime = 0;
@@ -116,7 +143,7 @@ struct Ride {
                 hud.paused = hud.mapOpen = hud.help = NO;
                 break;
             case SDLK_r:
-                cruising = false;
+                cancelCruise();
                 world.reset();
                 align();
                 hud.paused = hud.mapOpen = hud.help = NO;
@@ -133,7 +160,7 @@ struct Ride {
             mapClick = true;
             hud.comparisonView = camera();
             if ([hud teleportAtX:e.button.x y:e.button.y]) {
-                cruising = false;
+                cancelCruise();
                 NSString *landmark = hud.landmark;
                 align();
                 if (hud.visitedSite) {
@@ -150,8 +177,8 @@ struct Ride {
         if (e.type == SDL_MOUSEMOTION && (e.motion.state & SDL_BUTTON_LMASK) && !hud.mapOpen && !hud.help &&
             !mapClick) {
             look =
-                clamp(look + e.motion.xrel * .23f, hud.cockpit ? -52.f : -180.f, hud.cockpit ? 52.f : 180.f);
-            tilt = clamp(tilt - e.motion.yrel * .16f, -14.f, 22.f);
+                clamp(look + e.motion.xrel * .23f, hud.cockpit ? -103.f : -180.f, hud.cockpit ? 103.f : 180.f);
+            tilt = clamp(tilt - e.motion.yrel * .16f, hud.cockpit ? -30.f : -14.f, hud.cockpit ? 55.f : 22.f);
         }
         if (e.type == SDL_MOUSEBUTTONUP && e.button.button == SDL_BUTTON_LEFT) {
             if (!mapClick) {
@@ -166,14 +193,24 @@ struct Ride {
             return;
         auto &p = world.player;
         if (throttle != 0 || steer != 0 || handbrake) {
-            cruising = false;
+            cancelCruise();
             leavePhoto();
         }
-        if (cruising) {
+        if (cruising && hud.route) {
+            if (!route.advance(world, dt)) {
+                cancelCruise();
+                gas = 0;
+                hud.routeFinished = YES;
+                hud.paused = YES;
+                return;
+            }
+            throttle = route.pedal;
+            cruiseTime += dt;
+        } else if (cruising) {
             // Pause on the next tick so the final shutter sample and audio
             // block of the offline shot remain free of pause UI and silence.
             if (cruiseTime >= 40. - 1e-5) {
-                cruising = false;
+                cancelCruise();
                 hud.paused = YES;
                 return;
             }
@@ -186,18 +223,15 @@ struct Ride {
         gas = throttle;
         clock += dt;
         braking = handbrake || throttle * p.speed < -.1f;
-        world.step(dt, throttle, steer, handbrake);
+        if (!hud.route)
+            world.step(dt, throttle, steer, handbrake);
         yaw += remainderf(p.yaw - yaw, 2.f * M_PI) * (1 - expf(-dt * 9.f));
-        float dx = sin(p.yaw) * 1.5f, dz = -cos(p.yaw) * 1.5f;
-        float grade =
-            atanf((world.carHeight(p, p.x + dx, p.z + dz) - world.carHeight(p, p.x - dx, p.z - dz)) / 3.f);
-        pitch += (clamp(grade, -.24f, .24f) - pitch) * (1 - expf(-dt * 9.f));
+        cabin.update(world, dt, braking);
         hud.night += clamp(targetNight - hud.night, -dt * .65f, dt * .65f);
     }
     Camera camera() const {
         auto &p = world.player;
         float velocity = min(1.f, fabs(p.speed) / 12.f);
-        float bump = velocity * (.006f * sin(6.1f * clock) + .002f * sin(17.f * clock));
         V origin{p.x, world.carHeight(p, p.x, p.z), p.z};
         float heading = p.yaw / rad;
         if (photo) {
@@ -207,11 +241,15 @@ struct Ride {
             return site;
         }
         if (hud.cockpit) {
-            Camera car{origin, heading, pitch / rad, 0, 87};
-            car.position += car.right() * .308f + car.up() * (1.27f + bump) - car.forward() * .18f;
+            origin.y = cabin.height;
+            Camera car{origin, heading, cabin.pitch / rad, 0, 87};
+            car.position += car.right() * .308f + car.up() * 1.27f - car.forward() * .18f;
             car.yaw += look;
-            car.pitch += tilt + 1.2f - .6f * braking;
-            car.roll = -p.steer * velocity * 1.25f;
+            // Pitch about the vehicle's transverse axis before looking
+            // sideways. At 90 degrees a hill is visible as roll, not nod.
+            car.pitch = tilt + 1.2f - cabin.dive + cabin.pitch / rad * cosf(look * rad);
+            car.roll = -cabin.pitch / rad * sinf(look * rad);
+            car.roll -= p.steer * velocity * .37f;
             return car;
         }
         Camera chase{origin, yaw / rad + look, 0, 0, 69.f + velocity * 5};
@@ -223,6 +261,7 @@ struct Ride {
                 break;
             back += .25f;
         }
+        float bump = velocity * (.006f * sin(6.1f * clock) + .002f * sin(17.f * clock));
         chase.position = origin - dir * back + V{0, 2.92f + bump, 0};
         chase.position.y =
             max(chase.position.y, world.carHeight(p, chase.position.x, chase.position.z) + 1.55f);
@@ -232,7 +271,7 @@ struct Ride {
     void draw(Engine &engine, Cmd cmd, Tex target, int samples = 1) {
         engine.fast = !hud.quality;
         engine.setSun(hud.night);
-        engine.driveFrame(cmd, camera(), clock, hud.night, braking, pitch, hud.cockpit, samples);
+        engine.driveFrame(cmd, camera(), clock, hud.night, braking, cabin.pitch, cabin.height, hud.cockpit, samples);
         engine.develop(cmd, target);
     }
     // Offscreen captures composite the very same AppKit instruments used in
@@ -242,7 +281,7 @@ struct Ride {
         draw(engine, cmd, engine.out, samples);
         saveFrame(engine, cmd, file);
     }
-    void saveFrame(Engine &engine, Cmd cmd, const string &file) {
+    void saveFrame(Engine &engine, Cmd cmd, const string &file, bool drawHUD = true) {
         [cmd commit];
         [cmd waitUntilCompleted];
         check(cmd.error);
@@ -252,6 +291,8 @@ struct Ride {
                  bytesPerRow:w * 4
                   fromRegion:MTLRegionMake2D(0, 0, w, h)
                  mipmapLevel:0];
+        if (!drawHUD)
+            return saveJpeg(file, w, h, std::move(pixels));
         vector<unsigned char> overlay(w * h * 4);
         auto space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
         auto ctx = CGBitmapContextCreate(overlay.data(), w, h, 8, w * 4, space,
@@ -288,6 +329,8 @@ struct Ride {
         input(e);
     }
 };
+#include "motor_movie.hpp"
+
 // One continuous Riverside shot or four city shots, all at the same eye height.
 static void cinemaFrame(Ride &ride, Engine &engine, int frame, int fps, const string &file, bool preview,
                         float &throttle, bool riverside) {
@@ -331,7 +374,7 @@ static void cinemaFrame(Ride &ride, Engine &engine, int frame, int fps, const st
     for (int phase = 0; phase < 4; phase++) {
         ride.tick((phase ? 1.f : 5.f) / (8 * fps), throttle, steer, false);
         if (!preview)
-            engine.driveFrame(cmd, ride.camera(), ride.clock, ride.hud.night, ride.braking, ride.pitch, true,
+            engine.driveFrame(cmd, ride.camera(), ride.clock, ride.hud.night, ride.braking, ride.cabin.pitch, ride.cabin.height, true,
                               4, phase);
     }
     throttle = ride.gas;
@@ -347,7 +390,7 @@ static void demo(Ride &ride, Engine &engine, const string &mode) {
     bool cinema = riverside || mode == "cinema" || mode == "scout";
     bool preview = mode == "story" || mode == "scout" || mode == "survey";
     if (riverside)
-        ride.key(SDLK_v);
+        ride.startFilmShot();
     const string root = "build/motor/" + mode;
     const string folder = root + "/";
     fs::create_directories(folder);
@@ -428,9 +471,97 @@ static void demo(Ride &ride, Engine &engine, const string &mode) {
             }
         }
 }
+// Fixed views across both hotel elevations, the loop and the jetty.
+static void barrackViews(Ride &ride, Engine &engine) {
+    struct View {
+        const char *name;
+        V eye, target;
+        float lens;
+        bool night = false;
+    };
+    const View views[] = {
+        {"riverside", {483, 4.09f, drive::center(483) + 1.91f}, {333, 6, drive::center(333) + 1.91f}, 80},
+        {"approach", {406, 4.09f, drive::center(406) + 1.91f}, {330, 12, drive::center(330) + 1.91f}, 89},
+        {"turn", {391, 4.09f, drive::center(391) + 1.91f}, {330, 11, drive::center(330) + 1.91f}, 102},
+        {"lights", {353, 4.09f, drive::center(353) + 1.91f}, {311, 6, drive::center(311) + 1.91f}, 80},
+        {"access", {380, 5.52f, -134}, {368, 4, -105}, 84},
+        {"entry", {370.3f, 4.68f, -113.36f}, {357, 8, -77}, 88},
+        {"hilton", {351, 4.2f, -84.64f}, {367, 7, -79}, 81},
+        {"waterfront", {339, 21, -193}, {378, 30, -80}, 66},
+        {"drive", {344, 4.7f, -45}, {310, 12, -83}, 92},
+        {"tower", {278, 4.7f, -47}, {304, 34, -114}, 91},
+        {"quay", {262, 3.9f, -76}, {276, 18, -143}, 85},
+        {"ritz", {366, 6, -130}, {284, 26, -191}, 84},
+        // The Barrack Street turn and the covered arrival court are hidden
+        // by the dashboard or off to the side in the longer cruise checks.
+        {"corner", {338, 4.09f, -139.4f}, {313, 6.35f, -152.5f}, 78},
+        {"stop", {340, 4.1f, drive::center(340) + 1.6f}, {326, 3.59f, drive::center(326) - 1.6f}, 87},
+        {"lanes", {335, 61, -148}, {329, 3, -151}, 77},
+        {"howard", {201, 7.56f, -400.9f}, {179, 11.3f, -424.5f}, 88},
+        {"station", {79, 9.26f, -409}, {49, 10, -381}, 79},
+        {"sculpture", {64.7f, 8.77f, -398}, {57, 8.98f, -391}, 77},
+        {"mobius", {63.6f, 8.96f, -394.7f}, {58.59f, 8.94f, -392.16f}, 67},
+        {"william", {51, 5.94f, -348}, {34, 6.1f, -307}, 83},
+        {"path", {1228, 4.20f, 227.7f}, {1215, 2.14f, 224.4f}, 78},
+        {"grass", {1492, 3.76f, 324.8f}, {1482, 2.3f, 322}, 73},
+        {"perth", {382, 15.6f, -957}, {392, 17.6f, -963}, 79},
+        {"boobook", {382, 15.6f, -957}, {392, 17.6f, -963}, 79, true},
+        {"arcade", {323, 4.09f, -147.4f}, {312, 7.5f, -171}, 83},
+        {"arrival", {321, 4.09f, -164.7f}, {317.5f, 6.8f, -185}, 84},
+        {"arrival-night", {321, 4.09f, -164.7f}, {317.5f, 6.8f, -185}, 84, true},
+        {"chevron", {341.4f, 4.09f, -217.76f}, {352, 6, -254}, 83},
+        {"exit", {295, 4.65f, -143}, {318, 8, -159}, 87},
+        {"evening", {279, 4.6f, -48}, {304, 34, -114}, 88, true},
+        {"overview", {383, 97, 84}, {318, 22, -111}, 77},
+    };
+    ride.key(SDLK_b);
+    auto &car = ride.world.player;
+    if (ride.cruising || ride.stopped() || !ride.world.canDrive(car.point(), forward(car.yaw), false))
+        fail("Barrack Square approach is blocked");
+    ride.hud.cockpit = NO;
+    ride.capture(engine, "build/motor/barrack-pocket.jpg", 2);
+    ride.hud.minimal = YES;
+    for (auto &view : views) {
+        V v = simd_normalize(view.target - view.eye);
+        ride.world.teleport(view.eye.x - 9 * v.x, view.eye.z - 9 * v.z, atan2f(v.x, -v.z));
+        ride.photo = true;
+        ride.look = ride.tilt = 0;
+        ride.hud.night = view.night;
+        ride.vista = {view.eye, atan2f(v.x, -v.z) / rad, asinf(v.y) / rad, 0, view.lens};
+        ride.capture(engine, "build/motor/barrack-" + string(view.name) + ".jpg", 2);
+    }
+}
 static void proof(Ride &ride, Engine &engine) {
     fs::create_directories("build/motor");
     ride.capture(engine, "build/motor/cockpit.jpg");
+    ride.hud.minimal = YES;
+    struct CabinView {
+        const char *name;
+        float yaw, tilt;
+    };
+    constexpr CabinView seatViews[] = {{"passenger", -99, -9}, {"left", -64, -4}, {"driver", 65, -5},
+                                       {"right", 92, 9},       {"roof", 76, 27},  {"visor", 43, 38},
+                                       {"header", 0, 46},      {"console", -32, -24},
+                                       {"wheel", 0, -30},      {"door", 80, -25}};
+    // Check that each proof angle is reachable by dragging a real window.
+    for (auto view : seatViews) {
+        SDL_Event drag{};
+        drag.type = SDL_MOUSEMOTION;
+        drag.motion.state = SDL_BUTTON_LMASK;
+        drag.motion.xrel = lround(view.yaw / .23f);
+        drag.motion.yrel = lround(-view.tilt / .16f);
+        ride.input(drag);
+        if (fabsf(ride.look - view.yaw) > .12f || fabsf(ride.tilt - view.tilt) > .09f)
+            fail("Cockpit look angle out of reach");
+        ride.capture(engine, "build/motor/cabin-" + string(view.name) + ".jpg", 2);
+        SDL_Event release{};
+        release.type = SDL_MOUSEBUTTONUP;
+        release.button.button = SDL_BUTTON_LEFT;
+        ride.input(release);
+        if (ride.look != 0 || ride.tilt != 0)
+            fail("Cockpit did not return to forward view");
+    }
+    ride.hud.minimal = NO;
     for (int i = 0; i < 200; ++i)
         ride.tick(1 / 60.f, i < 85 ? 1 : 0, i > 191 ? .31f : 0, false);
     if (ride.world.player.speed <= 2 || ride.world.player.steer <= 0)
@@ -510,6 +641,11 @@ static void proof(Ride &ride, Engine &engine) {
         cout << "Photo " << index << " at " << p.x << " " << p.z << " yaw " << p.yaw / rad << " look "
              << ride.look << endl;
         ride.capture(engine, "build/motor/photo" + to_string(index) + ".jpg", 2);
+        if (index < 2) {
+            ride.hud.night = 1;
+            ride.capture(engine, "build/motor/photo" + to_string(index) + "-night.jpg", 2);
+            ride.hud.night = 0;
+        }
         ride.tick(1 / 60.f, 1, 0, false);
         if (ride.photo || !ride.hud.cockpit)
             fail("Photo didn't release camera");
@@ -541,6 +677,32 @@ static void proof(Ride &ride, Engine &engine) {
     if (ride.cruising || !ride.braking)
         fail("Brake did not override cruise");
     ride.key(SDLK_v);
+    ride.hud.minimal = NO;
+    ride.hud.night = ride.targetNight = 0;
+    int last = -1;
+    for (int i = 0; ride.cruising && i < 510 * 60; ++i) {
+        // Individual proofs at the video landmarks, never a movie.
+        for (int station : {0,    227,  563,  851,  1190, 1470, 1530, 1547, 1562, 1592, 1620,
+                            1780, 1954, 2093, 2220, 2395, 2790,
+                            3130, 3242, 3270, 3370, 3600, 3900, 4022, 4396, 4440, 4560, 4690, 4840}) {
+            if (station <= last || station > ride.route.station)
+                continue;
+            last = station;
+            ride.hud.minimal = station != 0 && station != 1592 && station != 3130;
+            ride.capture(engine, "build/motor/foreshore-" + to_string(station) + ".jpg", 1);
+            if (station == 1592) {
+                ride.key(SDLK_m);
+                ride.capture(engine, "build/motor/foreshore-map.jpg", 1);
+                ride.key(SDLK_m);
+            }
+        }
+        ride.tick(1.f / 60, 0, 0, false);
+    }
+    if (ride.cruising || !ride.hud.paused || ride.route.station < ride.route.end() - 1 || last < 4840)
+        fail("Foreshore cruise missed the map boundary");
+    cout << "PASS Foreshore cruise " << ride.world.player.travel << " m in " << ride.cruiseTime << " s"
+         << endl;
+    ride.startFilmShot();
     ride.hud.minimal = YES;
     ride.hud.night = ride.targetNight = 0;
     auto &car = ride.world.player;
@@ -555,6 +717,8 @@ static void proof(Ride &ride, Engine &engine) {
     if (ride.cruising || !ride.hud.paused || !ride.hud.cockpit || fabsf(car.travel - 500) > .2f)
         fail("Riverside cruise missed its endpoint");
     cout << "PASS Riverside takeover, pause, speed and " << car.travel << " m cruise" << endl;
+    ride.hud.paused = NO;
+    barrackViews(ride, engine);
 }
 } // namespace motor
 static void motorViewer(string mode) {
@@ -563,7 +727,10 @@ static void motorViewer(string mode) {
     @autoreleasepool {
         motor::Ride ride;
         bool test = mode == "test";
-        if (mode == "demo" || mode == "story" || mode == "cinema" || mode == "scout" || mode == "riverside" ||
+        if (mode == "foreshore") {
+            Engine engine(1920, 1080, true, true, &ride.world);
+            motor::foreshoreMovie(ride, engine);
+        } else if (mode == "demo" || mode == "story" || mode == "cinema" || mode == "scout" || mode == "riverside" ||
             mode == "survey") {
             bool preview = mode == "story" || mode == "scout" || mode == "survey";
             Engine engine(preview ? 1280 : 1920, preview ? 720 : 1080, true, true, &ride.world);

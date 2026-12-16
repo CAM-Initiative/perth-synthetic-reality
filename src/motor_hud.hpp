@@ -1,7 +1,7 @@
 #pragma once
 
 #import <AppKit/AppKit.h>
-#include "motor_world.hpp"
+#include "motor_cruise.hpp"
 #include <algorithm>
 #include <cmath>
 
@@ -175,7 +175,8 @@ inline void arrow(CGContextRef ctx, CGFloat x, CGFloat y, CGFloat yaw) {
 
 @interface MotorHUD : NSView
 @property(nonatomic, assign) motor::World *world;
-@property(nonatomic) BOOL mapOpen, minimal, cockpit, quality, paused, help;
+@property(nonatomic, assign) const motor::Foreshore *route;
+@property(nonatomic) BOOL mapOpen, minimal, cockpit, quality, paused, help, routeFinished;
 @property(nonatomic) float fps, night;
 @property(nonatomic, readonly) NSInteger photoIndex;
 @property(nonatomic, readonly) NSInteger photoCount;
@@ -367,6 +368,23 @@ inline void arrow(CGContextRef ctx, CGFloat x, CGFloat y, CGFloat yaw) {
         }
         CGContextRestoreGState(ctx);
     }
+    if (_route) {
+        // Draw the remaining journey in the same coordinate transform as
+        // the map. The inset needs only the next few hundred metres.
+        int start = _route->station, end = full ? _route->end() : std::min(_route->end(), start + 220);
+        CGContextSetLineJoin(ctx, kCGLineJoinRound);
+        CGContextSetLineCap(ctx, kCGLineCapRound);
+        for (bool edge : {true, false}) {
+            CGContextSetStrokeColorWithColor(ctx, (edge ? ink(ocean, .94) : ink(amber)).CGColor);
+            CGContextSetLineWidth(ctx, (edge ? 5.f : 2.6f) / zoom);
+            CGContextBeginPath(ctx);
+            CGContextMoveToPoint(ctx, _route->line[start].x, _route->line[start].y);
+            for (int i = start + 3; i < end; i += 3)
+                CGContextAddLineToPoint(ctx, _route->line[i].x, _route->line[i].y);
+            CGContextAddLineToPoint(ctx, _route->line[end].x, _route->line[end].y);
+            CGContextStrokePath(ctx);
+        }
+    }
     // Collect all pips into two paths so that the rounded clip is
     // applied only once per colour, even with all 160 cars in view.
     for (bool edge : {true, false}) {
@@ -553,13 +571,13 @@ inline void arrow(CGContextRef ctx, CGFloat x, CGFloat y, CGFloat yaw) {
         text(@"Driving controls", x + 26, y + 37, 23, white, 0, NSFontWeightSemibold);
         text(@"H   CLOSE", x + 461, y + 38, 11, muted, 1, NSFontWeightSemibold, 1);
         NSArray *keys = @[
-            @"WASD  /  ↑↓←→", @"Space", @"C", @"Hold + drag", @"M", @"G", @"R", @"V", @"P", @"N", @"Q",
+            @"WASD  /  ↑↓←→", @"Space", @"C", @"Hold + drag", @"M", @"G", @"R", @"V", @"B", @"P", @"N", @"Q",
             @"Tab", @"F", @"H", @"Esc"
         ];
         NSArray *labels = @[
             @"Drive", @"Brake", @"Camera", @"Look around", @"Map and photos", @"Street View ↗", @"Reset",
-            @"Riverside cruise", @"Pause", @"Time of day", @"Detail", @"Hide HUD", @"Full screen", @"Help",
-            @"Back or exit"
+            @"Foreshore cruise", @"Barrack Square", @"Pause", @"Time of day", @"Detail", @"Hide HUD",
+            @"Full screen", @"Help", @"Back or exit"
         ];
         for (int i = 0; i < int(keys.count); ++i) {
             CGFloat tx = x + 26 + 230 * (i / 8), ty = y + 83 + 32 * (i % 8);
@@ -573,8 +591,11 @@ inline void arrow(CGContextRef ctx, CGFloat x, CGFloat y, CGFloat yaw) {
         return;
     }
     if (_paused) {
-        box(NSMakeRect(w / 2 - 94, 25, 188, 36), 18, ink(ocean, .81));
-        text(@"Paused     ·     P to resume", w / 2, 43, 13, white, .5);
+        CGFloat width = _routeFinished ? 365 : 188;
+        box(NSMakeRect((w - width) / 2, 25, width, 36), 18, ink(ocean, .81));
+        text(_routeFinished ? @"Map boundary     ·     V to replay     ·     M to relocate"
+                            : @"Paused     ·     P to resume",
+             w / 2, 43, 13, white, .5);
     }
     if (_landmark && !_paused) {
         if (!_minimal) {
@@ -596,6 +617,16 @@ inline void arrow(CGContextRef ctx, CGFloat x, CGFloat y, CGFloat yaw) {
          1, NSFontWeightMedium, -2);
     text(speed < -.1 ? @"R" : @"D", w - 71, h - 77, 18, accent, 0, NSFontWeightSemibold);
     text(@"km/h", w - 71, h - 55, 13, white);
+    if (_route && !_paused) {
+        auto &stage = _route->section(_route->station);
+        NSString *name = [NSString stringWithUTF8String:stage.street];
+        int left = _route->end() - _route->station;
+        NSString *distance = left >= 1000 ? [NSString stringWithFormat:@"%.1f km", left * .001]
+                                          : [NSString stringWithFormat:@"%d m", left];
+        box(NSMakeRect(32, h - d - 79, 226, 35), 11, ink(ocean, .86), ink(snow, .16));
+        text(name, 45, h - d - 62, 14, white, 0, NSFontWeightSemibold);
+        text(distance, 244, h - d - 62, 13, accent, 1, NSFontWeightMedium);
+    }
     if (std::abs(_world->player.travel) < 1 && std::abs(speed) < .1f) {
         box(NSMakeRect(w / 2 - 232, 22, 464, 34), 17, ink(ocean, .76), ink(snow, .16));
         text(@"WASD   Drive      V   Cruise      C   Camera      M   Map      H   Help", w / 2, 39, 13, white,
