@@ -51,9 +51,11 @@ The **Photo guide** contains eleven [licensed photographs](../references/ATTRIBU
 
 The [native simulation](../src/motor_world.hpp) reads the same data as [PR #1](https://github.com/elcronos/perth-synthetic-reality/pull/1). The native map traces 19,572 drivable segments over 182.6 km, including the 309 m Barrack Square loop. It omits three impassable spans from the shared data. The simulation runs left-hand traffic with 160 moving cars, 1,404 parked off the road and 268 in mapped kerbside bays in this snapshot. The vehicle stays within the mapped carriageways, with extra room to steer at junctions. The Narrows crossing distinguishes the upper and lower roads. Kerbside cars block the player and traffic. Off-street cars, trees and street furniture are decorative.
 
+![A sedan and crossover staged side by side on Riverside Drive](images/riverside-fleet.jpg)
+
 The [street layer](../geo/README.md) uses OpenStreetMap features and [City of Perth tree records](https://catalogue.data.wa.gov.au/dataset/perth-trees-in-the-city). The renderer matches ground materials to land use, adds kerbs and pavements, and places shop names near mapped businesses. The [architectural studies](../src/motor_heritage.hpp) use measured map footprints and photo references for Perth Station, Parliament House, Perth Mint, the Brass Monkey, the State War Memorial and [Wellington Buildings](../src/motor_wellington.hpp). The renderer omits pedestrian models. Some source photos contain people. The open data spans different dates, and the scene estimates lane widths, facade details, building heights, tree sizes, traffic and lighting. The map is for exploring the model.
 
-The [3D interior](../src/motor_interior.hpp) rotates the wheel with the steering rack. The [cockpit camera](../src/motor_ride.hpp) follows the road grade and damps short bumps and braking motion. Each visible mirror uses a separate live view of the street and traffic behind the car. Mirror angles approximate the view from the driver's seat. Low sunlight catches the windscreen and side glass as you turn. Wet asphalt and cabin reflections use the current frame and can lose detail at the screen edges. The original 40-second film below keeps its separate cockpit image.
+The [3D interior](../src/motor_interior.hpp) rotates the wheel with the steering rack. The [cockpit camera](../src/motor_ride.hpp) follows the road grade and damps short bumps and braking motion. Each visible mirror uses a separate live view of the street and traffic behind the car. Mirror angles approximate the view from the driver's seat. Low sunlight catches the windscreen and side glass as you turn. Wet asphalt and cabin reflections use the current frame and can lose detail at the screen edges. The [4K Riverside Drive film](#drive-into-perth-at-sunset) uses this same cabin.
 
 **Browser and Windows.** Open `build/release/perth-demo.html` in Chrome or Edge with hardware acceleration. To recreate it on Windows with Python 3.10 or later, follow the [PowerShell instructions](../portable/README.md#single-file-demo). On macOS or Linux use `python3 portable/bundle.py`. Select **Drive** or press **C** to enter the chase camera. Use **M** to move on the map, **G** to open Street View and **Esc** to return to orbit. This lighter version starts on The Esplanade. The cockpit, stereo engine and detailed fleet require the Mac app.
 
@@ -84,7 +86,7 @@ The recording uses several gigabytes in `build/motor/foreshore/`. To resume an i
 
 Run `./scripts/test-foreshore.sh` to test native physics, map connectivity, cruise timing, the Barrack Square loop and generated scenery without rendering. `./build/perth drive proof` saves individual camera checks as `build/motor/foreshore-*.jpg` and `build/motor/barrack-*.jpg`. The numbered foreshore stills use approximate metres along the mapped road.
 
-The separate **40-second Riverside shot** still covers the 500 m approach to Barrack Street. The proof command includes four stills from that shot. The optional `./build/perth drive survey` samples it once per second in `build/motor/survey/`. To export the continuous shot, `./scripts/drive-demo.sh riverside` writes `film/Perth - Riverside Corridor.mp4` at 1080p and 24 fps with stereo sound. This command renders the entire film.
+For a shorter drive, [render the 40-second approach to Barrack Street](#drive-into-perth-at-sunset) in 4K or 1080p. The proof command includes four stills from that route.
 
 For the **cinematic drive**, run `./scripts/drive-demo.sh cinema`. The film `film/Perth - City at Dusk.mp4` follows Riverside Drive, Terrace Road, James Street and William Street in four 10-second shots. The dashboard instruments remain live and the map overlay stays hidden. The drive advances physics and traffic through four shutter samples per frame. The renderer accumulates linear light before tone mapping for motion blur at 24 fps. Use `./build/perth drive scout` to preview one frame per second in `build/motor/scout/`.
 
@@ -117,7 +119,7 @@ uv pip install --python .venv/bin/python numpy==2.5.5 pillow==13.0.0 qrcode==8.2
 ffmpeg -hide_banner -encoders | grep libx264
 ```
 
-Look for the `libx264` video encoder. The downloadable 4K demo is a smaller H.264 copy of the full-quality reveal made for convenient playback. The compositor uses Helvetica Neue and SF Mono from macOS. Keep about 15 GB free if making all versions. The renderer skips existing numbered frames to resume interrupted work. After changing the scene, lighting or camera, use a fresh checkout or move the previous frames and intermediate movies aside. Mixing sequences from different cameras can create visible cuts.
+Look for the `libx264` video encoder. The downloadable 4K demo is a smaller H.264 copy of the full-quality reveal made for convenient playback. The compositor uses Helvetica Neue and SF Mono from macOS. Keep about 15 GB free if making all versions. The aerial renderer skips existing numbered frames to resume interrupted work. After changing the scene, lighting or camera, use a fresh checkout or move the previous frames and intermediate movies aside. Mixing sequences from different cameras can create visible cuts.
 
 ## Render the widescreen films
 
@@ -144,27 +146,32 @@ This makes ten inexpensive previews and a contact sheet at `build/contact/sheet.
 
 ## Drive into Perth at sunset
 
-The native renderer also has a 40-second driver's-eye shot. Head west along Riverside Drive with the Swan River on your left, passing the signs for Elizabeth Quay and Barrack Square. After the [scene setup](#get-the-scene) and [Python setup](#prepare-the-production-tools), preview the red sedan passing at about 11 seconds, or make the whole film.
+[Riverside Drive in 4K](https://elcronos.github.io/perth-synthetic-reality/films/riverside-drive/) follows one continuous 500 m drive west along the Swan River, ending just before Barrack Street. Watch the steering wheel turn during the lane change. Around 15 seconds in, the driver glances left while overtaking a blue crossover. The same car comes into view in the rear-view mirror a few seconds later.
+
+After [building the native app](#get-the-scene), run `./build/perth drive survey` to preview one frame per second in `build/motor/survey/`. Open `0015.jpg` to check the overtake.
+
+To render and verify all 40 seconds, install the [production tools](#prepare-the-production-tools) and run
 
 ```sh
-uv pip install --python .venv/bin/python scipy==1.18.1
-./build/perth 1280 720 4 264 264 build/drive-preview 1 --drive
 ./drive.sh
 ```
 
-The script renders 960 frames at 24 fps with 12 subexposures each. It synthesises stereo engine, tyre, wind and traffic sounds, encodes two H.264 movies and checks the 4K export against the original frames.
+The script downloads the scene if needed, verifies it and runs `./scripts/drive-demo.sh riverside4k`. The [native renderer](../src/motor_viewer.hpp) combines four exposures per frame and records 960 frames at 3840 × 2160 and 24 fps. The steering, gauges and mirror views update with the simulation. The [stereo mix](../src/motor_sound.hpp) follows engine speed and nearby traffic.
 
-- `film/Perth - Riverside Drive 4K.mp4` is the 3840 × 2160 master.
-- `film/Perth - Riverside Drive 1080p.mp4` is the smaller sharing copy.
-- `film/verification/drive.json` contains the master checks. Review any reported brightness jumps against the corresponding frames, especially as the sun passes behind trees.
+The script runs [`life/verify.py`](../life/verify.py) to compare the master with all 960 frames before creating the 1080p copy. The check requires NumPy and Pillow in `.venv/bin/python`. Set `PYTHON` to use a different interpreter with those packages installed.
 
-To resume an interrupted run, run `./drive.sh` again. Move `build/drive/frames` aside before changing the shot. To use an existing Python environment set `PYTHON` to its executable. The two encodes can also run during rendering with `src/encode.py drive --follow` and `src/encode.py drive --share --follow` under that interpreter.
+| Output | File |
+| --- | --- |
+| 4K master | `film/Perth - Riverside Drive 4K.mp4` |
+| 4K web copy for GitHub Pages | `build/motor/riverside4k-web.mp4` |
+| 1080p sharing copy | `film/Perth - Riverside Drive 1080p.mp4` |
+| Verification report | `film/verification/drive.json` |
 
-### How the shot works
+Once capture is complete, `./drive.sh --encode-only` repeats encoding and verification using the JPEGs in `build/motor/riverside4k/` and the 48 kHz stereo mix in `build/motor/riverside4k.f32`.
 
-[The camera and road](../src/drive.hpp) share a smooth approximation of the mapped westbound carriageway. The camera sits 1.25 m above the road. The native city, river, towers and sky come from the same release as the flight. Drive mode replaces local traffic, trims roadside vegetation in memory and adds wet asphalt, kerbs, lane markings, extra foliage, lighting, [signs](../src/drive_signs.hpp) and [vehicles](../src/drive_cars.hpp). The positions of signs, lane geometry, street furniture and traffic are staged for this shot.
+For just the two 4K movies, run `./scripts/drive-demo.sh riverside4k` after scene setup. Add `--encode-only` to reuse a complete capture. This path needs only the Python 3 standard library, `ffmpeg` and `ffprobe` alongside the native build tools. For a separate 1080p render, `./scripts/drive-demo.sh riverside` writes `film/Perth - Riverside Corridor.mp4`.
 
-[Metal](../src/perth.metal) uses screen-space reflections for the wet road. Their accuracy falls off near the edges of the frame. The cockpit is a generated transparent foreground plate with animated shading, a reflected dashboard and subtle camera movement. The instruments are decorative. [The soundtrack](../scripts/drive_audio.py) follows the car's speed and six passing events. See the [film credits](../CREDITS.md#film-and-still-credits) when sharing.
+The legacy `--drive` option uses a fixed cockpit image. Its frames live in `build/drive/frames/`, and `src/encode.py drive` labels the resulting movies `(legacy)`. See the [film credits](../CREDITS.md#film-and-still-credits) when sharing.
 
 ## Rebuild the geography
 

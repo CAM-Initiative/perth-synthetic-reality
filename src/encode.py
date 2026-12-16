@@ -99,6 +99,7 @@ def master():
 
 
 def drive(share=False):
+    # Keep renders from the original --drive plate separate from the live cockpit.
     root = Path("build/drive")
     files = [root / "frames" / f"{i:04d}.jpg" for i in range(960)]
     label = "1080p" if share else "4K"
@@ -112,8 +113,8 @@ def drive(share=False):
     mux(
         ["-i", str(video)],
         str(root / "audio.wav"),
-        Path(f"film/Perth - Riverside Drive {label}.mp4"),
-        "Perth — Riverside Drive",
+        Path(f"film/Perth - Riverside Drive (legacy) {label}.mp4"),
+        "Perth — Riverside Drive (legacy)",
     )
 
 

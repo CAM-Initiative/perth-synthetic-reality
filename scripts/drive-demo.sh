@@ -3,13 +3,14 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 usage() {
-    echo 'Usage: ./scripts/drive-demo.sh [demo|cinema|riverside|foreshore|junction] [--encode-only]' >&2
+    echo 'Usage: ./scripts/drive-demo.sh [demo|cinema|riverside|riverside4k|foreshore|junction] [--encode-only]' >&2
     exit 2
 }
 case ${1:-demo} in
     demo) mode=demo; title='Interactive Drive' ;;
     cinema) mode=cinema; title='City at Dusk' ;;
     riverside) mode=riverside; title='Riverside Corridor' ;;
+    riverside4k) mode=riverside4k; title='Riverside Drive 4K' ;;
     foreshore) mode=foreshore; title='Foreshore Cruise' ;;
     junction) mode=junction; title='Barrack Street' ;;
     *) usage ;;
@@ -61,19 +62,66 @@ for photo in (photos[1], photos[2], photos[10]):
 PYTHON
 )
 mkdir -p film
-tmp="film/.$title.$$.partial.mp4"
-trap 'rm -f "$tmp"' EXIT
-ffmpeg -nostdin -v error -xerror -y -framerate 24 -start_number_range 1 -i "$root/%04d.jpg" \
-    -f f32le -ar 48000 -ac 2 -i "$root.f32" "${chapters[@]}" \
-    -map 0:v:0 -map 1:a:0 -t "$((frames * 1000000 / 24))us" -vf "$video" \
-    -c:v libx264 -preset fast -crf 16 -c:a aac -b:a 256k \
-    -af "$audio" \
-    -colorspace bt709 -color_primaries bt709 -color_trc bt709 \
-    -metadata title="Perth • $title" -metadata comment="$credit" \
-    -movie_timescale 48000 -movflags +faststart "$tmp"
-count=$(ffprobe -v error -select_streams v:0 -show_entries stream=nb_frames -of csv=p=0 "$tmp")
-if [[ $count != "$frames" ]]; then
-    echo "Incomplete movie. Expected $frames frames, encoded $count." >&2
-    exit 1
+work=$(mktemp -d build/motor/.encode.XXXXXXXX)
+trap 'rm -rf "$work"' EXIT
+source_frames=(ffmpeg -nostdin -v error -xerror -y -framerate 24 -start_number_range 1 -i "$root/%04d.jpg")
+picture=(-map 0:v:0 -t "$((frames * 1000000 / 24))us" -vf "$video" -c:v libx264
+         -colorspace bt709 -color_primaries bt709 -color_trc bt709)
+encode_movie() {
+    "${source_frames[@]}" -f f32le -ar 48000 -ac 2 -i "$root.f32" "${chapters[@]}" \
+        "${picture[@]}" -map 1:a:0 -c:a aac -b:a 256k -af "$audio" \
+        -metadata title="Perth • $title" -metadata comment="$credit" \
+        -movie_timescale 48000 -movflags +faststart "$@"
+}
+if [[ $mode == riverside4k ]]; then
+    # Both versions come from the native frames. At 18.5 Mbit/s the web
+    # copy takes about 94 MB including sound, leaving room for mux overhead.
+    echo "Encoding the 4K master"
+    encode_movie -preset medium -crf 15 -g 48 "$work/master.mp4"
+    web=(-preset medium -g 48 -b:v 18500k -passlogfile "$work/web")
+    echo "Encoding the 4K web copy, pass 1 of 2"
+    "${source_frames[@]}" "${picture[@]}" "${web[@]}" -pass 1 -an -f null -
+    echo "Encoding the 4K web copy, pass 2 of 2"
+    encode_movie "${web[@]}" -pass 2 "$work/web.mp4"
+    python3 - "$work/master.mp4" "$work/web.mp4" <<'PYTHON'
+import json
+import subprocess
+import sys
+from pathlib import Path
+
+for name in sys.argv[1:]:
+    movie = Path(name)
+    info = subprocess.check_output(["ffprobe", "-v", "error", "-show_streams", "-of", "json", movie])
+    video, audio = json.loads(info)["streams"]
+    if (video["codec_name"], video["width"], video["height"], video["avg_frame_rate"],
+        int(video["nb_frames"]), video["pix_fmt"], video["color_space"]) != (
+        "h264", 3840, 2160, "24/1", 960, "yuv420p", "bt709"
+    ):
+        sys.exit(f"Invalid 4K video in {movie}")
+    if (audio["codec_name"], audio["channels"], int(audio["sample_rate"]), float(audio["duration"])) != (
+        "aac", 2, 48000, 40.0
+    ):
+        sys.exit(f"Invalid stereo mix in {movie}")
+    size = movie.stat().st_size
+    bitrate = int(video["bit_rate"])
+    print(f"{movie.name} · {size:,} bytes · {bitrate / 1e6:.2f} Mbit/s")
+    if movie.name == "web.mp4" and (size > 98_000_000 or bitrate > 19_300_000):
+        sys.exit("4K web copy exceeds its size or bitrate budget")
+PYTHON
+    # drive.sh requests a frame-by-frame check before replacing either
+    # deliverable. The standalone encoder only needs the standard library.
+    if [[ -n ${PERTH_VERIFY_PYTHON:-} ]]; then
+        mkdir -p film/verification
+        "$PERTH_VERIFY_PYTHON" life/verify.py "$root" "$work/master.mp4" \
+            --json film/verification/drive.json
+    fi
+    mv -f "$work/web.mp4" "$root-web.mp4"
+else
+    encode_movie -preset fast -crf 16 "$work/master.mp4"
+    count=$(ffprobe -v error -select_streams v:0 -show_entries stream=nb_frames -of csv=p=0 "$work/master.mp4")
+    if [[ $count != "$frames" ]]; then
+        echo "Incomplete movie. Expected $frames frames, encoded $count." >&2
+        exit 1
+    fi
 fi
-mv -f "$tmp" "film/Perth - $title.mp4"
+mv -f "$work/master.mp4" "film/Perth - $title.mp4"

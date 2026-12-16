@@ -360,8 +360,11 @@ static void cinemaFrame(Ride &ride, Engine &engine, int frame, int fps, const st
     if (riverside) {
         float seconds = frame / float(fps);
         auto glance = [&](float at, float span) { return smooth(1.f - fabsf(seconds - at) / span); };
-        ride.look = -9.f * glance(6, 5) + 8.f * glance(16, 7) - 5.f * glance(27, 5) + 4.f * glance(37, 6);
-        ride.tilt = 3.4f * glance(16, 7) + 1.7f * glance(37, 6);
+        // Follow the crossover on the left as the driver passes it, then
+        // settle back on the road as it appears in the rear-view mirror.
+        float passing = glance(15.5f, 5.5f);
+        ride.look = -6.f * glance(6, 5) - 16.f * passing - 5.f * glance(27, 5) + 4.f * glance(37, 6);
+        ride.tilt = -1.8f * glance(5.5f, 4.5f) - 1.4f * passing + 1.7f * glance(37, 6);
         throttle = steer = 0;
     }
     // Four poses through a 180-degree shutter. Sum in linear HDR before
@@ -380,13 +383,13 @@ static void cinemaFrame(Ride &ride, Engine &engine, int frame, int fps, const st
     throttle = ride.gas;
     if (!preview) {
         engine.develop(cmd, engine.out);
-        ride.saveFrame(engine, cmd, file);
+        ride.saveFrame(engine, cmd, file, false);
     } else if (frame % fps == 0)
         ride.capture(engine, file, 1);
 }
 static void demo(Ride &ride, Engine &engine, const string &mode) {
     constexpr int fps = 24, samples = 48000 / fps;
-    bool riverside = mode == "riverside" || mode == "survey";
+    bool riverside = mode == "riverside" || mode == "riverside4k" || mode == "survey";
     bool cinema = riverside || mode == "cinema" || mode == "scout";
     bool preview = mode == "story" || mode == "scout" || mode == "survey";
     if (riverside)
@@ -749,9 +752,11 @@ static void motorViewer(string mode) {
             Engine engine(1920, 1080, true, true, &ride.world);
             motor::foreshoreMovie(ride, engine, mode == "junction");
         } else if (mode == "demo" || mode == "story" || mode == "cinema" || mode == "scout" || mode == "riverside" ||
-            mode == "survey") {
+                   mode == "riverside4k" || mode == "survey") {
             bool preview = mode == "story" || mode == "scout" || mode == "survey";
-            Engine engine(preview ? 1280 : 1920, preview ? 720 : 1080, true, true, &ride.world);
+            bool uhd = mode == "riverside4k";
+            int height = uhd ? 2160 : preview ? 720 : 1080;
+            Engine engine(height * 16 / 9, height, !uhd, true, &ride.world);
             motor::demo(ride, engine, mode);
         } else if (mode == "proof") {
             Engine engine(1280, 720, true, true, &ride.world);

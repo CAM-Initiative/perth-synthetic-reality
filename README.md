@@ -7,23 +7,25 @@
   <a href="#windows-and-web">Windows and web</a>
 </p>
 
-| [Fly over Perth](https://github.com/elcronos/perth-synthetic-reality/releases/download/v1.0.0/perth-reveal-4k.mp4) | [Drive through Perth](https://elcronos.github.io/perth-synthetic-reality/films/foreshore-cruise/) |
+| [Fly over Perth](https://github.com/elcronos/perth-synthetic-reality/releases/download/v1.0.0/perth-reveal-4k.mp4) | [Drive through Perth](https://elcronos.github.io/perth-synthetic-reality/films/riverside-drive/) |
 | --- | --- |
-| [![The Perth skyline beyond the arches of Elizabeth Quay Bridge](docs/images/swan.jpg)](https://github.com/elcronos/perth-synthetic-reality/releases/download/v1.0.0/perth-reveal-4k.mp4) | [![Driver’s view of a sedan and a crossover beside the river](docs/images/riverside-fleet.jpg)](https://elcronos.github.io/perth-synthetic-reality/films/foreshore-cruise/) |
+| [![The Perth skyline beyond the arches of Elizabeth Quay Bridge](docs/images/swan.jpg)](https://github.com/elcronos/perth-synthetic-reality/releases/download/v1.0.0/perth-reveal-4k.mp4) | [![Passing a blue crossover on Riverside Drive at sunset](docs/images/riverside-drive.jpg)](https://elcronos.github.io/perth-synthetic-reality/films/riverside-drive/) |
 | Pause the flight, detach the camera and orbit a frozen moment at Elizabeth Quay. | Drive the mapped streets or follow a guided 4.85 km route from Plain Street to Mounts Bay Road. |
 
-*Native Metal renders. Traffic is staged in the right-hand still to show the latest car models. Map data © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright) · [Data and film credits](CREDITS.md)*
+*Native Metal renders. The right-hand still is from Riverside Drive at 0:14. Map data © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright) · [Data and film credits](CREDITS.md)*
 
 ## Films
 
 | Film | Duration | Playback |
 | --- | ---: | --- |
+| **[Riverside Drive](https://elcronos.github.io/perth-synthetic-reality/films/riverside-drive/)** · Overtake a blue crossover at sunset and watch it recede in the rear-view mirror | 0:40 | [4K MP4](https://elcronos.github.io/perth-synthetic-reality/films/riverside-drive.mp4) |
 | **[Barrack Street](https://elcronos.github.io/perth-synthetic-reality/films/barrack-street/)** · Watch the car stop at the lights and turn past the Ritz-Carlton | 0:24 | [1080p MP4](https://elcronos.github.io/perth-synthetic-reality/films/barrack-street.mp4) |
 | **[Foreshore Cruise](https://elcronos.github.io/perth-synthetic-reality/films/foreshore-cruise/)** · Seven chapters from Plain Street to the Old Swan Brewery and beyond | 6:20 | [720p MP4](https://elcronos.github.io/perth-synthetic-reality/films/foreshore-cruise.mp4) |
-| **[Riverside Drive](https://elcronos.github.io/perth-synthetic-reality/films/riverside-drive/)** · The original sunset approach to Barrack Square | 0:40 | [1080p MP4](https://elcronos.github.io/perth-synthetic-reality/films/riverside-drive.mp4) |
 | **The Reveal** · Aerial flight, time freeze and free camera | 1:00 | [4K download](https://github.com/elcronos/perth-synthetic-reality/releases/download/v1.0.0/perth-reveal-4k.mp4) |
 
-The two longer driving films show earlier versions of the scene. The current simulation takes about **6:29** to complete the cruise, including a wait at the Riverside Drive lights. [How to render each film](docs/RENDER.md#foreshore-cruise)
+**Foreshore Cruise** was recorded before timed traffic lights were added. The current simulation completes the route in about **6:29**, including a wait on Riverside Drive.
+
+[Render Riverside Drive in 4K](docs/RENDER.md#drive-into-perth-at-sunset) · [Record the full cruise](docs/RENDER.md#foreshore-cruise)
 
 ## Run it yourself
 

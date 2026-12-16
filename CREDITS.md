@@ -36,7 +36,9 @@ Terrain produced using Copernicus WorldDEM-30 © DLR e.V. 2010-2014 and © Airbu
 
 Lighting from *Industrial Sunset (Pure Sky)* by Sergej Majboroda and Jarod Guest, Poly Haven, CC0. [Asset page](https://polyhaven.com/a/industrial_sunset_puresky) · [CC0 terms](https://polyhaven.com/license)
 
-The Riverside Drive cut also uses an AI-generated transparent [cockpit foreground](src/drive-interior.png) made with OpenAI image generation for this shot. The signs use Helvetica Neue from macOS at render time. The vehicle models and stereo cabin sound are procedural.
+The [4K Riverside Drive film](https://elcronos.github.io/perth-synthetic-reality/films/riverside-drive/) uses the native simulator’s [3D cabin](src/motor_interior.hpp), live mirrors, [vehicle models](src/drive_cars.hpp) and [synthesised stereo sound](src/motor_sound.hpp). The signs use Helvetica Neue from macOS at render time.
+
+The legacy `--drive` renderer uses a transparent [cockpit foreground](src/drive-interior.png) created with OpenAI image generation for the original film.
 
 The video files contain these credits in their metadata. Use the credits above in the description or alongside any shared film or still, since platforms can strip metadata. Supply the corresponding adapted geographic data under ODbL for public distribution. The packaged source and data provide the inputs and procedures for rebuilding them.
 

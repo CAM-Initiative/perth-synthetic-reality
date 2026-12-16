@@ -123,7 +123,7 @@ struct Engine {
     static constexpr size_t batchVertices = 3 * 512;
     vector<Bounds> cityBatches;
     int treeBegin = 0;
-    static constexpr int mirrorWidth = 400, mirrorHeight = 192;
+    const int mirrorWidth, mirrorHeight;
     id<MTLDevice> dev;
     id<MTLCommandQueue> queue;
     id<MTLLibrary> library;
@@ -526,7 +526,8 @@ struct Engine {
         globals.viewport = {float(w), float(h), 0, 0};
     }
     Engine(int w, int h, bool preview = false, bool car = false, motor::World *live = nullptr)
-        : width(w), height(h), shadowSize(preview ? 4096 : 8192), fast(preview), driving(car), world(live) {
+        : width(w), height(h), shadowSize(preview ? 4096 : 8192), fast(preview), driving(car), world(live),
+          mirrorWidth(w >= 3840 ? 800 : 400), mirrorHeight(w >= 3840 ? 384 : 192) {
         dev = MTLCreateSystemDefaultDevice();
         if (!dev || !dev.supportsRaytracing)
             fail("A ray tracing capable Metal device is required");
@@ -756,10 +757,10 @@ int main(int argc, char **argv) {
                 string mode = argc > 2 ? argv[2] : "";
                 if (argc > 3 || !(mode.empty() || mode == "test" ||
                     (!packaged && (mode == "proof" || mode == "demo" || mode == "story" ||
-                     mode == "cinema" || mode == "scout" || mode == "riverside" ||
+                     mode == "cinema" || mode == "scout" || mode == "riverside" || mode == "riverside4k" ||
                      mode == "survey" || mode == "foreshore" || mode == "junction"))))
                     fail("Use perth drive [test | proof | demo | story | cinema | scout | riverside | "
-                         "survey | foreshore | junction]");
+                         "riverside4k | survey | foreshore | junction]");
                 motorViewer(mode);
                 return 0;
             }
@@ -775,7 +776,7 @@ int main(int argc, char **argv) {
                    "perth test             Check both native viewers\n";
             out << "perth WIDTH HEIGHT SAMPLES FIRST LAST DIRECTORY [STEP] [--still | --portrait | --civic "
                     "| --drive]\nperth drive [proof | demo | story | cinema | scout | "
-                    "riverside | survey | foreshore | junction]\n";
+                    "riverside | riverside4k | survey | foreshore | junction]\n";
             return help ? 0 : 2;
         }
         auto integer = [](const char *s) {
