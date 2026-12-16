@@ -18,10 +18,12 @@
 
 | Film | Duration | Playback |
 | --- | ---: | --- |
-| **[Riverside Drive](https://elcronos.github.io/perth-synthetic-reality/films/riverside-drive/)** · Overtake a blue crossover at sunset and watch it recede in the rear-view mirror | 0:40 | [4K MP4](https://elcronos.github.io/perth-synthetic-reality/films/riverside-drive.mp4) |
+| **[Riverside Drive](https://elcronos.github.io/perth-synthetic-reality/films/riverside-drive/)** · Overtake a blue crossover at sunset and watch it recede in the rear-view mirror | 0:40 | [Stream 4K](https://elcronos.github.io/perth-synthetic-reality/films/riverside-drive.mp4) |
 | **[Barrack Street](https://elcronos.github.io/perth-synthetic-reality/films/barrack-street/)** · Watch the car stop at the lights and turn past the Ritz-Carlton | 0:24 | [1080p MP4](https://elcronos.github.io/perth-synthetic-reality/films/barrack-street.mp4) |
 | **[Foreshore Cruise](https://elcronos.github.io/perth-synthetic-reality/films/foreshore-cruise/)** · Seven chapters from Plain Street to the Old Swan Brewery and beyond | 6:20 | [720p MP4](https://elcronos.github.io/perth-synthetic-reality/films/foreshore-cruise.mp4) |
 | **The Reveal** · Aerial flight, time freeze and free camera | 1:00 | [4K download](https://github.com/elcronos/perth-synthetic-reality/releases/download/v1.0.0/perth-reveal-4k.mp4) |
+
+Download **Riverside Drive** as the [4K master (626 MB)](https://github.com/elcronos/perth-synthetic-reality/releases/download/riverside-drive-4k/perth-riverside-drive-4k.mp4) or the [1080p copy (70 MB)](https://github.com/elcronos/perth-synthetic-reality/releases/download/riverside-drive-4k/perth-riverside-drive-1080p.mp4). [Checksums and credits](https://github.com/elcronos/perth-synthetic-reality/releases/tag/riverside-drive-4k)
 
 **Foreshore Cruise** was recorded before timed traffic lights were added. The current simulation completes the route in about **6:29**, including a wait on Riverside Drive.
 
