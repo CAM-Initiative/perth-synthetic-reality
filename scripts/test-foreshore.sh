@@ -11,10 +11,10 @@ else
     compiler=$(xcrun --sdk macosx --find clang++)
     sdk=$(xcrun --sdk macosx --show-sdk-path)
 fi
-for name in motor_world barrack_square foreshore waterfront cabin; do
+for name in motor_world barrack_square foreshore waterfront cabin road_signals vehicles; do
     flags=(-ffast-math)
     # Mesh validators must detect NaNs, even in optimised builds.
-    if [[ $name == waterfront || $name == cabin ]]; then flags=(-fno-fast-math); fi
+    if [[ $name == waterfront || $name == cabin || $name == road_signals || $name == vehicles ]]; then flags=(-fno-fast-math); fi
     "$compiler" -std=c++20 -O3 -fobjc-arc -isysroot "$sdk" "${flags[@]}" \
         "tests/$name.mm" -framework Foundation -framework AppKit -lz -o "build/test_$name"
     "build/test_$name"

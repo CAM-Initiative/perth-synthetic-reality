@@ -42,6 +42,7 @@ void drawBlocks(id<MTLRenderCommandEncoder> enc, bool light) {
 }
 void prepareDrive(bool cockpit, float brake, float pitch) {
     const auto &player = world->player;
+    globals.signals = world->signals.heads();
     globals.driveInfo = {2, 0, float(cockpit), 0};
     float roadWheel = player.wheel;
     globals.controls = {roadWheel, player.speed, pitch, brake};
@@ -59,32 +60,54 @@ void prepareDrive(bool cockpit, float brake, float pitch) {
     std::copy_n(palmBases.begin(), roots, globals.roots);
     globals.instruments.w = float(roots);
     vector<vector<F4>> batches(fleet.size()), distant(fleet.size());
+    struct Contact {
+        F4 pose;
+        float distance2;
+        bool running;
+    };
+    vector<Contact> contacts;
     auto place = [&](const motor::Car &car, int id, bool parked = false) {
         float dx = car.x - player.x, dz = car.z - player.z;
-        if (dx * dx + dz * dz > (parked ? 145 * 145 : 275 * 275))
+        float distance2 = dx * dx + dz * dz;
+        if (distance2 > (parked ? 145 * 145 : 275 * 275))
             return;
-        auto &data = parked && dx * dx + dz * dz > 38 * 38 ? distant[id] : batches[id];
+        auto &data = parked && distance2 > 38 * 38 ? distant[id] : batches[id];
         float a = car.yaw;
         float h = world->carHeight(car, car.x, car.z);
         float roadPitch = atanf((world->carHeight(car, car.x + sin(a) * 1.42f, car.z - cos(a) * 1.42f) -
                                  world->carHeight(car, car.x - sin(a) * 1.42f, car.z + cos(a) * 1.42f)) /
                                 2.84f);
-        data.push_back(F4{car.x, h, car.z, parked ? -3.f : (id == 0 ? -2.f : -1.f)});
+        // Negative instance tags distinguish the parked, player and traffic
+        // lamps without duplicating a mesh for the brake-light state.
+        float tag = parked ? -3.f : id == 0 ? -2.f : car.braking ? -1.25f : -1.f;
+        data.push_back(F4{car.x, h, car.z, tag});
         data.push_back(F4{a, car.travel, id == 0 ? roadWheel : 0.f, id == 0 ? pitch : roadPitch});
-        if (dx * dx + dz * dz < (parked ? 36 * 36 : 90 * 90) && globals.driveInfo.y < 24) {
-            globals.cars[int(globals.driveInfo.y++)] = {car.x, car.z, cos(a), sin(a)};
-        }
+        if (distance2 < (parked ? 36 * 36 : 90 * 90) &&
+            (car.onDeck == player.onDeck || fabsf(h - globals.driver.y) < 2.5f))
+            contacts.push_back({{car.x, car.z, cos(a), sin(a)}, distance2, !parked});
     };
     place(player, 0);
-    int index = 0;
-    for (const auto &car : world->traffic)
-        place(car, 1 + (index++ * 3) % (fleet.size() - 1));
-    // Parked cars cast contact shadows, with no running lights.
-    globals.instruments.z = globals.driveInfo.y;
+    for (size_t i = 0; i < world->traffic.size(); ++i) {
+        const auto &car = world->traffic[i];
+        if (car.edge >= 0)
+            place(car, drive::trafficFinish(i));
+    }
+    size_t index = world->traffic.size();
     for (const auto &car : world->parked)
-        place(car, 1 + (index++ * 3) % (fleet.size() - 1), true);
+        place(car, drive::trafficFinish(index++), true);
     for (const auto &car : world->kerbside)
-        place(car, 1 + (index++ * 3) % (fleet.size() - 1), true);
+        place(car, drive::trafficFinish(index++), true);
+    // Prioritise the nearest tyres, even on crowded streets. Running lights
+    // occupy the first block of slots, parked cars only darken the pavement.
+    size_t used = min(contacts.size(), std::size(globals.cars));
+    auto end = contacts.begin() + used;
+    std::partial_sort(contacts.begin(), end, contacts.end(),
+                      [](const Contact &a, const Contact &b) { return a.distance2 < b.distance2; });
+    auto parked = std::partition(contacts.begin(), end, [](const Contact &c) { return c.running; });
+    globals.driveInfo.y = float(used);
+    globals.instruments.z = float(parked - contacts.begin());
+    for (size_t i = 0; i < used; ++i)
+        globals.cars[i] = contacts[i].pose;
     auto upload = [&](Mesh &m, const vector<F4> &instances) {
         m.copies = int(instances.size() / 2);
         if (m.copies)

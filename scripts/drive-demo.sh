@@ -3,7 +3,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 usage() {
-    echo 'Usage: ./scripts/drive-demo.sh [demo|cinema|riverside|foreshore] [--encode-only]' >&2
+    echo 'Usage: ./scripts/drive-demo.sh [demo|cinema|riverside|foreshore|junction] [--encode-only]' >&2
     exit 2
 }
 case ${1:-demo} in
@@ -11,6 +11,7 @@ case ${1:-demo} in
     cinema) mode=cinema; title='City at Dusk' ;;
     riverside) mode=riverside; title='Riverside Corridor' ;;
     foreshore) mode=foreshore; title='Foreshore Cruise' ;;
+    junction) mode=junction; title='Barrack Street' ;;
     *) usage ;;
 esac
 if (( $# < 2 )); then
@@ -28,7 +29,7 @@ end=960
 chapters=(-map_chapters -1)
 video='scale=in_range=full:out_range=tv:in_color_matrix=bt601:out_color_matrix=bt709,format=yuv420p'
 audio='afade=t=in:d=0.12,afade=t=out:st=39.6:d=0.4'
-if [[ $mode == foreshore ]]; then
+if [[ $mode == foreshore || $mode == junction ]]; then
     # The renderer closes the mix before publishing chapters in frame units.
     end=$(ffprobe -v error -f ffmetadata -show_entries chapter=end -of csv=p=0 "$root.ffmeta" | tail -1)
     chapters=(-f ffmetadata -i "$root.ffmeta" -map_chapters 2 -force_key_frames chapters)

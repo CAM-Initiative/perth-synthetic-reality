@@ -12,19 +12,20 @@ fi
 fail() { echo "$*" >&2; exit 1; }
 [[ -x build/perth ]] || fail 'Missing build/perth. Run ./build.sh first.'
 [[ -s data/geo.bin ]] || fail 'Install the scene with ./scripts/assets.sh scene.'
-identifier=com.github.elcronos.DrivePerth
-output='build/release/Drive Perth.app'
+identifier=com.github.elcronos.Perth
+output='build/release/Perth.app'
 mkdir -p build/release
-stage=$(mktemp -d build/release/.drive.XXXXXXXX)
+stage=$(mktemp -d build/release/.perth.XXXXXXXX)
 trap 'rm -rf "$stage"' EXIT
-app="$stage/Drive Perth.app"
+app="$stage/Perth.app"
 contents="$app/Contents"
-exe="$contents/MacOS/DrivePerth"
+exe="$contents/MacOS/Perth"
 libs="$contents/Frameworks"
 res="$contents/Resources"
 notices="$res/Licenses"
 plist="$contents/Info.plist"
-mkdir -p "$contents/MacOS" "$libs" "$notices" "$res"/{data,src,portable,geo,landmarks,references/materials}
+mkdir -p "$contents/MacOS" "$libs" "$notices" "$res"/{data,src,portable,geo,landmarks,references/materials,docs/images}
+cp -X docs/images/{swan,foreshore-cruise}.jpg "$res/docs/images/"
 cp -X build/perth "$exe"
 
 # Mirror the relative paths read by the native renderer and driving world.
@@ -41,7 +42,7 @@ cp -X references/{*.jpg,photos.json,ATTRIBUTION.md} "$res/references/"
 cp -X geo/{street.json.gz,street-cover.gz,perth-trees.json.gz,parking-bays.json,CDLA-Permissive-2.0.txt} "$res/geo/"
 cp -X LICENSE CREDITS.md "$res/"
 cat > "$notices/Third-party software.txt" <<'NOTICES'
-Drive Perth uses SDL and libjpeg-turbo supplied by Homebrew.
+Perth uses SDL and libjpeg-turbo supplied by Homebrew.
 This software is based in part on the work of the Independent JPEG Group.
 The accompanying files contain the library authors' notices and licences.
 See ../CREDITS.md and ../portable/credits.txt for map and scene credits.
@@ -95,9 +96,9 @@ cat > "$plist" <<PLIST
 <plist version="1.0">
 <dict>
     <key>CFBundleIdentifier</key><string>$identifier</string>
-    <key>CFBundleName</key><string>Drive Perth</string>
-    <key>CFBundleDisplayName</key><string>Drive Perth</string>
-    <key>CFBundleExecutable</key><string>DrivePerth</string>
+    <key>CFBundleName</key><string>Perth</string>
+    <key>CFBundleDisplayName</key><string>Perth</string>
+    <key>CFBundleExecutable</key><string>Perth</string>
     <key>CFBundlePackageType</key><string>APPL</string>
     <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
     <key>CFBundleVersion</key><string>1</string>

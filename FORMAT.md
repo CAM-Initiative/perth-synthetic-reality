@@ -43,7 +43,9 @@ The street mesh, vehicle templates and dashboard are generated at runtime. They 
 
 A cockpit vertex with `vx = -50` uses `vz` to select a fixed part, wheel, speedometer or tachometer. Wheel vertices on the car body store the hub height and axle Z in UV.
 
-The native fleet uses two float4 values per instance. The first holds X, ground height, Z and a role code (−1 traffic, −2 player, −3 parked). The second holds heading, signed odometer in metres, front-wheel angle and road pitch. Angles are radians, clockwise from north for heading.
+The timed traffic heads use material 42. The sign of the normal’s fourth component selects the approach. The absolute value encodes the lens (green, amber, red) in groups of three for Riverside Drive (1–3), Barrack Street (4–6) and The Esplanade (7–9). A shared four-component uniform supplies the three phases. The fourth channel is unused.
+
+The native fleet uses two float4 values per instance. The first holds X, ground height, Z and a role code (−1 traffic, −1.25 braking traffic, −2 player, −3 parked). The second holds heading, signed odometer in metres, front-wheel angle and road pitch. Angles are radians, clockwise from north for heading.
 
 Both driving modes read [the portable data](portable/README.md#drive-through-the-city). The decompressed `drive.gz` starts with a little-endian uint32 JSON byte count, then JSON metadata and roads, the collision bitset, little-endian uint16 height grid, road triangles and the browser face mask. The road field `w` gives the full paved width in metres. Calibrated runs also carry `travel` (the span occupied by through lanes in metres) and `lanes` (the original count). Both viewers use this distinction to keep parked space separate from traffic. Each road vertex has three float32 coordinates and four RGBA bytes. The native loader converts these to 64-byte vertices, keeping the detailed film geometry on Riverside Drive.
 

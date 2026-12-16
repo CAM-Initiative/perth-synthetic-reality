@@ -2,13 +2,28 @@
 
 **[Launch the live WebGL 2 demo](https://elcronos.github.io/perth-synthetic-reality/)** · [Explore the original 3D experiment](../README.md) · [Read the prompt](../docs/ORIGINAL-PROMPT.md)
 
-Orbit Elizabeth Quay, look west into the sunset or switch on the city lights. The viewer needs no API keys, external map service or Node packages.
+Orbit Elizabeth Quay, look west into the sunset or take a car across the city. This WebGL 2 edition runs on Windows, macOS and Linux. It includes five aerial viewpoints, a chase camera, moving traffic and a map. The [native Mac edition](../docs/RENDER.md#drive-the-city) adds the first-person cockpit, guided cruise and Metal film renderer.
 
 ## Single-file demo
 
-The [v1.0.1 download](https://github.com/elcronos/perth-synthetic-reality/releases/download/v1.0.1/perth-demo.html) contains the original orbit viewer. For **Drive**, use the new file built from this checkout (about 18 MiB). Double-click it in a recent desktop browser. The scene, map, shaders and credits are embedded. The [native Mac app](../docs/RENDER.md#drive-the-city) adds the cockpit and higher-detail cars.
+With Python 3.10 or later, build a standalone viewer using the checked-in scene and standard library. No compiler, package installation or map key is required. Run the commands from the repository root.
 
-To make your own copy with Python 3.10 or later, run `python3 portable/bundle.py` from the repository root. On Windows use `py portable/bundle.py`. Open `build/release/perth-demo.html` to check the result. For static hosting, name the generated file `index.html`. This repository publishes that file from the root of the [gh-pages branch](https://github.com/elcronos/perth-synthetic-reality/tree/gh-pages).
+**Windows PowerShell**
+
+```powershell
+py -3 portable\bundle.py
+Start-Process .\build\release\perth-demo.html
+```
+
+**macOS or Linux**
+
+```sh
+python3 portable/bundle.py
+```
+
+Open `build/release/perth-demo.html` in current Chrome or Edge with hardware acceleration enabled. The file contains the scene, map, shaders and credits in about 18 MiB and works offline. Press **C** to drive, **M** for the map and **Esc** to return to orbit. On Windows, use `python` in place of `py -3` if the Python launcher is unavailable.
+
+For static hosting, copy the generated file to `index.html`. The [v1.0.1 download](https://github.com/elcronos/perth-synthetic-reality/releases/download/v1.0.1/perth-demo.html) preserves the original orbit-only viewer.
 
 ## Run locally from source
 
@@ -47,9 +62,9 @@ If Python is installed as `python` use that command instead. A local HTTP server
 5. Press **G** while driving or viewing the map to open [Google Street View](https://developers.google.com/maps/documentation/urls/get-started#street-view-action) in a new tab. This sends the simulated car's position and heading to Google Maps only when you press **G**. The nearest available panorama may be on a different street. Street View needs internet access. The drive itself works offline.
 6. Press **Esc**, **Stop driving** or a viewpoint to go back to the orbit.
 
-The car physics ([drive.js](drive.js)), the map ([minimap.js](minimap.js)) and the road start ([roads.js](roads.js)) come from the mapz drive game. [collision.py](collision.py) makes `drive.gz` and `minimap.jpg` from `city.gz`, `ground.jpg`, `roads.json` and the checked-in [width lookup](../geo/road-widths.json). A cell is open water where the mesh has no terrain and no bridge deck. A cell is a building where a solid surface is more than 0.6 m above the road. The parked cars and the trees do not stop the car. The car casts no shadow, because the shadow maps are static.
+The car physics ([drive.js](drive.js)), the map ([minimap.js](minimap.js)) and the road start ([roads.js](roads.js)) come from the mapz drive game. [collision.py](collision.py) makes `drive.gz` and `minimap.jpg` from `city.gz`, `ground.jpg`, `roads.json` and the checked-in [width lookup](../geo/road-widths.json). A cell is open water where the mesh has no terrain and no bridge deck. A cell is a building where a solid surface is more than 0.6 m above the road. Parked cars and trees are decorative. A dark contact patch grounds each vehicle while the city shadow maps remain static.
 
-In drive mode 160 cars drive on the roads near the player. They keep to the left, follow the car ahead, brake for the player and go round it when it stops. The traffic ([traffic.js](traffic.js)) comes from the mapz drive game too. The portable export drops small triangles, so each stationary vehicle of the city mesh is only some fragments. [vehicles.py](vehicles.py) finds these fragments, and the drive mode hides them. A whole parked car ([car.js](car.js)) stands in the place of each vehicle that is not on a road. The orbit views do not change. At a tunnel mouth, where a road is cut, a car turns round.
+The [traffic model](traffic.js) simulates 160 nearby drivers. They keep left, follow the car ahead, brake for the player and go around a stopped car. [Vehicle detection](vehicles.py) identifies parked cars that lost detail when the city geometry was simplified. In drive mode the renderer replaces those fragments with full vehicles. Moving, parked and player cars share one [instanced mesh](car.js) with different roof profiles, body colours and tinted glass. The renderer skips cars outside the horizontal field of view and those blocking the chase camera.
 
 In drive mode the roads show asphalt, kerbs and lane lines. `roads.json` holds the road centre lines of the mapz Perth scene, which come from OpenStreetMap ways. It has no service roads and no pedestrian streets. [collision.py](collision.py) cuts a road where its centre line is blocked, for example at a tunnel. [road_mesh.py](road_mesh.py) makes the road layer 8 cm above the terrain, and the layer is a part of `drive.gz`. A [City of Perth kerb survey](../geo/README.md#road-widths-and-parking) improves the paved width on 194 runs. The others use the original mapz estimate. Traffic uses the original lane count and width in both editions. Changing `roads.json` requires regenerating the matching width lookup before rebuilding the mesh.
 

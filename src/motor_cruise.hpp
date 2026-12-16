@@ -175,6 +175,9 @@ struct Foreshore {
                 break;
             }
         }
+        float stop = Signals::gap(world.signals.heads(), p, f, car.speed);
+        if (stop < 90)
+            target = std::min(target, Signals::limit(stop));
         float aim = std::min(12.f, 3.55f + .50f * std::max(0.f, car.speed));
         int k = std::min(station + int(aim), end() - 1);
         Point delta = line[k] + (line[k + 1] - line[k]) * (aim - floorf(aim)) - p;
@@ -182,6 +185,10 @@ struct Foreshore {
         steer = atanf(2.7f * curvature) * (1 + car.speed / 10.f) / .55f;
         float accel = std::clamp((target - car.speed) * 1.55f, -5.5f, 2.65f) + .0033f * car.speed * car.speed;
         throttle = accel / (accel >= 0 ? 10.f : 14.f);
+        // At walking speed neutral lets rolling resistance bring the car
+        // to rest. Holding the reverse control would back it up.
+        if (target == 0 && car.speed < .5f)
+            throttle = 0;
         return true;
     }
 };

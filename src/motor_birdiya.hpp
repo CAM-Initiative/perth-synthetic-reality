@@ -450,16 +450,7 @@ inline void birdiya(std::vector<float> &mesh, const World &world, std::vector<F4
     auto warn = board(1094, 9.41f, 3.37f, .952f, chalk);
     warn.inscription(@"SPEED CAMERAS", 0, 2.186f, .20f, 2.62f, .234f, ink);
     warn.inscription(@"USED IN THIS AREA", 0, 1.818f, .20f, 2.96f, .226f, ink);
-    auto limit = frame(1268, 6.29f);
-    limit.shaft(0, -.3f, 0, 2.8f, .048f, .041f, silver, 7, 9);
-    limit.box(0, 1.7f, .113f, .965f, 1.12f, .052f, chalk);
-    auto circle = [&](int i, float r) {
-        return limit.at(r * cos(i * 15 * rad), 2.26f + r * sin(i * 15 * rad), .121f);
-    };
-    for (int i = 0; i < 24; ++i)
-        limit.quad(circle(i, .359f), circle(i, .443f), circle(i + 1, .443f), circle(i + 1, .359f),
-                   limit.front, V{.81f, .117f, .07f});
-    limit.inscription(@"60", 0, 2.247f, .14f, .537f, .329f, ink);
+    speedSign(frame(1268, 6.29f), @"60");
 
     // Westbound single arms turn into double arms near the underpass.
     for (float s = 48; s < 2530; s += 38) {
@@ -513,18 +504,7 @@ inline void birdiya(std::vector<float> &mesh, const World &world, std::vector<F4
         auto signal = frame(s, -4.46f);
         if (!clear(signal.origin, .56f))
             continue;
-        signal.shaft(0, -.19f, 0, 4.f, .087f, .06f, yellow, 8);
-        signal.box(0, 2.92f, .079f, .73f, 1.37f, .164f, chalk);
-        signal.panel(0, 2.96f, .099f, .65f, 1.29f, ink);
-        for (int j = 0; j < 3; ++j) {
-            V centre = signal.at(0, 3.19f + .4f * j, .134f);
-            V bulb = j == 0 ? V{.12f, .65f, .295f} : j == 1 ? V{.392f, .286f, .123f} : V{.312f, .119f, .09f};
-            auto rim = [&](int k) {
-                return centre + .143f * (signal.right * cos(k * 30.f * rad) + up * sin(k * 30.f * rad));
-            };
-            for (int k = 0; k < 12; ++k)
-                signal.quad(centre, rim(k), rim(k + 1), centre, signal.front, bulb, 9);
-        }
+        furniture(mesh, 1, signal.origin, signal.front);
     }
     // The dark teal vertical pennant at the Brewery entrance (05:28).
     auto pennant = frame(1668, 4.86f);

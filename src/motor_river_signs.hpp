@@ -2,35 +2,39 @@
 #include "motor_heritage.hpp"
 
 namespace motor {
-// The westbound signal heads and poles are already in drive::furniture.
-// Add the pale-edged target boards, hoods and no-left-turn plates visible
-// at 2:05, only at the lights beyond the Barrack Square turn.
-inline void barrackSignal(Masonry pole) {
-    V ink{.055f, .06f, .059f}, white{.94f, .935f, .91f}, red{.79f, .065f, .067f};
-    pole.origin.y = drive::surface + .15f;
-    pole.box(0, 2.96f, .089f, .77f, 1.39f, .084f, white);
-    pole.panel(0, 2.99f, .095f, .71f, 1.33f, ink);
-    for (float y : {3.29f, 3.655f, 4.02f}) {
-        auto rim = [&](int i) {
-            float t = i * 22.5f * rad;
-            return pole.at(.174f * sin(t), y + .174f * cos(t), .31f);
-        };
-        V hood = pole.front * .214f;
-        for (int i = -4; i < 4; ++i)
-            pole.quad(rim(i), rim(i + 1), rim(i + 1) + hood, rim(i) + hood, pole.up, ink);
+inline void regulatoryDisc(Masonry m, float height, float radius) {
+    drive::regulatoryDisc(radius, [&](V a, V b, V c, V d, V color, V n) {
+        auto point = [&](V p) { return m.at(p.x, height + p.y, .10f + p.z); };
+        V facing = m.right * n.x + m.up * n.y + m.front * n.z;
+        m.quad(point(a), point(b), point(c), point(d), facing, color, n.z > 0 ? 12 : 9);
+    });
+}
+
+inline void speedSign(Masonry m, NSString *number, bool area = false) {
+    constexpr V ink{.058f, .058f, .055f}, yellow{.96f, .62f, .055f};
+    m.shaft(0, -.25f, 0, 3.f, .045f, .039f, yellow, 10);
+    regulatoryDisc(m, 2.55f, .40f);
+    m.inscription(number, 0, 2.55f, .108f, .464f, .278f, ink);
+    if (area) {
+        // Supplementary information belongs on a separate blade.
+        m.box(0, 1.84f, .10f, .67f, .25f, .034f, {.937f, .944f, .916f}, 12);
+        m.inscription(@"AREA", 0, 1.965f, .108f, .498f, .144f, ink);
     }
-    pole.box(0, 2.19f, .12f, .57f, .57f, .046f, white);
-    pole.panel(.064f, 2.284f, .125f, .057f, .23f, ink);
-    pole.panel(-.005f, 2.496f, .125f, .195f, .058f, ink);
-    V a = pole.at(-.082f, 2.429f, .125f);
-    pole.quad(a, pole.at(-.197f, 2.525f, .125f), pole.at(-.082f, 2.62f, .125f), a, pole.front, ink);
-    auto ring = [&](int i, float r) {
-        float t = i * 15.f * rad;
-        return pole.at(r * sin(t), 2.475f + r * cos(t), .13f);
-    };
-    for (int i = 0; i < 24; ++i)
-        pole.quad(ring(i, .211f), ring(i, .267f), ring(i + 1, .267f), ring(i + 1, .211f), pole.front, red);
-    pole.quad(ring(-3, .236f), ring(-4, .236f), ring(9, .236f), ring(8, .236f), pole.front, red);
+}
+
+// The pair of westbound heads is in drive::furniture. Hang a circular
+// no-left-turn sign below each head beyond the Barrack Square entrance.
+inline void noLeftTurn(Masonry pole) {
+    V ink{.055f, .06f, .059f}, red{.863f, .065f, .048f};
+    pole.origin.y = drive::surface + .15f;
+    regulatoryDisc(pole, 2.37f, .287f);
+    pole.panel(.064f, 2.219f, .106f, .052f, .196f, ink);
+    pole.panel(0, 2.364f, .106f, .175f, .052f, ink);
+    V a = pole.at(-.064f, 2.306f, .106f);
+    pole.quad(a, pole.at(-.165f, 2.39f, .106f), pole.at(-.064f, 2.474f, .106f), a, pole.front, ink);
+    V centre = pole.at(0, 2.37f, .111f);
+    V d = .166f * (pole.right - pole.up), w = .019f * (pole.right + pole.up);
+    pole.quad(centre - d - w, centre + d - w, centre + d + w, centre - d + w, pole.front, red);
 }
 
 // The banners hang from single cantilever lamps. Keep the purple textile
@@ -193,56 +197,18 @@ inline void barrackTurn(std::vector<float> &mesh, const World &world, Masonry st
     end(4.5f, -1, 1.03f, .142f, -4.15f);
     end(79.5f, 1, .28f, .114f, -3.30f);
 
-    // At the hotel one signal faces the turn, the other the far side of
-    // the crossing. White-rimmed black heads have individual sun hoods.
-    const V amber{.99f, .689f, .071f}, ink{.041f, .044f, .043f}, white{.91f, .908f, .883f};
-    auto signal = [&](V base, V direction, bool arrow, bool tall = false) {
-        Masonry face{mesh, base, direction};
-        face.shaft(0, -.14f, 0, tall ? 4.85f : 3.98f, .069f, .054f, tall ? white : amber, 12);
-        face.shaft(0, 0, 0, .41f, .09f, .07f, stone, 12, 9);
-        face.box(0, 2.88f, .208f, .73f, 1.135f, .288f, ink);
-        face.box(0, 2.84f, .225f, .813f, 1.215f, .03f, white);
-        face.panel(0, 2.875f, .232f, .756f, 1.145f, ink);
-        for (int i = 0; i < 3; ++i) {
-            float y = 3.08f + .366f * i;
-            auto rim = [&](int j, float r, float z) {
-                return face.at(sinf(j * 22.5f * rad) * r, y + cosf(j * 22.5f * rad) * r, z);
-            };
-            V centre = face.at(0, y, .236f);
-            V color = i == 2 ? V{.356f, .061f, .058f} : i ? V{.336f, .211f, .042f} : V{.051f, .146f, .132f};
-            for (int j = -4; j < 12; ++j) {
-                bool red = !arrow && i == 2;
-                size_t lens = mesh.size();
-                face.quad(centre, rim(j, .141f, .236f), rim(j + 1, .141f, .236f), centre, face.front,
-                          red ? V{.97f, .042f, .019f} : color, red ? 14 : 0);
-                if (red)
-                    for (size_t k = lens; k < mesh.size(); k += 16)
-                        mesh[k + 7] = 5.4f;
-                if (j < 4)
-                    face.quad(rim(j, .163f, .235f), rim(j + 1, .163f, .235f), rim(j + 1, .163f, .422f),
-                              rim(j, .163f, .422f), face.up, ink);
-            }
-        }
-        if (arrow) {
-            V green{.053f, .943f, .586f};
-            auto start = mesh.size();
-            face.panel(-.028f, 3.055f, .241f, .211f, .05f, green, 14);
-            for (float side : {-1.f, 1.f}) {
-                V a = face.at(.128f, 3.08f, .241f), b = face.at(.011f, 3.08f + .109f * side, .241f);
-                face.quad(a, b, b - .066f * face.right, a - .066f * face.right, face.front, green, 14);
-            }
-            for (size_t j = start; j < mesh.size(); j += 16)
-                mesh[j + 7] = 7.6f;
-        }
-    };
+    // The hotel repeaters look back along Riverside Drive. Both must
+    // follow the westbound stop line, including the right-turn arrow.
+    // The divider head faces southbound traffic coming down Barrack St.
+    furniture(mesh, 1, at(5.f, -4.16f, .14f), V{forward.x, 0, forward.y}, SignalFace::Southbound);
+    furniture(mesh, 1, at(6.f, 4.16f, .15f), V{-side.x, 0, -side.y}, SignalFace::Barrack, true);
+    furniture(mesh, 1, at(-.8f, 6.04f, .05f), -stop.up, SignalFace::Barrack);
     V facing{-forward.x, 0, -forward.y};
-    signal(at(5.f, -4.16f, .14f), facing, true);
-    signal(at(6.f, 4.16f, .15f), V{-side.x, 0, -side.y}, false);
-    signal(at(-.8f, 6.04f, .05f), -stop.up, false, true);
     for (float s : {9.f, 42.f, 72.f})
         quayLamp({mesh, at(s, 4.19f, .15f), facing}, 1, lights, s < 10);
 
     // A pair of kerb inlets and a metal access cover at 2:12–2:14.
+    const V ink{.041f, .044f, .043f};
     for (float s : {26.f, 28.15f, 51.f, 67.f}) {
         Masonry grate{mesh, at(s, 3.144f, .009f), stop.front, -facing};
         grate.panel(0, -.48f, 0, .571f, .96f, {.401f, .379f, .349f}, 16);
@@ -387,8 +353,8 @@ inline void riversideSigns(std::vector<float> &mesh, const World &world, std::ve
                    white);
 
     signalWarning(frame(414, -4.65f, .08f), @"BARRACK ST");
-    barrackSignal(frame(345, -4.95f));
-    barrackSignal(frame(341, 4.5f));
+    noLeftTurn(frame(345, -4.95f));
+    noLeftTurn(frame(341, 4.5f));
     // Low reflective island marker beyond the crossing. The white back
     // and yellow upright are visible from the westbound approach.
     auto marker = frame(336.6f, -4.95f, -1.53f);
@@ -408,20 +374,8 @@ inline void riversideSigns(std::vector<float> &mesh, const World &world, std::ve
         cabinet.panel(0, .972f + .039f * i, .323f, .55f, .02f, ink);
     // The pair of 40 AREA signs flank the approach to the first parked
     // car at 1:49. The verge post is set back from the widening apron.
-    for (float d : {-4.63f, riversideKerb(520) + .72f}) {
-        auto limit = frame(520, d, d > 0 ? -.11f : .08f);
-        limit.shaft(0, -.21f, 0, 3.01f, .041f, .036f, amber);
-        limit.box(0, 1.94f, .075f, .64f, .96f, .047f, white, 12);
-        auto edge = [&](int i, float r) {
-            float a = i * 15.f * rad;
-            return limit.at(r * cos(a), 2.568f + r * sin(a), .081f);
-        };
-        for (int i = 0; i < 24; ++i)
-            limit.quad(edge(i, .238f), edge(i, .297f), edge(i + 1, .297f), edge(i + 1, .238f), limit.front,
-                       {.77f, .066f, .061f});
-        limit.inscription(@"40", 0, 2.568f, .082f, .372f, .245f, ink);
-        limit.inscription(@"AREA", 0, 2.108f, .082f, .498f, .144f, ink);
-    }
+    for (float d : {-4.63f, riversideKerb(520) + .72f})
+        speedSign(frame(520, d, d > 0 ? -.11f : .08f), @"40", true);
     // Silver ticket machine, recessed screen, return slot and blue locator.
     V blue{.084f, .245f, .51f};
     auto meter = frame(508, riversideKerb(508) + .75f, -.32f);

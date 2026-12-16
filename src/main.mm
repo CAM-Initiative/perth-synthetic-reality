@@ -33,6 +33,7 @@ struct Uniforms {
     F4 wake[64];
     F4 driveInfo, cars[24];
     F4 driver, controls, instruments, lamps[12], roots[24];
+    F4 signals;
     static_assert(drive::count <= 24);
 };
 struct Mesh {
@@ -378,13 +379,9 @@ struct Engine {
                 return {buf, one, int(data.size() / 16), 1};
             };
             trim = upload(motor::interior());
-            const V paints[] = {{.58f, .10f, .055f}, {.14f, .23f, .34f}, {.82f, .85f, .87f},
-                                {.18f, .19f, .20f},  {.59f, .61f, .62f}, {.78f, .72f, .6f},
-                                {.72f, .09f, .06f},  {.88f, .87f, .86f}};
-            int i = 0;
-            for (auto col : paints) {
+            for (const auto &finish : drive::fleet) {
                 vector<float> car;
-                driveCar(car, 0, drive::surface, 0, 0, col, i++ % 2);
+                driveCar(car, 0, drive::surface, 0, 0, finish.paint, finish.model);
                 fleet.push_back(upload(car));
                 parkedFleet.push_back(upload(parkedCarMesh(car)));
             }
@@ -724,42 +721,62 @@ static void saveJpeg(string path, int w, int h, vector<unsigned char> pixels) {
     tjFree(data);
     tjDestroy(compressor);
 }
+std::string choosePerthMode(int testChoice = 0);
 static void viewer(bool test);
 static void motorViewer(string mode);
 int main(int argc, char **argv) {
     @autoreleasepool {
-        // Finder launches an app with an arbitrary working directory. Resolve
-        // only this bundle's sealed resources. CLI renders still use the repo.
         NSBundle *bundle = NSBundle.mainBundle;
-        bool packaged = [bundle.bundleIdentifier isEqualToString:@"com.github.elcronos.DrivePerth"];
-        if (packaged || (argc > 1 && string(argv[1]) == "drive")) {
-            try {
-                if (packaged) {
-                    fs::current_path(bundle.resourcePath.fileSystemRepresentation);
-                    motorViewer(argc > 1 && string(argv[1]) == "test" ? "test" : "");
-                } else {
-                    string mode = argc > 2 ? argv[2] : "";
-                    if (argc > 3 || !(mode.empty() || mode == "test" || mode == "proof" || mode == "demo" ||
-                                      mode == "story" || mode == "cinema" || mode == "scout" ||
-                                      mode == "riverside" || mode == "survey" || mode == "foreshore"))
-                        fail("Use perth drive [test | proof | demo | story | cinema | scout | riverside | "
-                             "survey | foreshore]");
-                    motorViewer(mode);
-                }
-            } catch (const std::exception &e) {
-                fail(e.what());
+        bool packaged = [bundle.bundleIdentifier isEqualToString:@"com.github.elcronos.Perth"];
+        try {
+            if (packaged)
+                fs::current_path(bundle.resourcePath.fileSystemRepresentation);
+            string action = argc > 1 ? argv[1] : "";
+            if (action == "test" && argc == 2) {
+                if (choosePerthMode(1) != "flight" || choosePerthMode(2) != "drive")
+                    fail("The launcher selected the wrong viewer");
+                cout << "PASS: flight and drive launcher" << endl;
+                viewer(true);
+                motorViewer("test");
+                return 0;
             }
-            return 0;
+            if (action.empty() || (packaged && action != "flight" && action != "drive" && action != "view")) {
+                action = choosePerthMode();
+                if (action.empty())
+                    return 0;
+                argc = 1;
+            }
+            if (action == "flight" || action == "view") {
+                if (argc > 3 || (argc == 3 && string(argv[2]) != "test"))
+                    fail("Use perth flight [test]");
+                viewer(argc == 3);
+                return 0;
+            }
+            if (action == "drive") {
+                string mode = argc > 2 ? argv[2] : "";
+                if (argc > 3 || !(mode.empty() || mode == "test" ||
+                    (!packaged && (mode == "proof" || mode == "demo" || mode == "story" ||
+                     mode == "cinema" || mode == "scout" || mode == "riverside" ||
+                     mode == "survey" || mode == "foreshore" || mode == "junction"))))
+                    fail("Use perth drive [test | proof | demo | story | cinema | scout | riverside | "
+                         "survey | foreshore | junction]");
+                motorViewer(mode);
+                return 0;
+            }
+        } catch (const std::exception &e) {
+            fail(e.what());
         }
-        if (argc > 1 && string(argv[1]) == "view") {
-            viewer(argc > 2);
-            return 0;
-        }
+        bool help = argc == 2 && string(argv[1]) == "--help";
         if (argc < 7) {
-            cerr << "perth WIDTH HEIGHT SAMPLES FIRST LAST DIRECTORY [STEP] [--still | --portrait | --civic "
-                    "| --drive] | view [test] | drive [test | proof | demo | story | cinema | scout | "
-                    "riverside | survey | foreshore]\n";
-            return 2;
+            auto &out = help ? cout : cerr;
+            out << "perth                  Choose a mode\n"
+                   "perth flight [test]    Fly over Perth (alias: view)\n"
+                   "perth drive [test]     Drive through Perth (V for cruise)\n"
+                   "perth test             Check both native viewers\n";
+            out << "perth WIDTH HEIGHT SAMPLES FIRST LAST DIRECTORY [STEP] [--still | --portrait | --civic "
+                    "| --drive]\nperth drive [proof | demo | story | cinema | scout | "
+                    "riverside | survey | foreshore | junction]\n";
+            return help ? 0 : 2;
         }
         auto integer = [](const char *s) {
             char *end = nullptr;

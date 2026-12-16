@@ -2,7 +2,7 @@
 
 Use the [browser demo](../portable/README.md) if you want to explore the city without compiling anything. The instructions here target the full offline Metal renderer on an Apple silicon Mac. Run commands in the repository root. The tested machine, timings and limitations are in the [production report](../REPORT.md).
 
-[Launch the live demo](https://elcronos.github.io/perth-synthetic-reality/) or [save the same HTML file](https://github.com/elcronos/perth-synthetic-reality/releases/download/v1.0.1/perth-demo.html) and double-click it to run offline. For the driving edition, [build the current file](#drive-the-city). The [4K reveal](https://github.com/elcronos/perth-synthetic-reality/releases/download/v1.0.0/perth-reveal-4k.mp4) shows the higher-detail native renderer.
+[Explore both modes in the browser](https://elcronos.github.io/perth-synthetic-reality/) · [Watch the driving films](https://elcronos.github.io/perth-synthetic-reality/films/) · [Download the 4K aerial reveal](https://github.com/elcronos/perth-synthetic-reality/releases/download/v1.0.0/perth-reveal-4k.mp4)
 
 ## Get the scene
 
@@ -12,11 +12,11 @@ Install the Apple Command Line Tools via `xcode-select --install` if needed. Ins
 brew install sdl2-compat jpeg-turbo ffmpeg uv
 ./scripts/assets.sh scene
 ./build.sh
-./build/perth view test
+./build/perth test
 ./build/perth 1280 720 4 432 432 build/first 1 --still
 ```
 
-The smoke test opens a temporary native window and exercises the controls. The still should show Elizabeth Quay with the skyline across the water. The current SDL2 compatibility formula and an existing SDL2 2.x installation are recognised. The production binary was built with SDL 2.32.10. The full renderer also needs a Metal device with ray tracing support.
+The smoke test exercises the launcher and both native windows. Run `./build/perth` to choose a mode, `./build/perth flight` to start the aerial viewer, or `./build/perth drive` to start driving. The original `view` command is an alias for `flight`. The still should show Elizabeth Quay with the skyline across the water. The current SDL2 compatibility formula and an existing SDL2 2.x installation are recognised. The production binary was built with SDL 2.32.10. The full renderer also needs a Metal device with ray tracing support.
 
 | Release asset | Contents | When to use it |
 | --- | --- | --- |
@@ -28,7 +28,7 @@ Both ZIPs supplement the Git checkout. The installer verifies [archive hashes](.
 
 ## Drive the city
 
-**Apple silicon Mac.** If you have `Drive Perth.app`, open it directly in Finder. It contains the city, Metal source, driving data, libraries and licences. No installation or internet connection is needed for this local build. To run from source, install Apple's Command Line Tools, Homebrew, `sdl2-compat` and `jpeg-turbo`. Double-click `Drive Perth.command` to compile and fetch the scene if needed. From a terminal with [the scene installed](#get-the-scene), run `./build.sh && ./build/perth drive`.
+**Apple silicon Mac.** If you have `Perth.app`, open it in Finder and choose **Drive through Perth**. It contains the city, Metal source, driving data, libraries and licences. The packaged scene works offline. To run from source, install Apple's Command Line Tools, Homebrew, `sdl2-compat` and `jpeg-turbo`. Double-click `Drive Perth.command` to compile and fetch the scene if needed. From a terminal with [the scene installed](#get-the-scene), run `./build.sh && ./build/perth drive`.
 
 | Input | Action |
 | --- | --- |
@@ -55,25 +55,26 @@ The [street layer](../geo/README.md) uses OpenStreetMap features and [City of Pe
 
 The [3D interior](../src/motor_interior.hpp) rotates the wheel with the steering rack. The [cockpit camera](../src/motor_ride.hpp) follows the road grade and damps short bumps and braking motion. Each visible mirror uses a separate live view of the street and traffic behind the car. Mirror angles approximate the view from the driver's seat. Low sunlight catches the windscreen and side glass as you turn. Wet asphalt and cabin reflections use the current frame and can lose detail at the screen edges. The original 40-second film below keeps its separate cockpit image.
 
-**Browser and Windows.** Open `build/release/perth-demo.html` in Chrome or Edge with hardware acceleration. To recreate it on Windows with Python 3.10 or later, run `py portable/bundle.py` in PowerShell. On macOS or Linux use `python3 portable/bundle.py`. Select **Drive** or press **C** to enter the chase camera. Use **M** to move on the map, **G** to open Street View and **Esc** to return to orbit. This lighter version starts on The Esplanade. The cockpit, stereo engine and detailed fleet require the Mac app.
+**Browser and Windows.** Open `build/release/perth-demo.html` in Chrome or Edge with hardware acceleration. To recreate it on Windows with Python 3.10 or later, follow the [PowerShell instructions](../portable/README.md#single-file-demo). On macOS or Linux use `python3 portable/bundle.py`. Select **Drive** or press **C** to enter the chase camera. Use **M** to move on the map, **G** to open Street View and **Esc** to return to orbit. This lighter version starts on The Esplanade. The cockpit, stereo engine and detailed fleet require the Mac app.
 
 ### Build and check the Mac app
 
-Run these commands after the native build. The optional icon step needs `brew install librsvg`. The packaging script assembles the existing executable and local data, embeds the linked libraries and applies a local ad-hoc signature. The result is for local use and has no Apple notarisation.
+Run these commands after the native build. The bundle includes the same executable as the command line and both launch choices. The optional icon step needs `brew install librsvg`. The packaging script assembles the existing executable and local data, embeds the linked libraries and applies a local ad-hoc signature. The result is for local use and has no Apple notarisation.
 
 ```sh
 ./build/perth drive test
 ./build/perth drive proof
 ./scripts/drive-icon.sh
-./scripts/package-drive.sh
-open 'build/release/Drive Perth.app'
+./scripts/package-mac.sh
+./build/release/Perth.app/Contents/MacOS/Perth test
+open build/release/Perth.app
 ```
 
 ### Foreshore cruise
 
 The [visual review](FORESHORE_REVIEW.md) maps the cabin, station entrances, road markings and landmark views to the real reference images and dashcam times.
 
-Press **V** to start the [dashboard-camera route](../references/ATTRIBUTION.md#foreshore-cruise-references). The drive takes about 6 minutes 20 seconds. It begins on Plain Street and turns right onto Riverside Drive, then continues via Barrack Street, The Esplanade, William Street and Birdiya Drive. Stay on board to pass beneath the Narrows Bridge and beside the Old Swan Brewery on Mounts Bay Road. The car stops a few metres inside the mapped road boundary. The road remains visible around the next bend as background scenery.
+Press **V** to start the [dashboard-camera route](../references/ATTRIBUTION.md#foreshore-cruise-references). The current drive takes about 6 minutes 29 seconds, including a wait at the lights. The [published 6:20 cruise](https://elcronos.github.io/perth-synthetic-reality/films/foreshore-cruise/) predates the timed junctions. It begins on Plain Street and turns right onto Riverside Drive, then continues via Barrack Street, The Esplanade, William Street and Birdiya Drive. Stay on board to pass beneath the Narrows Bridge and beside the Old Swan Brewery on Mounts Bay Road. The car stops a few metres inside the mapped road boundary. The road remains visible around the next bend as background scenery.
 
 The amber line on the inset and full map shows the remaining drive. Press **C** for the chase camera or **Tab** to hide the overlay. Press **P** to pause or resume. Steer, accelerate or brake to take over. **V** restarts the trip. To explore Barrack Square, press **B** and drive into the paved turn past the jetty sign. Follow the bollards around the two right bends to return to Barrack Street. The Bell Tower photo in the map gallery places the car just inside the entrance when you resume driving.
 
@@ -88,6 +89,25 @@ The separate **40-second Riverside shot** still covers the 500 m approach to Bar
 For the **cinematic drive**, run `./scripts/drive-demo.sh cinema`. The film `film/Perth - City at Dusk.mp4` follows Riverside Drive, Terrace Road, James Street and William Street in four 10-second shots. The dashboard instruments remain live and the map overlay stays hidden. The drive advances physics and traffic through four shutter samples per frame. The renderer accumulates linear light before tone mapping for motion blur at 24 fps. Use `./build/perth drive scout` to preview one frame per second in `build/motor/scout/`.
 
 The window test exercises both cameras and both resolutions. The proof run saves cockpit, steering, both side profiles, map, night, eight place names, eleven landmark views and four fixed road checkpoints under `build/motor/`. With Python 3 and FFmpeg installed, `./scripts/drive-demo.sh` exports a scripted 40-second demonstration to `film/Perth - Interactive Drive.mp4`. It feeds inputs to the same physics, sound, HUD and cameras at 24 fps and uses four subpixel samples per frame. After the side orbit, the map opens at 14 and 18 seconds for the Quay Bridge and Perth Station, then the car continues on Wellington Street. At 30 seconds the guide switches to Wellington Buildings, followed by the 3D view and a drive north on William Street. Use `./build/perth drive story` for one preview image per second.
+
+## Verification
+
+Run the following checks from the repository root. The app tests open temporary windows and need an active macOS desktop.
+
+| Check | Command |
+| --- | --- |
+| Compile both modes and open the launcher | `./build.sh && ./build/perth` |
+| Exercise both launcher buttons, the flight timeline and the driving window | `./build/perth test` |
+| Run CPU geometry, traffic, signal, cruise and cabin tests | `./scripts/test-foreshore.sh` |
+| Check the browser simulation with Node.js | `node --test tests/js/*.mjs` |
+| Check baked roads, collisions, signs and photo data | `.venv/bin/python -m pytest -q tests` |
+| Check the kerb survey with the [geography environment](../geo/README.md) | `geo/.venv/bin/python -m unittest geo.test_road_widths` |
+
+Install pytest in the [production environment](#prepare-the-production-tools) with `uv pip install --python .venv/bin/python pytest` before running the Python suite. The native and browser tests use the small data files in the checkout. The launcher, proof stills and films also need the [full scene](#get-the-scene).
+
+The [signal plan](../src/motor_signals.hpp) controls both directions at Riverside Drive and Barrack Street, Barrack Street and The Esplanade, and The Esplanade and William Street. The cruise and AI traffic read the same phases as the Metal renderer. The timing is illustrative. Other heads remain fixed, and a human driver retains control of the pedals. The [route test](../tests/foreshore.mm) checks the stop and release at three update rates. The [geometry test](../tests/road_signals.mm) checks the lens order, visible direction and circular sign outlines.
+
+After `./build/perth drive proof`, compare `build/motor/barrack-red.jpg` with `barrack-green.jpg` and `barrack-stop-line.jpg`. To render just the [24-second junction clip](https://elcronos.github.io/perth-synthetic-reality/films/barrack-street/), run `./scripts/drive-demo.sh junction`. It replays the first 116 seconds of physics, records the next 24 seconds and briefly switches to a chase view to show the car behind the line. The output is `film/Perth - Barrack Street.mp4`.
 
 ## Prepare the production tools
 

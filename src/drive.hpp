@@ -1,5 +1,6 @@
 #pragma once
 #include "camera.hpp"
+#include "motor_furniture.hpp"
 
 namespace drive {
 // Smoothed survey of the westbound carriageway on Riverside Drive. X decreases
@@ -36,6 +37,22 @@ inline Camera camera(float t) {
 #include "drive_cars.hpp"
 namespace drive {
 constexpr float surface = 2.46f;
+// The first body is reserved for the camera car. Other drivers draw from
+// the same coachwork templates, including the same glass and wheel rigs.
+struct Finish {
+    V paint;
+    int model;
+};
+constexpr Finish fleet[] = {
+    {{.58f, .10f, .055f}, 0}, // camera car
+    {{.20f, .31f, .43f}, 1},  {{.85f, .85f, .82f}, 0}, {{.20f, .21f, .23f}, 2},
+    {{.52f, .54f, .57f}, 1},  {{.14f, .29f, .27f}, 0}, {{.81f, .78f, .70f}, 2},
+    {{.24f, .24f, .26f}, 0},  {{.91f, .91f, .89f}, 1}, {{.53f, .135f, .11f}, 2},
+    {{.10f, .18f, .27f}, 0},  {{.63f, .67f, .71f}, 0},
+};
+inline size_t trafficFinish(size_t index) {
+    return 1 + index % (std::size(fleet) - 1);
+}
 struct Vehicle {
     float pass, offset;
     V color;
@@ -44,9 +61,9 @@ struct Vehicle {
 // Positive offset is left of the westbound axis. First vehicle leads us.
 constexpr Vehicle cars[] = {{0, 1.75f, {.28f, .32f, .36f}, 1},       {9.5f, -1.75f, {.76f, .05f, .045f}, 0},
                             {29, -1.75f, {.8f, .82f, .84f}, 1},      {5.9f, -8.15f, {.9f, .89f, .83f}, 1},
-                            {15.2f, -8.15f, {.08f, .15f, .22f}, 0},  {20.1f, -8.15f, {.56f, .58f, .62f}, 1},
+                            {15.2f, -8.15f, {.08f, .15f, .22f}, 2},  {20.1f, -8.15f, {.56f, .58f, .62f}, 1},
                             {32.7f, -8.15f, {.72f, .19f, .08f}, 0},  {2, -11.65f, {.25f, .26f, .29f}, 0},
-                            {16.4f, -11.65f, {.73f, .76f, .79f}, 0}, {25, -11.65f, {.86f, .87f, .88f}, 1},
+                            {16.4f, -11.65f, {.73f, .76f, .79f}, 2}, {25, -11.65f, {.86f, .87f, .88f}, 1},
                             {36.8f, -11.65f, {.14f, .15f, .16f}, 1}};
 constexpr int count = sizeof(cars) / sizeof(cars[0]);
 inline F4 placement(int i, float t) {
@@ -204,17 +221,9 @@ inline void furniture(std::vector<float> &v, Clear clear, const std::vector<floa
         V p{x, surface + .15f, center(x) + 1.073f * offset};
         if (!clear(p))
             continue;
-        V toward{.934f, 0, .357f};
-        // The interactive corridor supplies the surveyed median lights
-        // and adds the white-rimmed backboards in riversideSigns().
-        tube(p, p + up * 4.35f, .075f, .065f, native ? V{1.f, .76f, .13f} : steel);
-        tube(p + up * 3, p + up * 4.31f, .234f, .234f, dark);
-        for (int i = 0; i < 3; i++) {
-            V q = p + up * (3.29f + .365f * i);
-            tube(q, q + toward * .35f, .154f, .15f, dark);
-            V off = native ? (i == 1 ? V{.43f, .26f, .05f} : V{.35f, .055f, .05f}) : dark;
-            tube(q + toward * .343f, q + toward * .37f, .132f, 0, i ? off : V{.1f, .95f, .6f}, i ? 0 : 9);
-        }
+        float a = heading(x) * rad;
+        motor::furniture(v, 1, p, V{-sin(a), 0, cos(a)},
+                         native ? motor::SignalFace::Barrack : motor::SignalFace::Fixed);
     }
 }
 } // namespace drive

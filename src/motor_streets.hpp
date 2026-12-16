@@ -218,6 +218,22 @@ struct Streets {
         for (NSArray *row in layer[@"objects"]) {
             V p{[row[0] floatValue], 0, [row[1] floatValue]}, n{[row[3] floatValue], 0, [row[4] floatValue]};
             int type = [row[2] intValue];
+            if (type == 1) {
+                // Replace inferred heads at the surveyed crossings with
+                // the authored pole positions and approach directions.
+                switch ([row[5] unsignedLongLongValue]) {
+                case 6429513276: // Riverside / Barrack
+                case 6429513284:
+                case 6429521202: // Barrack / The Esplanade
+                case 6429521212:
+                case 6429521223:
+                case 6460875441: // The Esplanade / William
+                case 11002684509:
+                case 569909428:
+                case 2640807416: // Birdiya Drive
+                    continue;
+                }
+            }
             if (type == 3 && p.x > 315 && p.x < 921 && fabsf(drive::lateral(p.x, p.z) + 4.95f) < 2.f)
                 continue;
             float radius = (type == 6 || type == 9) ? .99f : .43f;
@@ -231,6 +247,10 @@ struct Streets {
                 fixtures.close(q, 1.45f))
                 continue;
             p.y = world.height(p.x, p.z) - (world.onPavement(p.x, p.z) ? -.04f : .135f);
+            // The survey vector points from the pole across the kerb.
+            // Rotate signs and signals to face approaching left-hand traffic.
+            if (type == 1 || type == 4 || type == 5)
+                n = V{-n.z, 0, n.x};
             furniture(mesh, type, p, n);
             if (type == 3) {
                 V lamp = p + 2.15f * n;

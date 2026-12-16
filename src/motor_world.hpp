@@ -2,6 +2,7 @@
 
 #import <Foundation/Foundation.h>
 #include "drive.hpp"
+#include "motor_signals.hpp"
 #include <zlib.h>
 #include <cstdint>
 #include <memory>
@@ -69,12 +70,14 @@ struct Car {
     int edge = -1, dir = 1;
     bool rightLane = false, onDeck = false, stationary = false;
     float s = 0, pace = 1, shift = 0, target = 0, wait = 0;
+    bool braking = false;
     Point point() const { return {x, z}; }
 };
 
 struct World {
     friend struct Foreshore;
     Car player;
+    Signals signals;
     std::vector<Car> traffic, parked, kerbside;
 
   private:
@@ -466,6 +469,7 @@ struct World {
         vehicle(342, true, 11.5f, false);
     }
     void seedTraffic(bool arriving = false, bool cruise = false) {
+        signals.elapsed = 0;
         rng.seed(204802);
         recycleClock = 0;
         traffic.assign(160, Car{});
@@ -579,6 +583,8 @@ struct World {
     }
     void trafficStep(float dt) {
         recycleClock += dt;
+        signals.elapsed += dt;
+        F4 lights = signals.heads();
         bool recycle = false;
         for (Car &c : traffic) {
             if (c.edge < 0) {
@@ -604,8 +610,12 @@ struct World {
                 ahead = front;
             float gap = ahead - 6.3f;
             float want = std::min(r.speed * c.pace, std::max(0.f, gap) / 1.2f);
+            float stop = Signals::gap(lights, c.point(), f, c.speed);
+            if (stop < 90)
+                want = std::min(want, Signals::limit(stop));
+            c.braking = want < c.speed - .2f || gap < .5f || stop < .5f;
             c.speed += std::clamp(want - c.speed, -(gap < 3 ? 12.f : 6.f) * dt, 2.5f * dt);
-            if (gap < 0)
+            if (gap < 0 || stop < .18f)
                 c.speed = 0;
             c.wait = held && c.speed < 2 ? c.wait + dt : 0;
             if (c.wait > 3 && c.target == 0)
@@ -647,6 +657,7 @@ struct World {
                 if (conflict) {
                     c = previous;
                     c.speed = 0;
+                    c.braking = true;
                 }
             }
         }

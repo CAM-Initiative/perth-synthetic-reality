@@ -3,9 +3,20 @@
 #include <vector>
 
 namespace motor {
+// Material 42 encodes a signal group in the first lens index. The three
+// consecutive values are green, amber and red. Negative values identify
+// the conflicting flow. Keep these indices in step with perth.metal.
+enum class SignalFace {
+    Fixed = 0,
+    Barrack = 1, Southbound = -1,
+    Esplanade = 4, Eastbound = -4,
+    William = 7, Northbound = -7
+};
+
 // Local X runs along the kerb, Y up, Z towards the street. Features are
 // baked once into the static city mesh, including emissive lenses and lamps.
-inline void furniture(std::vector<float> &mesh, int kind, V base, V front) {
+inline void furniture(std::vector<float> &mesh, int kind, V base, V front,
+                      SignalFace phase = SignalFace::Fixed, bool rightArrow = false) {
     V y{0, 1, 0}, x = simd_cross(y, front), z = front;
     V steel{.49f, .51f, .53f}, charcoal{.105f, .12f, .13f}, white{.95f, .96f, .93f};
     V amber{.96f, .62f, .055f}, red{.86f, .065f, .047f}, green{.01f, .42f, .29f};
@@ -73,23 +84,45 @@ inline void furniture(std::vector<float> &mesh, int kind, V base, V front) {
     };
     switch (kind) {
     case 1: {
-        post(3.78f, .071f, amber);
-        block(pos(0, 3.16f, .093f), .445f, 1.244f, .18f, amber);
-        decal(pos(0, 3.16f, .185f), .399f, 1.19f, charcoal);
+        // One yellow post, black housing, white target board and hood
+        // profile for all junctions. The solid back hides the lenses
+        // from drivers approaching the other way.
+        const V black{.056f, .064f, .067f};
+        post(3.93f, .071f, amber);
+        tube(pos(0, 0), pos(0, .25f), .121f, .095f, charcoal);
+        block(pos(0, 3.38f, .115f), .384f, 1.17f, .232f, charcoal);
+        block(pos(0, 3.38f, .237f), .705f, 1.31f, .034f, black);
+        decal(pos(0, 3.38f, .257f), .697f, 1.30f, white);
+        decal(pos(0, 3.38f, .260f), .633f, 1.236f, black);
+        constexpr V colors[] = {{.066f, .958f, .578f}, {1.f, .53f, .028f}, {.975f, .053f, .028f}};
         for (int j = 0; j < 3; ++j) {
-            V lens = pos(0, 2.775f + j * .385f, .192f);
-            plate(lens, 12, .153f, 0,
-                  j == 0   ? V{.09f, 1, .61f}
-                  : j == 1 ? amber * .24f
-                           : red * .26f,
-                  j ? 3 : 14, j ? 0.f : 4.6f);
-            for (int i = -3; i < 3; ++i) {
-                auto arc = [&](int k) { return x * sinf(k * 30 * rad) + y * cosf(k * 30 * rad); };
-                V a = lens + arc(i) * .173f, b = lens + arc(i + 1) * .173f;
-                face(a, b, b + z * .21f, a + z * .21f, arc(i) + arc(i + 1), charcoal);
+            V lens = pos(0, 3.01f + j * .37f, .269f);
+            int group = int(phase);
+            int mat = group ? 42 : j == 0 ? 14 : 0;
+            float power = group ? (group > 0 ? group + j : group - j) : j == 0 ? 5.6f : 0.f;
+            V color = mat ? colors[j] : colors[j] * .18f;
+            plate(lens, 16, .171f, 0, charcoal);
+            lens += z * .006f;
+            if (rightArrow && j == 0) {
+                plate(lens, 16, .148f, 0, black);
+                lens += z * .004f;
+                decal(lens - x * .028f, .202f, .047f, color, mat, power);
+                for (float side : {-1.f, 1.f}) {
+                    V a = lens + x * .128f, b = lens + x * .014f + y * (.105f * side);
+                    face(a, b, b - x * .061f, a - x * .061f, z, color, mat, power);
+                }
+            } else
+                plate(lens, 16, .148f, 0, color, mat, power);
+            // Long brow and shallow cheeks. A full-depth tube hides the
+            // arrow partway around the turn even while it still applies.
+            auto arc = [&](int k) { return x * sinf(k * 22.5f * rad) + y * cosf(k * 22.5f * rad); };
+            auto visor = [&](V normal) { return z * (.047f + .155f * std::max(0.f, normal.y)); };
+            for (int i = -5; i < 5; ++i) {
+                V u = arc(i), v = arc(i + 1);
+                V a = lens + u * .172f, b = lens + v * .172f;
+                face(a - z * .018f, b - z * .018f, b + visor(v), a + visor(u), u + v, black);
             }
         }
-        tube(pos(0, 0), pos(0, .25f), .121f, .095f, charcoal);
         break;
     }
     case 2: {

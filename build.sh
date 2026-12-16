@@ -28,8 +28,10 @@ if [[ ! -f "$sdl/include/SDL2/SDL.h" || ! -f "$jpeg/include/turbojpeg.h" ]]; the
     echo 'Missing SDL2 or TurboJPEG. Run brew install sdl2-compat jpeg-turbo.' >&2
     exit 1
 fi
+binary=$(mktemp build/perth.XXXXXXXX)
+trap 'rm -f "$binary"' EXIT
 "$compiler" -std=c++20 -O3 -ffast-math -fobjc-arc -isysroot "$sdk" \
     -I"$jpeg/include" -L"$jpeg/lib" -I"$sdl/include/SDL2" -L"$sdl/lib" \
     -framework CoreGraphics -framework AppKit -framework Foundation -framework Metal -framework QuartzCore \
-    -lSDL2 -lturbojpeg -lz src/main.mm -o build/perth.tmp
-mv build/perth.tmp build/perth
+    -lSDL2 -lturbojpeg -lz src/main.mm src/launcher.mm -o "$binary"
+mv "$binary" build/perth

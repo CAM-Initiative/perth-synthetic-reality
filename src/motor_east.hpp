@@ -291,17 +291,7 @@ inline void eastRiverside(std::vector<float> &mesh, const World &world, std::vec
         shield(m, .932f, 2.49f, .097f, .69f);
     }
     auto verge = [&](float x) { return Masonry{mesh, at(x, centre(x) + 5.78f, .085f), along}; };
-    auto limit = verge(1627.f);
-    limit.shaft(0, -.18f, 0, 3.07f, .043f, .04f, amber);
-    limit.box(0, 2.07f, .067f, .672f, .88f, .035f, white, 12);
-    auto circle = [&](int j, float r) {
-        float t = j * 15.f * rad;
-        return limit.at(r * cos(t), 2.51f + r * sin(t), .075f);
-    };
-    for (int i = 0; i < 24; ++i)
-        limit.quad(circle(i, .297f), circle(i, .23f), circle(i + 1, .23f), circle(i + 1, .297f), along,
-                   {.863f, .082f, .059f});
-    limit.inscription(@"60", 0, 2.507f, .082f, .377f, .251f, ink);
+    speedSign(verge(1627.f), @"60");
     auto route = verge(1618.f);
     route.shaft(0, -.21f, 0, 2.67f, .034f, .031f, amber);
     shield(route, 0, 2.54f, .054f, .51f);

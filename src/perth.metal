@@ -8,6 +8,7 @@ struct Frame {
     float4 wake[64];
     float4 driveInfo, cars[24];
     float4 driver, controls, instruments, lamps[12], roots[24];
+    float4 signals;
 };
 struct Vertex {float4 p,n,uv,c;};
 struct Instance {float4 pos,tint;};
@@ -46,7 +47,7 @@ float3 transform(float3 p,float angle){
 // The wheel hubs are encoded in the car template's UV channels. Roll
 // about the local axle before rotating the whole vehicle to its heading.
 void rollWheel(thread Vertex &a,constant Frame &f){
-    if(a.uv.z>-101. || a.uv.x==0.)return;
+    if(a.uv.z>-101. || a.uv.x<=0.)return;
     float4 car=f.cars[int(-101.-a.uv.z)];
     float angle=sign(car.w)*(-car.x)*1.073/(a.uv.x-2.46);
     float2 v=a.p.yz-a.uv.xy,n=a.n.yz;
@@ -72,7 +73,10 @@ void localPose(thread Vertex &a,thread Instance &obj,constant Frame &f){
             }
         }
         if(obj.pos.w< -2.5 && a.p.w==14.)a.n.w=0.;
-        else if(obj.pos.w< -1.5 && a.p.w==14. && a.c.r>a.c.g*2.)a.n.w*=1.+4.*f.controls.w;
+        else if(a.p.w==14. && a.c.r>a.c.g*2.){
+            float braking=obj.pos.w< -1.5?f.controls.w:float(obj.pos.w< -1.);
+            a.n.w*=1.+4.*braking;
+        }
         a.p.y-=2.46;
         a.p.yz=spin(a.p.yz,obj.tint.w);
         a.n.yz=spin(a.n.yz,obj.tint.w);
@@ -159,6 +163,18 @@ vertex Interpolants mainVertex(uint i [[vertex_id]],uint k [[instance_id]],devic
     o.pos=float4(screen,nearPlane(f),z);
     o.world=p;o.normal=float4(transform(a.n.xyz,inst.tint.x),a.n.w);
     o.albedo=float4(a.c.xyz*inst.tint.yzw,a.c.w);
+    if(a.p.w==3. && a.n.w>=40. && a.uv.x<0.){
+        // Carry the eye ray in vehicle space through the window. Live
+        // instances and the scripted Riverside shot encode yaw differently.
+        float3 ray=transform(d,-inst.tint.x);
+        if(a.uv.z<=-101.){
+            float2 cs=f.cars[int(-101.-a.uv.z)].zw;
+            ray.xz=d.xz*cs.x+float2(d.z,-d.x)*cs.y;
+        }else if(instances[k].pos.w<0.){
+            ray.yz=spin(ray.yz,-instances[k].tint.w);
+        }
+        o.albedo.xyz=ray;
+    }
     o.uv=a.uv.xy;o.kind=a.p.w;
     return o;
 }
@@ -221,6 +237,35 @@ float3 redPath(float2 p,thread float3 &n,texture2d<float> stone,texture2d<float>
     return hue*clamp(.28+gravel*4.33+binder*1.1+.41*fade,.38,1.81)+
            float3(.12,.11,.098)*smoothstep(.135,.31,gravel);
 }
+// The deferred pass has one surface per pixel. Look through the laminated
+// glass into a shallow cabin volume before applying exterior reflections.
+// Distances in this function are car-local metres, with +Z towards the boot.
+float seatOcclusion(float3 p,float3 ray,float3 centre,float3 size){
+    float3 d=ray/size, q=(p-centre)/size;
+    q+=d*max(0.,-dot(q,d)/max(dot(d,d),1.e-6));
+    return 1.-smoothstep(.76,1.17,dot(q,q));
+}
+float3 throughWindow(float3 p,float3 ray,float model){
+    float high=abs(model-41.)<.5?.126:0.;
+    float roof=1.34+high;
+    // Test the sightline against the opposite window, roof and belt.
+    float3 bound=select(float3(-.75,.85,-.80),float3(.75,roof,1.22),ray>0.);
+    float3 exitDistance=(bound-p)*sign(ray)/max(abs(ray),.001);
+    float3 farPane=p+ray*max(0.,min(exitDistance.x,exitDistance.z));
+    float y=farPane.y-.06*max(farPane.z,0.);
+    float opening=smoothstep(.83,.97,y)*(1.-smoothstep(roof-.085,roof+.008,y));
+    opening*=.18+.82*smoothstep(.036,.066,abs(farPane.z-.25));
+    float seat=0.;
+    for(int i=0;i<2;i++){
+        float side=i==0?-.385:.385;
+        seat=max(seat,seatOcclusion(p,ray,float3(side,.857,.16),float3(.242,.233,.119)));
+        seat=max(seat,seatOcclusion(p,ray,float3(side,1.136+high*.42,.166),float3(.156,.128,.092)));
+        seat=max(seat,seatOcclusion(p,ray,float3(side,1.062+high*.42,.97),float3(.165,.132,.085)));
+    }
+    float sky=opening*(1.-.96*seat);
+    float tint=mix(1.,.36,smoothstep(.22,.32,p.z));
+    return float3(.006,.010,.015)+float3(.104,.144,.163)*sky*tint;
+}
 fragment Surface materials(Interpolants in [[stage_in]],texture2d<float> map [[texture(0)]],texture2d<float> cover [[texture(1)]],
                            texture2d<float> aggregate [[texture(2)]],texture2d<float> relief [[texture(3)]],
                            texture2d<float> cracks [[texture(4)]],texture2d<float> turf [[texture(5)]],
@@ -278,7 +323,19 @@ fragment Surface materials(Interpolants in [[stage_in]],texture2d<float> map [[t
         emission=glass*inhabited*(.015+1.28*night*night)*mix(.35,1.62,pane);
         if(f.driveInfo.x>0.) emission+=.44*glass*inhabited*step(.58,suite)*pane;
         N=unit(N+float3(pane-.5,level-.5,suite-.5)*.012*resolvable);
-    }else if(m==3){glass=.7;c*=.25;}
+    }else if(m==3){
+        if(param>=40. && uv.x<0.){
+            bool rearPane=param>42.5;
+            c=throughWindow(float3(uv.x+2.,uv.y,aux),unit(paint),rearPane?param-3.:param);
+            glass=.29-.087*smoothstep(.22,.32,aux);
+            if(rearPane){
+                float y=aux*12.;
+                float wire=lineAA(y,.016,max(fwidth(y),.001));
+                glass*=1.-.36*wire;
+                c=mix(c,float3(.058,.029,.014),wire*.64);
+            }
+        }else{glass=.7;c*=.25;}
+    }
     else if(m==4){
         float2 q=p.xz;
         float stain=noise(q*.12)*.16+noise(q*1.17)*.12;
@@ -333,6 +390,17 @@ fragment Surface materials(Interpolants in [[stage_in]],texture2d<float> map [[t
         }
         c*=mix(.47,1.48,detail)*(.82+.36*noise(seed*.61));
         N=unit(N+float3(detail-.5,.16,noise(seed*1.6)-.5)*.86);
+    }else if(m==42){
+        // The driver, traffic and all heads share the CPU signal plan.
+        // Signed lens codes group each green/amber/red triplet by approach.
+        int code=int(abs(param)+.5)-1;
+        float phase=f.signals[clamp(code/3,0,2)]*sign(param);
+        int live=phase==1.?0:phase==2.?1:2;
+        float facing=smoothstep(.32,.77,dot(N,unit(f.eye.xyz-p)));
+        float on=live==code%3?facing:0.;
+        c=mix(.009+c*.042,c,on);
+        emission=on*(live==0?5.5:4.8);
+        m=14;
     }else if(m==7||m==14){
         emission=param*(m==7?.015+night:1.);
     }else if(m==8){
@@ -345,12 +413,6 @@ fragment Surface materials(Interpolants in [[stage_in]],texture2d<float> map [[t
         c*=.63+.33*noise(p.xz*.08)+.31*noise(p.xz*.7)+.12*noise(p.xz*3.);
     }else if(m==13){
         glass=f.driveInfo.x>1.?.34:.21;
-        if(aux<-.5){
-            float y=(-1.-aux)*10.;
-            float wire=lineAA(y,.016,max(fwidth(y),.001))*step(.5,y)*step(y,9.5);
-            glass*=1.-.36*wire;
-            c=mix(c,float3(.058,.029,.014),wire*.64);
-        }
     }
     else if(m==0){
         c*=.94+.12*noise(seed*.72);
@@ -949,7 +1011,7 @@ kernel void illuminate(uint2 xy [[thread_position_in_grid]],constant Frame &f [[
             float strength=mix(.31*spec,.68,fresnel);
             if(f.driveInfo.x>1. && (m==13||m==3)){
                 // Bright clearcoat above the base paint, with dark lower panels.
-                strength=mix(m==13?.12:.33,.82,fresnel);
+                strength=mix(m==13?.12:min(.33,spec*.5),.82,fresnel);
                 color*=float3(.85,.90,.95)*(.64+.36*saturate(.6+n.y));
                 color+=sun*float3(.38,.27,.17)*pow(saturate(dot(r,f.sun.xyz)),95.);
             }

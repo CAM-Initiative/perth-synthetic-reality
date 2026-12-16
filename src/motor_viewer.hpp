@@ -222,7 +222,7 @@ struct Ride {
         }
         gas = throttle;
         clock += dt;
-        braking = handbrake || throttle * p.speed < -.1f;
+        braking = handbrake || throttle * p.speed < -.1f || (cruising && p.speed < .5f && throttle <= 0);
         if (!hud.route)
             world.step(dt, throttle, steer, handbrake);
         yaw += remainderf(p.yaw - yaw, 2.f * M_PI) * (1 - expf(-dt * 9.f));
@@ -680,7 +680,23 @@ static void proof(Ride &ride, Engine &engine) {
     ride.hud.minimal = NO;
     ride.hud.night = ride.targetNight = 0;
     int last = -1;
+    bool held = false, released = false;
     for (int i = 0; ride.cruising && i < 510 * 60; ++i) {
+        // Capture the actual wait and release on the same driver's sightline.
+        if (ride.route.station >= 1515 && ride.route.station < 1523) {
+            auto phase = ride.world.signals.heads().x;
+            if (!held && phase <= 0 && ride.world.player.speed < .01f) {
+                held = true;
+                ride.capture(engine, "build/motor/barrack-red.jpg", 4);
+                ride.hud.cockpit = NO;
+                ride.capture(engine, "build/motor/barrack-stop-line.jpg", 4);
+                ride.hud.cockpit = YES;
+            }
+            if (held && !released && phase == 1) {
+                released = true;
+                ride.capture(engine, "build/motor/barrack-green.jpg", 4);
+            }
+        }
         // Individual proofs at the video landmarks, never a movie.
         for (int station : {0,    227,  563,  851,  1190, 1470, 1530, 1547, 1562, 1592, 1620,
                             1780, 1954, 2093, 2220, 2395, 2790,
@@ -698,6 +714,8 @@ static void proof(Ride &ride, Engine &engine) {
         }
         ride.tick(1.f / 60, 0, 0, false);
     }
+    if (!held || !released)
+        fail("Expected the cruise to wait for green on Riverside Drive");
     if (ride.cruising || !ride.hud.paused || ride.route.station < ride.route.end() - 1 || last < 4840)
         fail("Foreshore cruise missed the map boundary");
     cout << "PASS Foreshore cruise " << ride.world.player.travel << " m in " << ride.cruiseTime << " s"
@@ -727,9 +745,9 @@ static void motorViewer(string mode) {
     @autoreleasepool {
         motor::Ride ride;
         bool test = mode == "test";
-        if (mode == "foreshore") {
+        if (mode == "foreshore" || mode == "junction") {
             Engine engine(1920, 1080, true, true, &ride.world);
-            motor::foreshoreMovie(ride, engine);
+            motor::foreshoreMovie(ride, engine, mode == "junction");
         } else if (mode == "demo" || mode == "story" || mode == "cinema" || mode == "scout" || mode == "riverside" ||
             mode == "survey") {
             bool preview = mode == "story" || mode == "scout" || mode == "survey";

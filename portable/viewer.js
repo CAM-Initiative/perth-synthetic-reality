@@ -12,7 +12,7 @@ import {
   ease,
   viewAngles,
 } from "./world.js";
-import { carMesh, placeCar, CAR_INSTANCE, PAINTS, PLAYER_PAINT } from "./car.js";
+import { carMesh, placeCar, visibleCars, CAR_INSTANCE, PAINTS, PLAYER_PAINT } from "./car.js";
 import { nearestRoad } from "./roads.js";
 import { buildNetwork, recycle, spawnTraffic, stepTraffic, trafficBlocked } from "./traffic.js";
 
@@ -180,7 +180,7 @@ async function start() {
   const carVertices = vertices(carData);
   const carPlaces = gl.createBuffer();
   gl.bindBuffer(gl.ARRAY_BUFFER, carPlaces);
-  for (const [index, size, offset] of [[3, 4, 0], [4, 2, 16], [5, 3, 24]]) {
+  for (const [index, size, offset] of [[3, 4, 0], [4, 2, 16], [5, 4, 24]]) {
     gl.vertexAttribPointer(index, size, gl.FLOAT, false, CAR_INSTANCE * 4, offset);
     gl.vertexAttribDivisor(index, 1);
     gl.enableVertexAttribArray(index);
@@ -240,6 +240,7 @@ async function start() {
     roadLayer = null,
     roadCount = 0,
     traffic = null,
+    visibleFleet,
     fleet = new Float32Array(CAR_INSTANCE); // the instances: the player, the traffic, the parked cars
   const TRAFFIC = 160; // moving cars. They stay within 700 m of the player.
   const wall = (px, pz) => gridBlocked(world.grid, px, pz);
@@ -285,9 +286,9 @@ async function start() {
     stepTraffic(traffic.cars, traffic.net, dt, car);
     // Each car follows the road: its height at the centre, its slope from the wheel positions.
     placeCar(fleet, 0, car, ground, PLAYER_PAINT);
-    traffic.cars.forEach((other, i) => placeCar(fleet, 1 + i, other, ground, PAINTS[i % PAINTS.length]));
-    gl.bindBuffer(gl.ARRAY_BUFFER, carPlaces);
-    gl.bufferSubData(gl.ARRAY_BUFFER, 0, fleet, 0, (1 + traffic.cars.length) * CAR_INSTANCE);
+    traffic.cars.forEach((other, i) =>
+      placeCar(fleet, 1 + i, other, ground, PAINTS[i % PAINTS.length], i % 3 === 1),
+    );
     // The chase camera eases after the car, so turns and stops feel heavy.
     const target = chaseTarget(car, fleet[1], wall);
     chase = snap
@@ -388,10 +389,11 @@ async function start() {
     const moving = 1 + traffic.cars.length;
     fleet = new Float32Array((moving + data.parked.length) * CAR_INSTANCE);
     data.parked.forEach(([px, pz, heading], i) =>
-      placeCar(fleet, moving + i, { x: px, z: pz, heading }, ground, PAINTS[(i * 7 + 3) % PAINTS.length]),
+      placeCar(fleet, moving + i, { x: px, z: pz, heading }, ground, PAINTS[(i * 7 + 3) % PAINTS.length], i % 3 === 2),
     );
     gl.bindBuffer(gl.ARRAY_BUFFER, carPlaces);
-    gl.bufferData(gl.ARRAY_BUFFER, fleet, gl.DYNAMIC_DRAW);
+    visibleFleet = new Float32Array(fleet.length);
+    gl.bufferData(gl.ARRAY_BUFFER, fleet.byteLength, gl.DYNAMIC_DRAW);
     driveButton.disabled = false;
   }
   loadDrive()
@@ -560,7 +562,10 @@ async function start() {
       gl.depthMask(true);
       gl.bindVertexArray(carVertices);
       gl.uniform1i(gl.getUniformLocation(city, "mobile"), 1);
-      gl.drawArraysInstanced(gl.TRIANGLES, 0, carData.length / 8, fleet.length / CAR_INSTANCE);
+      const visible = visibleCars(fleet, visibleFleet, eye, s, c, a, b, fx);
+      gl.bindBuffer(gl.ARRAY_BUFFER, carPlaces);
+      gl.bufferSubData(gl.ARRAY_BUFFER, 0, visibleFleet, 0, visible * CAR_INSTANCE);
+      gl.drawArraysInstanced(gl.TRIANGLES, 0, carData.length / 8, visible);
       gl.uniform1i(gl.getUniformLocation(city, "mobile"), 0);
       gl.bindVertexArray(cityMesh);
     }

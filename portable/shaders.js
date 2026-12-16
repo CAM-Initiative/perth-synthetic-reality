@@ -74,13 +74,13 @@ layout(location=1) in vec2 tex;
 layout(location=2) in vec4 rgba;
 // Drive mode, mobile 1: the vertices of a car use 1/256 m in the car frame (car.js).
 // Each instance has the position and the heading of its car (place), the road slope
-// along the car and across it (tilt) and its paint colour.
+// along the car and across it (tilt), paint colour and roof profile.
 layout(location=3) in vec4 place;
 layout(location=4) in vec2 tilt;
-layout(location=5) in vec3 paint;
+layout(location=5) in vec4 paint;
 uniform int pass;
 // With mobile 2 the vertices are the road layer (road_mesh.py): metres, matte.
-uniform int mobile;
+uniform highp int mobile;
 // With hide 1 the vertices with bit 5 of the material field are not drawn: the
 // stationary vehicles of the city, which the drive mode replaces with whole cars.
 uniform int hide;
@@ -97,9 +97,14 @@ void main(){
     kind=int(point.w)&15;
     if(mobile==1){
         vec3 q=point.xyz/256.;
+        // Keep the same tyre contact patches and beltline. Raise the
+        // crossover roof and carry it further back over the rear axle.
+        float roof=paint.a*clamp((q.y-.95)*2.1,0.,1.);
+        q.y+=.187*roof;
+        q.z-=.365*roof*smoothstep(.15,1.15,-q.z);
         float s=sin(place.w),c=cos(place.w);
         p=place.xyz+vec3(q.x*c+q.z*s,q.y+dot(q.zx,tilt),q.z*c-q.x*s);
-        if(kind==13) color.rgb=paint;
+        if(kind==13) color.rgb=paint.rgb;
     }
     if(mobile==2){p=point.xyz;kind=0;}
     if(hide==1&&mobile==0&&(int(point.w)&32)!=0){gl_Position=vec4(2.,2.,2.,1.);return;}
@@ -118,6 +123,7 @@ in vec2 uv;
 in vec4 color;
 flat in int kind;
 flat in int civic;
+uniform highp int mobile;
 uniform sampler2D ground;
 uniform highp sampler2DShadow shadow;
 uniform highp sampler2DShadow localShadow;
@@ -134,7 +140,17 @@ void main(){
     if(kind==5) col*=texture(ground,p.xz/7800.+.5).rgb;
     vec3 lit=col*(vec3(.39,.48,.62)+N.y*.14+direct*vec3(.75,.46,.24));
     lit*=mix(vec3(1),vec3(.2,.23,.35),night);
-    if(kind==1||kind==2||kind==3){
+    if(mobile==1 && (kind==3||kind==13||kind==9)){
+        // Automotive glass has a dark cabin behind it. The reflected sky
+        // brightens at grazing angles and each panel catches a sun glint.
+        vec3 r=reflect(v,N);
+        float edge=pow(1.-clamp(abs(dot(v,N)),0.,1.),4.);
+        vec3 sheen=skyLight(r)*smoothstep(-.36,.14,r.y);
+        float glint=pow(max(0.,dot(r,sun)),112.)*sunlight()*visibility;
+        if(kind==3) lit=.57*lit+sheen*(.22+.44*edge);
+        else lit+=sheen*(.09+.13*max(N.y,0.)+.26*edge);
+        lit+=solarTint()*glint*.54;
+    }else if(kind==1||kind==2||kind==3){
         vec2 grid=uv/vec2(kind==2?3.3:1.65,max(2.7,color.a*15.94));
         vec2 cell=fract(grid);
         float fade=1.-smoothstep(.55,1.5,fwidth(grid.x)+fwidth(grid.y));
@@ -157,7 +173,8 @@ void main(){
         lit=mix(lit,.26*lit+.74*reflection+light,glazing);
     }
     if(kind==7||kind==14) {
-        if(civic==1) lit+=col*(.22+1.45*night)*min(2.,max(.8,color.a*15.94));
+        if(mobile==1) lit+=col*((kind==14?.51:.16)+night*.89);
+        else if(civic==1) lit+=col*(.22+1.45*night)*min(2.,max(.8,color.a*15.94));
         else lit+=vec3(1.,.73,.35)*night;
     }
     float fog=1.-exp(-length(p-eye)*.00032);

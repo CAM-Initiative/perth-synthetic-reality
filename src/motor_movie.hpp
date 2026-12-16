@@ -27,6 +27,7 @@ struct ShutterPose {
         b.wheel = std::lerp(a.wheel, b.wheel, t);
         b.steer = std::lerp(a.steer, b.steer, t);
         b.speed = std::lerp(a.speed, b.speed, t);
+        b.travel = std::lerp(a.travel, b.travel, t);
         b.rpm = std::lerp(a.rpm, b.rpm, t);
     }
     void sample(const ShutterPose &prev, const Ride &ride, float t) {
@@ -40,9 +41,12 @@ struct ShutterPose {
     }
 };
 
-static void foreshoreMovie(Ride &ride, Engine &engine) {
+static void foreshoreMovie(Ride &ride, Engine &engine, bool junction) {
     constexpr int fps = 24, samples = Sound::rate / fps;
-    const string root = "build/motor/foreshore";
+    // The short inspection cut replays the same seeded cruise. Start at
+    // the approach and show the car waiting from behind the stop line.
+    const string root = junction ? "build/motor/junction" : "build/motor/foreshore";
+    const int first = junction ? 116 * fps : 0;
     fs::create_directories(root);
     fs::remove(root + ".ffmeta");
     // saveJpeg publishes each frame by atomic rename. Resume only on
@@ -59,10 +63,12 @@ static void foreshoreMovie(Ride &ride, Engine &engine) {
     ShutterPose previous, pose;
     int tick = 0, frame = 0, tail = 0;
     vector<pair<int, string>> chapters;
-    for (; tail < fps / 2; ++frame) {
+    for (; junction ? frame < 24 * fps : tail < fps / 2; ++frame) {
         @autoreleasepool {
             if (frame >= 510 * fps)
                 fail("Foreshore cruise did not finish");
+            int absolute = first + frame;
+            ride.hud.cockpit = !(junction && absolute >= 125 * fps && absolute < 131 * fps);
             ostringstream name;
             name << root << "/" << setw(4) << setfill('0') << frame << ".jpg";
             bool skip = resume && fs::exists(name.str()) && fs::file_size(name.str()) > 0;
@@ -70,7 +76,7 @@ static void foreshoreMovie(Ride &ride, Engine &engine) {
             for (int phase = 0; phase < 4; ++phase) {
                 // Four poses through a 180-degree shutter. Express time
                 // in ticks from frame zero to avoid drift over the cruise.
-                double time = (8 * frame + 5 + phase) * (60. / (8 * fps));
+                double time = (8 * absolute + 5 + phase) * (60. / (8 * fps));
                 while (tick < time) {
                     previous.remember(ride);
                     ride.tick(1.f / 60, 0, 0, false);
@@ -81,11 +87,11 @@ static void foreshoreMovie(Ride &ride, Engine &engine) {
                 pose.sample(previous, ride, float(time - tick + 1));
                 pose.swapWith(ride);
                 engine.driveFrame(cmd, ride.camera(), float(time / 60), ride.hud.night, ride.braking,
-                                  ride.cabin.pitch, ride.cabin.height, true, 4, phase);
+                                  ride.cabin.pitch, ride.cabin.height, ride.hud.cockpit, 4, phase);
                 pose.swapWith(ride);
             }
             if (!ride.cruising) {
-                if (!ride.hud.routeFinished || ride.route.station < ride.route.end() - 1)
+                if (junction || !ride.hud.routeFinished || ride.route.station < ride.route.end() - 1)
                     fail("Foreshore cruise ended before the map boundary");
                 ++tail; // Keep the stopped car in view during the final fade.
             }
@@ -113,5 +119,6 @@ static void foreshoreMovie(Ride &ride, Engine &engine) {
     }
     meta.close();
     fs::rename(root + ".ffmeta.part", root + ".ffmeta");
-    cout << "Foreshore complete, " << ride.world.player.travel << " m, " << frame << " frames" << endl;
+    cout << (junction ? "Barrack Street" : "Foreshore") << " complete, "
+         << frame << " frames, " << ride.world.player.travel << " m along the route" << endl;
 }

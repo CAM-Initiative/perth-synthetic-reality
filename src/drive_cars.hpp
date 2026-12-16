@@ -3,13 +3,14 @@
 #include <unordered_map>
 #include <vector>
 
-// Coachwork stations run from the nose (-Z) to the tail (+Z). Model 1
-// raises the beltline, lengthens the roof and adds wheel arch cladding.
+// Coachwork stations run from the nose (-Z) to the tail (+Z). A sedan,
+// high-riding crossover and long-roof wagon share the same wheelbase.
 static void driveCar(std::vector<float> &vertices, float x, float y, float z, float yawDegrees, V paint,
                      int model) {
-    const bool suv = model != 0;
+    const bool suv = model == 1, wagon = model == 2, hatch = suv || wagon;
     const float w = suv ? .971f : .938f, tyre = suv ? .372f : .344f;
     const float sill = suv ? .21f : .155f, lift = suv ? .098f : 0.f;
+    const float windowEnd = wagon ? 1.69f : suv ? 1.53f : 1.31f;
     const V black{.043f, .048f, .058f}, rubber{.088f, .091f, .098f}, chrome{.61f, .63f, .65f};
     const V glass{.072f, .106f, .15f}, red{1, .075f, .025f}, white{.89f, .95f, 1};
     const V origin{x, y, z};
@@ -58,9 +59,14 @@ static void driveCar(std::vector<float> &vertices, float x, float y, float z, fl
                 auto key = (cell(local.x) << 32) | (cell(local.y) << 16) | cell(local.z);
                 weld[key].push_back(vertices.size());
             }
+            // Glazing passes its car-local position to the cabin shader.
+            // Keep U negative to avoid the positive hub-height wheel tag.
+            bool glazing = material == 3 && energy >= 40.f;
             vertices.insert(vertices.end(),
                             {p.x, p.y, p.z, float(material), n.x, n.y, n.z, energy,
-                             axleZ == 0 ? 0.f : y + tyre, axleZ, 0, 0, color.x, color.y, color.z, 0});
+                             glazing ? local.x - 2.f : axleZ == 0 ? 0.f : y + tyre,
+                             glazing ? local.y - lift : axleZ, 0, 0, color.x, color.y, color.z,
+                             glazing ? local.z : 0.f});
         }
     };
     auto box = [&](V p, V dim, V col, int m = 0) {
@@ -122,6 +128,13 @@ static void driveCar(std::vector<float> &vertices, float x, float y, float z, fl
         float roof = a.roof + u * (b.roof - a.roof) + lift;
         roof += .014f * smooth((1.5f - std::abs(t - .2f)) / .8f);
         float cab = a.cabin + u * (b.cabin - a.cabin) + (suv ? .03f : 0.f);
+        if (wagon) {
+            // Carry the roof over the back seat and down a near-upright
+            // tailgate. The quarter glass, rails and rear screen follow it.
+            float longRoof = smooth((t + .64f) / .96f) * (1.f - smooth((t - 1.59f) / .62f));
+            roof += (1.481f - .043f * (t - .57f) * (t - .57f) - roof) * longRoof;
+            cab += .025f * longRoof;
+        }
         return Section{t, belt, roof, cab};
     };
     box(V{0, sill + .25f, 0}, V{1.372f, .5f, 4.46f}, black);
@@ -131,7 +144,7 @@ static void driveCar(std::vector<float> &vertices, float x, float y, float z, fl
     // stations exactly at door pillars and transitions into the glass.
     std::vector<float> stations{-1,   -.893f, -.837f, -.72f, -.63f, -.49f,  -.15f, .22f,  .306f, .47f,
                                 .74f, 1.f,    1.055f, 1.22f, 1.31f, 1.346f, 1.42f, 1.53f, 1.61f};
-    const float top = suv ? 1.44f : .88f, base = suv ? 2.085f : 1.82f;
+    const float top = wagon ? 1.61f : suv ? 1.44f : .88f, base = hatch ? 2.085f : 1.82f;
     for (float f : {.045f, .16f, .42f, .68f, .89f, .95f})
         stations.push_back(top + (base - top) * f);
     for (auto p : profiles)
@@ -213,16 +226,15 @@ static void driveCar(std::vector<float> &vertices, float x, float y, float z, fl
             }
             if (k == 8 || k == 9 || k == 10) {
                 // Pinch the glass into the painted sail panel at the C pillar.
-                float end = suv ? 1.53f : 1.31f;
-                float taper = smooth((t - end + .17f) / .17f);
+                float taper = smooth((t - windowEnd + .23f) / .23f);
                 float center = glassBase + .47f * (glassTop - glassBase);
-                if (t <= end && t >= end - .21f) {
-                    l += (center - l) * taper * (k == 8 ? .51f : .70f);
-                    b += (.753f - b) * taper * (k == 8 ? .39f : .47f);
+                if (t <= windowEnd) {
+                    float pinch = taper * (wagon ? .13f : suv ? .30f : .67f);
+                    l += (center - l) * pinch;
+                    b += (.753f - b) * pinch * .60f;
                 }
             }
-            float qEnd = suv ? 1.53f : 1.31f;
-            if (k >= 8 && k <= 11 && (t > qEnd || t < -.838f)) {
+            if (k >= 8 && k <= 11 && (t > windowEnd || t < -.838f)) {
                 // Blend the painted uprights continuously into the rails instead
                 // of carrying the profile of the window into the rear quarter.
                 float u = (k - 7.f) / 5.f;
@@ -248,7 +260,7 @@ static void driveCar(std::vector<float> &vertices, float x, float y, float z, fl
         for (size_t i = 1; i < stations.size(); i++) {
             Section a = section(stations[i - 1]), b = section(stations[i]);
             float t = (a.station + b.station) * .5f;
-            bool windows = t > -.837f && t < (suv ? 1.53f : 1.31f);
+            bool windows = t > -.837f && t < windowEnd;
             bool pillar = t < -.72f || (t > .22f && t < .306f) || (t > 1.f && t < 1.055f);
             bool screen = (t > -1.f && t < -.24f) || (t > top && t < base);
             for (int k = 0; k < 15; k++) {
@@ -263,8 +275,8 @@ static void driveCar(std::vector<float> &vertices, float x, float y, float z, fl
                     mat = 9;
                 }
                 if (k == 9 && windows) {
-                    col = pillar ? black : (t > .22f ? glass : glass * 1.22f);
-                    mat = pillar ? 0 : (t > .22f ? 13 : 3);
+                    col = pillar ? black : glass;
+                    mat = pillar ? 0 : 3;
                 }
                 if (k == 10 && windows) {
                     V v0 = flank(a, 10), v1 = flank(b, 10), u0 = flank(a, 11), u1 = flank(b, 11);
@@ -283,17 +295,6 @@ static void driveCar(std::vector<float> &vertices, float x, float y, float z, fl
                 if (k >= 12 && screen) {
                     col = glass;
                     mat = 3;
-                    if (t > 0) {
-                        // Approximate the seen-through cabin beyond tinted glass:
-                        // brighter centre, side pillars and headrest silhouettes.
-                        float u = (t - top) / (base - top);
-                        col = V{.115f, .15f, .175f};
-                        mat = 13;
-                        if (u > .16f && u < .68f && k > 12)
-                            col = V{.193f, .227f, .252f};
-                        if (u > .42f && k == 13)
-                            col = black;
-                    }
                 }
                 if (k >= 1 && k < 5) {
                     // Subdivide the door section; sample normals at the true
@@ -327,17 +328,12 @@ static void driveCar(std::vector<float> &vertices, float x, float y, float z, fl
                     segment(0, .5f);
                     segment(.5f, 1);
                 } else {
-                    size_t start = vertices.size();
+                    // Rear glass has the same cabin projection as the
+                    // side windows plus a grid of demister wires.
+                    float paneTag = k >= 12 && t > 0 ? 43.f : 40.f;
                     quad(flank(a, k), flank(b, k), flank(b, k + 1), flank(a, k + 1),
-                         k >= 7 && k != 9 ? up : side, col, mat);
-                    if (k >= 12 && t > top && t < base && start < vertices.size()) {
-                        // Store distance down the pane. The shader can then filter
-                        // the heater wires without thin strips fighting the glass.
-                        for (int j = 0; j < 6; ++j) {
-                            float z = j == 1 || j == 2 || j == 3 ? b.station : a.station;
-                            vertices[start + 16 * j + 15] = -1.f - (z - top) / (base - top);
-                        }
-                    }
+                         k >= 7 && k != 9 ? up : side, col, mat,
+                         mat == 3 && yawDegrees == 0 ? paneTag + model : 0.f);
                 }
             }
         }
@@ -369,7 +365,22 @@ static void driveCar(std::vector<float> &vertices, float x, float y, float z, fl
             float a = i * .125f, b = a + .125f;
             quad(seal(a, 0), seal(b, 0), seal(b, .12f), seal(a, .12f), up, black, 13);
         }
-        if (suv) {
+        if (hatch) {
+            // Two low roof rails follow the roof crown, widening at
+            // their mounting feet. The wagon gets a satin-metal finish.
+            auto rail = [&](float f, float offset, float rise) {
+                float t = -.205f + (top + .105f) * f;
+                float end = smooth(std::min(f, 1.f - f) * 9.f);
+                return V{s * (.543f + offset * (.036f - .011f * end)),
+                         section(t).roof + .012f + .056f * rise * end, t};
+            };
+            for (int j = 0; j < 20; ++j) {
+                float a = j / 20.f, b = (j + 1) / 20.f;
+                for (float face : {-1.f, 1.f})
+                    quad(rail(a, face, 0), rail(b, face, 0), rail(b, face, 1), rail(a, face, 1),
+                         face * side, wagon ? chrome * .8f : black, 9);
+                quad(rail(a, -1, 1), rail(b, -1, 1), rail(b, 1, 1), rail(a, 1, 1), up, chrome * .78f, 9);
+            }
             V a = pane(12, 0, 0), b = pane(15, 0, 0);
             V lip{0, .012f, .144f}, h{0, .031f, 0};
             quad(a + h, b + h, b + lip + h, a + lip + h, up, paint, 13);
@@ -406,10 +417,24 @@ static void driveCar(std::vector<float> &vertices, float x, float y, float z, fl
         quad(a, fin(-.13f, 0, 0), fin(.052f, 0, .094f), c, up, paint, 13);
         quad(b, fin(.068f, 0, 0), fin(.052f, 0, .094f), c, V{0, 0, 1}, rubber);
         for (float t : {.117f, .964f}) {
-            float h = section(t).belt - .091f, x = width(t, h);
-            V latch{s * x, h, t};
-            box(latch, V{.024f, .032f, .166f}, black);
-            box(latch + side * .009f + up * .005f, V{.019f, .019f, .150f}, chrome * .78f, 9);
+            float h = section(t).belt - .091f;
+            auto grip = [&](float f, float v, float depth) {
+                float z = t + .096f * f;
+                float y = h + v * (.021f - .011f * powf(f, 6)) + .003f * f;
+                return V{s * (width(z, y) + depth), y, z};
+            };
+            for (int j = -5; j < 5; ++j) {
+                float a = j / 5.f, b = (j + 1) / 5.f;
+                auto pull = [&](float f, float v) {
+                    float depth = suv ? .026f * (1 - powf(f, 6)) : .006f;
+                    return grip(f * .94f, v, .012f + depth);
+                };
+                quad(grip(a, -1, .009f), grip(b, -1, .009f), grip(b, 1, .009f), grip(a, 1, .009f), side,
+                     black);
+                quad(pull(a, -.42f), pull(b, -.42f), pull(b, .48f), pull(a, .48f), side, paint, 13);
+                quad(pull(a, .48f), pull(b, .48f), grip(b * .94f, .78f, .011f),
+                     grip(a * .94f, .78f, .011f), up, chrome, 9);
+            }
         }
         // The sill connects the flared lips of both wheel housings.
         for (int k = 0; k < 3; k++) {
@@ -425,7 +450,16 @@ static void driveCar(std::vector<float> &vertices, float x, float y, float z, fl
                      k == 2 ? chrome * .46f : black, k == 2 ? 9 : 0);
             }
         }
-        box(V{s * .883f, .961f + lift, -.65f}, V{.206f, .044f, .091f}, rubber);
+        // The pedestal grows out of the painted shoulder below the
+        // quarter-light, with a tapered rubber foot under the mirror cap.
+        V foot{s * (w - .078f), .858f + lift, -.664f}, neck{s * .997f, .976f + lift, -.596f};
+        auto collar = [&](int i, float f) {
+            float a = i * 30.f * rad;
+            float width = .035f - .015f * f;
+            return foot + (neck - foot) * f + V{s * width * cosf(a), -width * cosf(a), .059f * sinf(a)};
+        };
+        for (int i = 0; i < 12; ++i)
+            quad(collar(i, 0), collar(i + 1, 0), collar(i + 1, 1), collar(i, 1), collar(i, 0) - foot, rubber);
         V mirror{s * 1.029f, 1.f + lift, -.535f};
         for (int k = 0; k < 12; k++) {
             auto rim = [&](int i) -> V {
@@ -477,25 +511,42 @@ static void driveCar(std::vector<float> &vertices, float x, float y, float z, fl
                     quad(pt(a, k), pt(b, k), pt(b, k + 1), pt(a, k + 1), normal,
                          metal ? chrome * (k == 10 ? .41f : .85f) : rubber * 1.18f, metal ? 9 : 0);
                 }
-                if (i % 4 == 0) {
-                    // Forked diamond-cut spoke with a dark bevel and a thin polished edge.
-                    for (float direction : {-1.f, 1.f}) {
-                        auto arm = [&](float t, float u, float depth) {
-                            float angle = a + .115f * t + direction * (.153f * t + u * (.164f - .108f * t));
-                            return wheel(angle, depth, .151f + .55f * t);
-                        };
-                        quad(arm(0, -1, -.012f), arm(0, 1, -.012f), arm(1, 1, -.012f), arm(1, -1, -.012f),
-                             side, chrome * .80f, 9);
-                        quad(arm(0, 1, -.012f), arm(0, 1, -.032f), arm(1, 1, -.032f), arm(1, 1, -.012f), side,
-                             chrome * .47f, 9);
-                    }
-                }
                 for (int j = 0; j < 3; j++) {
                     float r = j == 0 ? .162f : (j == 1 ? .129f : .103f),
                           inner = j == 0 ? .129f : (j == 1 ? .103f : 0);
                     quad(wheel(a, -.008f, r), wheel(b, -.008f, r), wheel(b, -.008f, inner),
                          wheel(a, -.008f, inner), side, j == 1 ? chrome : rubber, 9);
                 }
+            }
+            // Split five-spokes for the crossover, swept turbines on the
+            // wagon and a finer mesh face on the sedan. Each facet rolls
+            // with the hub while the caliper stays on the upright.
+            int spokes = suv ? 5 : wagon ? 10 : 8;
+            for (int i = 0; i < spokes; ++i)
+                for (float direction : {-1.f, 1.f}) {
+                    auto arm = [&](float t, float u, float depth) {
+                        float spread = wagon ? .065f : suv ? .24f : .16f;
+                        float half = (suv ? .225f : .152f) * (1.f - .6f * t);
+                        float twist = wagon ? .296f : suv ? 0.f : .083f;
+                        float angle = i * (2.f * float(M_PI) / spokes) + twist * t +
+                                      direction * (spread * t + u * half);
+                        return wheel(angle, depth, .18f + .516f * t);
+                    };
+                    quad(arm(0, -1, -.011f), arm(0, 1, -.011f), arm(1, 1, -.018f), arm(1, -1, -.018f),
+                         side, chrome * (wagon ? .64f : .87f), 9);
+                    quad(arm(0, 1, -.011f), arm(0, 1, -.032f), arm(1, 1, -.032f), arm(1, 1, -.018f),
+                         side, chrome * .42f, 9);
+                    quad(arm(0, -1, -.011f), arm(0, -.54f, -.009f), arm(1, -.54f, -.016f),
+                         arm(1, -1, -.018f), side, chrome * 1.19f, 9);
+                }
+            for (int i = 0; i < 5; ++i) {
+                V centre = wheel(i * 72.f * rad, -.006f, .163f);
+                auto lug = [&](int j) {
+                    float a = j * 60.f * rad;
+                    return centre + V{0, .009f * sinf(a), .009f * cosf(a)};
+                };
+                quad(lug(0), lug(1), lug(2), lug(3), side, chrome * .47f, 9);
+                quad(lug(3), lug(4), lug(5), lug(0), side, chrome, 9);
             }
             axleZ = 0;
             // The front brake caliper is fixed to the upright behind the rim.
@@ -559,7 +610,7 @@ static void driveCar(std::vector<float> &vertices, float x, float y, float z, fl
             }
         }
         if (rear) {
-            if (suv) {
+            if (hatch) {
                 V root{.10f, end.belt + .221f, base + .008f}, tip{-.48f, end.belt + .24f, base - .004f};
                 V edge{0, .016f, 0};
                 quad(root, tip, tip + edge, root + edge, face, black);
@@ -567,7 +618,8 @@ static void driveCar(std::vector<float> &vertices, float x, float y, float z, fl
             }
             // The high lip of the deck shades the recessed centre light strip.
             fascia(-.428f, .428f, h + .003f, h + .05f, .013f, black, 13);
-            fascia(-.428f, .428f, h + .027f, h + .043f, .022f, red, 14, .91f);
+            if (!suv)
+                fascia(-.428f, .428f, h + .027f, h + .043f, .022f, red, 14, .91f);
             fascia(-.29f, .29f, h - .246f, h - .057f, .009f, paint * .66f, 13);
             fascia(-.29f, .29f, h - .072f, h - .057f, .017f, chrome * .68f, 9);
             for (float e : {-1.f, 1.f}) {
@@ -576,17 +628,31 @@ static void driveCar(std::vector<float> &vertices, float x, float y, float z, fl
             }
         } else {
             fascia(-.525f, .525f, sill + .085f, h - .04f, .016f, black);
-            for (int i = 0; i < 6; i++)
-                fascia(-.514f, .514f, h - .045f * i - .055f, h - .045f * i - .049f, .024f, chrome * .41f, 9);
+            if (suv) {
+                for (int i = -12; i <= 12; ++i)
+                    fascia(.041f * i - .005f, .041f * i + .005f, sill + .102f, h - .048f, .023f,
+                           chrome * .54f, 9);
+            } else
+                for (int i = 0; i < 6; i++)
+                    fascia(-.514f, .514f, h - .045f * i - .055f, h - .045f * i - .049f, .024f,
+                           chrome * .47f, 9);
         }
         for (float sign : {-1.f, 1.f}) {
             // Arcing LED blades and reflector lenses taper into the quarters.
             auto blade = [&](float x0, float x1, float top, float bottom, float depth, V color, int mat,
                              float energy = 0.f) {
                 auto corner = [&](float a, float v) {
-                    float width = smooth(a * 3.f) * .078f + .041f;
-                    float y = h + .026f + v * width + .022f * a * a - .024f * sin(3.141593f * a);
-                    return skin(sign * (.418f + .481f * a), y, end.station) + face * depth;
+                    float f = std::min(a, 1.f);
+                    float turn = (a - f) * 2.5f;
+                    float lens = .041f + smooth(f * 3.f) * (suv ? .10f : .076f);
+                    float y = h + .026f + v * lens * (1.f - .88f * turn) +
+                              .011f * f * f - .024f * sin(3.141593f * f) + .068f * turn;
+                    // Fold the lens around the corner and taper the light
+                    // bar back into the flank instead of ending in mid-air.
+                    float t = end.station - s * turn * (suv ? .46f : .39f);
+                    float edge = width(t, y) + depth * 1.36f;
+                    float x = .418f + (edge - .418f) * f;
+                    return skin(sign * x, y, t) + face * depth * (1.f - turn);
                 };
                 int n = int((x1 - x0) * 16) + 1;
                 for (int k = 0; k < n; k++) {
@@ -595,12 +661,14 @@ static void driveCar(std::vector<float> &vertices, float x, float y, float z, fl
                          mat, energy);
                 }
             };
-            blade(0, 1, .56f, -.57f, .019f, rear ? V{.32f, .027f, .03f} : black, 9);
-            blade(0, .98f, .42f, .25f, .027f, rear ? red : white, 14, rear ? 2.2f : 3.5f);
-            blade(.33f, .92f, -.29f, -.395f, .028f, rear ? red : white, 14, rear ? .85f : 1.f);
-            for (int i = 0; i < 6; i++) {
-                float t = .427f + i * .078f;
-                blade(t, t + .047f, .12f, -.185f, .027f, rear ? red : white, 14, rear ? .72f : 6.f);
+            blade(0, 1.4f, .56f, -.57f, .014f, rear ? V{.34f, .027f, .03f} : black, 9);
+            blade(0, 1.375f, .42f, .25f, .022f, rear ? red : white, 14, rear ? 2.2f : 3.f);
+            blade(.33f, 1.26f, -.29f, -.395f, .022f, rear ? red : white, 14, rear ? .85f : 1.f);
+            int lenses = suv ? 3 : wagon ? 5 : 6;
+            for (int i = 0; i < lenses; i++) {
+                float t = .427f + i * .475f / lenses;
+                blade(t, t + .266f / lenses, .12f, -.185f, .022f, rear ? red : white, 14,
+                      rear ? .72f : 4.8f);
             }
             float lo = sill + (rear ? .125f : .106f);
             fascia(sign * .591f, sign * .81f, lo, lo + (rear ? .068f : .138f), rear ? .069f : .023f, black,

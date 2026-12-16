@@ -1,19 +1,94 @@
 <h1 align="center">Perth · Synthetic Reality</h1>
-
+<p align="center">Fly over the Swan River and drive the Perth foreshore at sunset in a 3D city built from open data.</p>
 <p align="center">
-  Could <strong>GPT-6.3 Astra Ultra</strong> build a 3D city from open maps, write its own renderer and fly a camera through it?
+  <strong><a href="https://elcronos.github.io/perth-synthetic-reality/">Explore in your browser</a></strong> &nbsp; · &nbsp;
+  <a href="https://elcronos.github.io/perth-synthetic-reality/films/">Watch the films</a> &nbsp; · &nbsp;
+  <a href="#macos">Build on macOS</a> &nbsp; · &nbsp;
+  <a href="#windows-and-web">Windows and web</a>
 </p>
 
-<p align="center">
-  <strong><a href="https://elcronos.github.io/perth-synthetic-reality/">Explore Perth in 3D</a></strong> &nbsp;·&nbsp;
-  <a href="https://github.com/elcronos/perth-synthetic-reality/releases/download/v1.0.0/perth-reveal-4k.mp4">Download the 4K film</a> &nbsp;·&nbsp;
-  <a href="docs/ORIGINAL-PROMPT.md">Read my original prompt</a> &nbsp;·&nbsp;
-  <a href="#run-it-yourself">Run it yourself</a>
-</p>
+| [Fly over Perth](https://github.com/elcronos/perth-synthetic-reality/releases/download/v1.0.0/perth-reveal-4k.mp4) | [Drive through Perth](https://elcronos.github.io/perth-synthetic-reality/films/foreshore-cruise/) |
+| --- | --- |
+| [![The Perth skyline beyond the arches of Elizabeth Quay Bridge](docs/images/swan.jpg)](https://github.com/elcronos/perth-synthetic-reality/releases/download/v1.0.0/perth-reveal-4k.mp4) | [![Driver’s view of a sedan and a crossover beside the river](docs/images/riverside-fleet.jpg)](https://elcronos.github.io/perth-synthetic-reality/films/foreshore-cruise/) |
+| Pause the flight, detach the camera and orbit a frozen moment at Elizabeth Quay. | Drive the mapped streets or follow a guided 4.85 km route from Plain Street to Mounts Bay Road. |
 
-![A ferry crosses the Swan River towards the camera, with the double arches of Elizabeth Quay Bridge and the Perth skyline behind it](docs/images/swan.jpg)
+*Native Metal renders. Traffic is staged in the right-hand still to show the latest car models. Map data © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright) · [Data and film credits](CREDITS.md)*
 
-*Over the Swan River, 15.5 seconds into the flight. Rendered in C++ and Metal. Map data © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright) · [Full credits](CREDITS.md)*
+## Films
+
+| Film | Duration | Playback |
+| --- | ---: | --- |
+| **[Barrack Street](https://elcronos.github.io/perth-synthetic-reality/films/barrack-street/)** · Watch the car stop at the lights and turn past the Ritz-Carlton | 0:24 | [1080p MP4](https://elcronos.github.io/perth-synthetic-reality/films/barrack-street.mp4) |
+| **[Foreshore Cruise](https://elcronos.github.io/perth-synthetic-reality/films/foreshore-cruise/)** · Seven chapters from Plain Street to the Old Swan Brewery and beyond | 6:20 | [720p MP4](https://elcronos.github.io/perth-synthetic-reality/films/foreshore-cruise.mp4) |
+| **[Riverside Drive](https://elcronos.github.io/perth-synthetic-reality/films/riverside-drive/)** · The original sunset approach to Barrack Square | 0:40 | [1080p MP4](https://elcronos.github.io/perth-synthetic-reality/films/riverside-drive.mp4) |
+| **The Reveal** · Aerial flight, time freeze and free camera | 1:00 | [4K download](https://github.com/elcronos/perth-synthetic-reality/releases/download/v1.0.0/perth-reveal-4k.mp4) |
+
+The two longer driving films show earlier versions of the scene. The current simulation takes about **6:29** to complete the cruise, including a wait at the Riverside Drive lights. [How to render each film](docs/RENDER.md#foreshore-cruise)
+
+## Run it yourself
+
+### macOS
+
+The native C++20 and Metal project builds one application with a flight viewer, a driving simulator and an offline renderer. Use an Apple silicon Mac with Metal ray tracing support, [Command Line Tools](https://developer.apple.com/documentation/xcode/installing-the-command-line-tools), [Homebrew](https://brew.sh/) and at least 2 GB of free space.
+
+```sh
+git clone https://github.com/elcronos/perth-synthetic-reality.git
+cd perth-synthetic-reality
+brew install sdl2-compat jpeg-turbo
+./Perth.command
+```
+
+The first launch builds the app and verifies the [329 MiB scene](https://github.com/elcronos/perth-synthetic-reality/releases/download/v1.0.0/perth-scene.zip). Double-click **Perth.command** next time. Choose **Fly over Perth** or **Drive through Perth**. The two original Finder shortcuts still launch their respective modes directly.
+
+| Mode | Launch from Terminal | Try this first |
+| --- | --- | --- |
+| Flight | `./build/perth flight` | Pause with **Space** at 0:18, press **F** to detach, drag to look around, and press **N** for night. |
+| Drive | `./build/perth drive` | Press **V** to cruise or **WASD** to take control. Press **C** for the chase camera, **M** for the map and **H** for help. |
+
+[Build a standalone Perth.app](docs/RENDER.md#build-and-check-the-mac-app) · [Driving controls](docs/RENDER.md#drive-the-city) · [Camera controls](#flight-controls) · [Tests](docs/RENDER.md#verification)
+
+### Windows and web
+
+**[Open the WebGL viewer](https://elcronos.github.io/perth-synthetic-reality/)** in Chrome or Edge with hardware acceleration enabled. Choose one of five aerial viewpoints, press **C** to drive, **M** to browse the map and **Esc** to return to orbit.
+
+To build the offline browser version on Windows, install Python 3.10 or later, [extract the source ZIP](https://github.com/elcronos/perth-synthetic-reality/archive/refs/heads/main.zip) and run these commands in PowerShell from the project root.
+
+```powershell
+py -3 portable\bundle.py
+Start-Process .\build\release\perth-demo.html
+```
+
+The [browser version](portable/README.md) includes orbit views, a chase camera and traffic. The native flight timeline, cockpit, cruise and high-resolution movie renderer require macOS. Browser testing used Chrome on macOS. Windows hardware remains untested.
+
+### Flight controls
+
+<details>
+<summary>Keyboard shortcuts and a first still render</summary>
+
+| Control | Action |
+| --- | --- |
+| Space · ← / → | Play or pause · step one frame |
+| 1 / 2 / 3 / 4 / 5 | Flight, Elizabeth Quay, Kings Park, rooftops, Civic Heart |
+| F · drag · scroll | Detach or rejoin · look around · change lens |
+| W A S D · E / Q · Shift | Move · rise or descend · travel faster |
+| N · [ / ] | Toggle night · adjust lighting gradually |
+| R · Home · Esc | Resume on the path · restart · quit |
+
+After closing the viewer, render frame 432 (18 seconds at 24 fps) with four samples. Look for `build/first/0432.jpg`.
+
+```sh
+./build/perth 1280 720 4 432 432 build/first 1 --still
+```
+
+If an extracted ZIP lost its executable permissions, run `chmod +x ./*.sh ./*.command scripts/*.sh` in the project folder. The [rendering guide](docs/RENDER.md) covers the full 4K sequence, audio and export.
+
+</details>
+
+## At street level
+
+[agileandy’s browser driving contribution](https://github.com/elcronos/perth-synthetic-reality/pull/1) brought the road network, vehicle physics, map and traffic to the project. The native simulator shares those roads and adds a right-hand-drive cabin, live mirrors, 3D instruments, stereo sound and reflections. The sedan, crossover and wagon share a palette of 12 finishes.
+
+The road network spans about 182 km. [City of Perth kerb surveys](geo/README.md#road-widths-and-parking) inform 21 km of road widths. The [visual review](docs/FORESHORE_REVIEW.md) compares the model with the route footage and landmark photographs. Buildings, signs and signal timing are reconstructions for the simulation.
 
 ## The experiment
 
@@ -37,88 +112,6 @@ You can see that test in the [60-second film](https://github.com/elcronos/perth-
 
 [Read the full brief verbatim](docs/ORIGINAL-PROMPT.md) · [Reproduce this checkout](PROMPT.md#run-this-project) · [Start from an empty folder](PROMPT.md#start-with-an-empty-folder)
 
-## Run it yourself
-
-### Drive through Perth
-
-**Apple silicon Mac** · Open **Drive Perth.app** if you have a packaged build. From this checkout, follow the [native setup](docs/RENDER.md#drive-the-city) and double-click [Drive Perth.command](Drive%20Perth.command). The drive starts on Riverside Drive at sunset. Press **V** for the [4.85 km foreshore cruise](docs/RENDER.md#foreshore-cruise) from Plain Street past the Bell Tower, Elizabeth Quay and the Old Swan Brewery to the map edge on Mounts Bay Road. Press **B** to try the turn into Barrack Square. Steer with **WASD** or the arrows. Press **C** and drag to see the car from the side. Press **M** to jump to a street or browse the [photo guide](references/ATTRIBUTION.md), **N** for night and **H** for the controls. **G** opens Google Street View near the current 3D camera in your browser.
-
-The [WebGL contribution by agileandy](https://github.com/elcronos/perth-synthetic-reality/pull/1) supplies the road network, driving and map features. The Metal version adds a right-hand-drive 3D cockpit, working instruments, a live rear-view mirror, detailed cars, changing reflections and stereo sound. Across the 182 km road network, the native scene uses mapped pavements and shopfronts, street furniture, and planting locations from the City of Perth and OpenStreetMap. [City kerb lines](geo/README.md#road-widths-and-parking) inform 21 km of road widths. Select **Wellington Buildings** in the photo guide to compare the corner of William and Wellington Streets with the model, then press **W** to drive north from Murray Street.
-
-**Windows, macOS or Linux** · Build the [single-file browser edition](portable/README.md#single-file-demo) from this checkout, open it and select **Drive**. It has a chase camera and the interactive map. The original hosted release linked below predates the new driving controls.
-
-To make a 40-second film without the map or controls, run `./scripts/drive-demo.sh cinema` on a Mac with the [native setup](docs/RENDER.md#drive-the-city). It saves `film/Perth - City at Dusk.mp4`. The four cockpit shots follow Riverside Drive, Terrace Road, James Street and William Street.
-
-For the original fixed-camera shot, [render the Riverside Drive film](docs/RENDER.md#drive-into-perth-at-sunset) on an Apple silicon Mac. The 40-second shot follows the westbound lanes along the Swan River towards Barrack Square.
-
-### Explore in a browser
-
-**[Open the live demo](https://elcronos.github.io/perth-synthetic-reality/)** on Windows, macOS or Linux in a recent browser with WebGL 2 and hardware acceleration. The whole scene loads in one 12 MB HTML file. No installation or API key is required.
-
-1. Start at **Elizabeth Quay**. Drag to orbit and scroll to zoom. Press **Space** to pause or resume.
-2. Choose **Civic Heart** from the five viewpoints and look up at the sloping glass crown.
-3. Choose **West sunset** and move the **Sunset → Night** slider. Watch the sun drop below the horizon and its reflection fade from the river.
-
-For offline use, [download the same HTML file](https://github.com/elcronos/perth-synthetic-reality/releases/download/v1.0.1/perth-demo.html) and double-click it. The WebGL viewer uses lighter geometry, mirrored water and stationary traffic. The native Mac app adds the film timeline, free flight, moving traffic and ray-traced reflections.
-
-<details>
-<summary><strong>Run the web version from source on Windows, macOS or Linux</strong></summary>
-
-[Download and extract the source ZIP](https://github.com/elcronos/perth-synthetic-reality/archive/refs/heads/main.zip) or clone the repository. Open a terminal in the folder containing this README and start a local server with Python 3.
-
-**Windows PowerShell**
-
-```powershell
-py -m http.server 8080 --bind 127.0.0.1 --directory portable
-```
-
-**macOS or Linux**
-
-```sh
-python3 -m http.server 8080 --bind 127.0.0.1 --directory portable
-```
-
-Visit [127.0.0.1:8080](http://127.0.0.1:8080/) and keep the terminal open. Press **Ctrl+C** to stop the server. The [browser guide](portable/README.md) covers rebuilding the single HTML file and troubleshooting. The viewer was tested in Chrome on macOS, including a narrow screen layout. Windows and Linux testing is still pending.
-
-</details>
-
-### Fly the original camera on Mac
-
-Use an **Apple silicon Mac** with Metal ray tracing support, [Apple Command Line Tools](https://developer.apple.com/documentation/xcode/installing-the-command-line-tools), [Homebrew](https://brew.sh/) and about 2 GB of free disk space. Run `xcode-select --install` first if you need the developer tools.
-
-```sh
-git clone https://github.com/elcronos/perth-synthetic-reality.git
-cd perth-synthetic-reality
-brew install sdl2-compat jpeg-turbo
-./View\ Perth.command
-```
-
-The launcher builds the viewer, downloads the [329 MiB scene](https://github.com/elcronos/perth-synthetic-reality/releases/download/v1.0.0/perth-scene.zip) on first use and verifies its SHA-256. On subsequent visits, double-click **View Perth.command**.
-
-**Recreate the reveal.** Pause at 18 seconds, choose **Detach camera**, drag to look around and press **N** for night. The ferry wakes stay in place. Press **R** to resume the flight. The app is silent. The films include stereo audio.
-
-<details>
-<summary><strong>Mac controls and first render</strong></summary>
-
-| Control | Action |
-| --- | --- |
-| Space · ← / → | Play or pause · step one frame |
-| 1 / 2 / 3 / 4 / 5 | Flight, Elizabeth Quay, Kings Park, rooftops, Civic Heart |
-| F · drag · scroll | Detach or rejoin · look around · change lens |
-| W A S D · E / Q · Shift | Move · rise or descend · travel faster |
-| N · [ / ] | Toggle night · adjust lighting gradually |
-| R · Home · Esc | Resume on the path · restart · quit |
-
-After closing the viewer, render frame 432 (18 seconds at 24 fps) with four samples. Look for `build/first/0432.jpg`.
-
-```sh
-./build/perth 1280 720 4 432 432 build/first 1 --still
-```
-
-If an extracted ZIP lost its executable permissions, run `chmod +x ./*.sh ./*.command scripts/*.sh` in the project folder. The [rendering guide](docs/RENDER.md) covers the full 4K sequence, audio and export.
-
-</details>
-
 ## How the city is made
 
 ![Four stages of the Perth map showing streets, building outlines, a tilted terrain surface and extruded buildings](docs/images/map-stages.jpg)
@@ -129,7 +122,7 @@ If an extracted ZIP lost its executable permissions, run `chmod +x ./*.sh ./*.co
 2. **Shape the ground.** [The elevation pipeline](geo/elevation.py) filters trees and rooftops from the Copernicus GLO-30 surface model and aligns the shore with the water. The source resolution is about 30 metres.
 3. **Raise the buildings.** [Footprint matching](geo/supplement.py) fills gaps with Microsoft building data. [The mesh builder](geo/city.py) uses mapped heights or floor counts first, then matched predictions and local estimates. The regional mesh contains **110,173 buildings and building parts**.
 4. **Add the details that identify Perth.** [Landmark models](landmarks/build.py) replace generic extrusions at sites such as the Bell Tower, the quay bridge and Civic Heart. [The scene generators](life/README.md) add trees, road traffic, ferries and wakes.
-5. **Light the scene.** [Metal shaders](src/perth.metal) draw the visible surfaces and trace rays into the static scene for reflections in glass and water. The renderer combines 16 exposures for each film frame to smooth edges and motion.
+5. **Light the scene.** [Metal shaders](src/perth.metal) draw the visible surfaces and trace rays into the static scene for reflections in glass and water. The aerial renderer combines 16 exposures for each film frame to smooth edges and motion.
 6. **Move the camera independently.** [The camera code](src/camera.hpp) interpolates position, orientation and lens settings along the flight path. Holding the world clock at 18 seconds lets the camera move while every boat stays put.
 
 [Download the narrated 4:5 walkthrough](https://github.com/elcronos/perth-synthetic-reality/releases/download/v1.0.0/perth-openstreetmap-4x5.mp4) to see the map become a city at **00:18**. [Narration](docs/narration.txt) · [Subtitles](docs/narration.srt) · [Ambient version](https://github.com/elcronos/perth-synthetic-reality/releases/download/v1.0.0/perth-ambient-4x5.mp4)
@@ -153,7 +146,7 @@ Select **Civic Heart** in the [live viewer](https://elcronos.github.io/perth-syn
 
 The original **40-second flight** consists of **960 frames at 3840 × 2160 and 24 fps**. The [render log](docs/evidence/flight-render.log) records **9 minutes 29 seconds** for those frames on an M1 Max MacBook Pro with 64 GB of unified memory.
 
-The original build and export took about **28 minutes of active work** across two sessions. A usage limit interrupted the run for nearly five hours. The browser viewer, Civic Heart revisions, portrait edits and open-source packaging came later. The [production report](REPORT.md) gives the timeline, repeatability checks and GPU measurements.
+The [production report](REPORT.md) records the original timeline, repeatability checks and GPU measurements.
 
 Photorealism was the goal. The river crossing holds up best. Repeated roofs, simplified trees and estimated façades are easier to spot up close. The model combines several stages of Perth’s development, and some heights are inferred. The original prompt’s test with a Perth resident is still open.
 

@@ -64,13 +64,33 @@ inline void lettering(NSString *text, float cx, float cy, float width, float cap
         }
     }
 }
+
+// A pressed aluminium disc with a continuous red ring. Draw the white
+// rim, ring and centre edge-to-edge so the colours never fight at range.
+// Both the fixed shot and the live streets use the same physical outline.
+template <class Draw> inline void regulatoryDisc(float radius, Draw draw) {
+    const V white{.937f, .944f, .916f}, red{.863f, .065f, .048f}, metal{.58f, .603f, .61f};
+    const V front{0, 0, 1}, back = -.034f * front;
+    auto radial = [](int i) {
+        float a = (i % 32) * (11.25f * rad);
+        return V{cosf(a), sinf(a), 0};
+    };
+    for (int i = 0; i < 32; ++i) {
+        V a = radius * radial(i), b = radius * radial(i + 1);
+        draw(V{}, a * .72f, b * .72f, V{}, white, front);
+        draw(a * .72f, a * .936f, b * .936f, b * .72f, red, front);
+        draw(a * .936f, a, b, b * .936f, white, front);
+        draw(a, a + back, b + back, b, metal, simd_normalize(a + b));
+        draw(back, b + back, a + back, back, metal, -front);
+    }
+}
 } // namespace drive
 
 // Local +X points towards the driver's right and +Z back towards the car.
 // Positions and legends are art-directed for this shot.
 template <class Clear> inline void driveSigns(std::vector<float> &verts, Clear clear) {
     V white{.94f, .96f, .94f}, green{.035f, .435f, .294f}, metal{.62f, .62f, .59f};
-    V dark{.047f, .043f, .04f}, red{.90f, .045f, .055f};
+    V dark{.047f, .043f, .04f};
     for (float x : {805.f, 661.f, 462.f}) {
         bool speed = x > 750;
         float angle = drive::heading(x) * rad - .18f;
@@ -101,7 +121,7 @@ template <class Clear> inline void driveSigns(std::vector<float> &verts, Clear c
             float radius = speed ? .038f : .055f;
             auto radial = [](int i) -> V { return {cos(i * 30.f * rad), 0, sin(i * 30.f * rad)}; };
             for (int i = 0; i < 12; i++) {
-                V a = V{dx, .43f, -.054f - radius} + radius * radial(i);
+                V a = V{dx, speed ? .24f : .43f, (speed ? -.034f : -.054f) - radius} + radius * radial(i);
                 V b = a + radius * (radial(i + 1) - radial(i));
                 quad(a, b, b - 4 * up, a - 4 * up, metal, simd_normalize(radial(i) + radial(i + 1)), 0);
             }
@@ -125,10 +145,9 @@ template <class Clear> inline void driveSigns(std::vector<float> &verts, Clear c
             drive::lettering(label, u, v, width, cap, [&](V a, V b, V c, V d) { quad(a, b, c, d, color); });
         };
         if (speed) {
-            panel(.425f, .526f, .048f, 0, dark);
-            panel(.412f, .513f, .039f, .002f, white);
-            panel(.378f, .378f, .378f, .004f, red);
-            panel(.288f, .288f, .288f, .006f, white);
+            drive::regulatoryDisc(.40f, [&](V a, V b, V c, V d, V color, V n) {
+                quad(a, b, c, d, color, n, n.z > 0 ? .19f : 0.f);
+            });
             text(@"50", 0, 0, .49f, .28f, dark);
             continue;
         }

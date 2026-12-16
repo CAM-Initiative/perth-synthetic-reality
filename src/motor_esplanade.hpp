@@ -673,18 +673,24 @@ inline void esplanade(std::vector<float> &mesh, const World &world, std::vector<
         }
     }
 
-    // Counterparts to the mapped signal posts. Use the same signal
-    // heads as the civic layer and add the characteristic single-arm lamps.
-    auto signal = [&](Point p, Point d) {
+    // Align near and far heads to the same stop bar. The opposite
+    // phases guard eastbound traffic on The Esplanade and northbound
+    // traffic on William Street. The corresponding OSM stubs are skipped.
+    auto signal = [&](Point p, Point d, SignalFace phase = SignalFace::Fixed) {
         auto m = frame(p, d);
-        if (!world.onRoad(p.x, p.y, .309f))
-            furniture(mesh, 1, m.origin, m.front);
+        if (!world.onRoad(p.x, p.y, .43f))
+            furniture(mesh, 1, m.origin, m.front, phase);
     };
-    signal(Point{389.1f, -319.6f}, north);
+    signal(Point{372.71f, -313.91f}, north, SignalFace::Esplanade);
+    signal(Point{392.6f, -319.6f}, north, SignalFace::Esplanade);
+    signal(Point{393.38f, -353.95f}, north, SignalFace::Esplanade);
+    signal(Point{380.55f, -334.23f}, -west, SignalFace::Eastbound);
     signal(Point{295.6f, -367.1f}, west);
-    signal(Point{98.47f, -429.89f}, bend);
-    signal(Point{98.2f, -419.96f}, approach);
-    signal(Point{64.6f, -419.41f}, approach);
+    signal(Point{98.47f, -429.89f}, approach, SignalFace::William);
+    signal(Point{98.2f, -419.96f}, approach, SignalFace::William);
+    signal(Point{64.6f, -419.41f}, approach, SignalFace::William);
+    for (Point p : {Point{86.39f, -414.71f}, Point{82.86f, -454.45f}})
+        signal(p, simd_normalize(Point{.26f, -.966f}), SignalFace::Northbound);
     signal(Point{46.1f, -314.46f}, south);
     for (auto p :
          {Point{319.6f, -189.5f}, Point{334.7f, -219.65f}, Point{349.1f, -259.7f}, Point{361.15f, -292.02f}})
