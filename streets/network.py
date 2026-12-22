@@ -1,0 +1,450 @@
+"""Build the drivable lane network: links, junctions, turn paths, crossings and signals.
+
+Input: build/streets/osm.pkl (osm.py), portable/roads.json and geo/road-widths.json for surveyed widths,
+geo/height.npy for terrain. Output: build/streets/network.pkl, shared by the ground, transit and export steps.
+
+A link is one direction of one street between two junctions. Lane 0 is beside the kerb (left-hand
+traffic). Junctions that OpenStreetMap maps as several nodes, for example where two divided roads
+cross, become one junction. A connector is the path of one lane through a junction.
+"""
+
+import json
+import math
+import pickle
+import sys
+from collections import Counter, defaultdict
+from pathlib import Path
+
+import numpy as np
+import shapely
+from shapely.geometry import LineString, Point
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(Path(__file__).parent))
+from osm import X0, X1, Z0, Z1  # noqa: E402
+
+RANK = {"motorway": 7, "trunk": 6, "primary": 5, "secondary": 4, "tertiary": 3, "unclassified": 2,
+        "residential": 2, "living_street": 1, "motorway_link": 6, "trunk_link": 5, "primary_link": 4,
+        "secondary_link": 3, "tertiary_link": 2, "service": 0, "busway": 0}
+LANES = {"motorway": 3, "trunk": 2, "primary": 2, "motorway_link": 1, "trunk_link": 1}
+LIMIT = {"motorway": 80, "motorway_link": 70, "trunk": 60, "trunk_link": 60, "primary": 60, "primary_link": 50,
+         "secondary": 60, "secondary_link": 50, "tertiary": 50, "tertiary_link": 50, "unclassified": 50,
+         "residential": 50, "living_street": 20, "service": 20, "busway": 30}
+LANE_W = 3.25
+# Streets of the central 40 km/h area, and of Kings Park.
+CORE = shapely.Polygon([(-560, -560), (-300, -900), (80, -1290), (700, -900), (980, -420), (420, -160), (-60, -230)])
+PARK = shapely.Polygon([(-3000, -700), (-1050, -330), (-880, 60), (-1000, 700), (-2100, 1500), (-3000, 1000)])
+
+
+def number(value, default=0):
+    try:
+        return int(float(str(value).split(";")[0]))
+    except (TypeError, ValueError):
+        return default
+
+
+def heading(p, q):
+    return math.atan2(q[0] - p[0], q[1] - p[1])  # 0 faces +z, as in portable/drive.js
+
+
+def turn(a, b):
+    """Signed change of heading from a to b in (-pi, pi]. Positive is left in this grid."""
+    return (b - a + math.pi) % (2 * math.pi) - math.pi
+
+
+class Network:
+    def __init__(self, osm):
+        self.osm = osm
+        self.links, self.junctions, self.connectors, self.crossings = [], [], [], []
+
+    # -- streets -----------------------------------------------------------------------------
+    def edges(self):
+        """Split the ways at shared nodes. Returns undirected edges with their tags."""
+        use, xy = Counter(), {}
+        ways = []
+        for wid, nodes, t in self.osm["ways"]:
+            h = t["highway"]
+            if h not in RANK or t.get("area") == "yes":
+                continue
+            if h == "service" and (t.get("service") or t.get("parking")):
+                continue
+            ways.append((wid, nodes, t))
+            for n, x, z in nodes:
+                use[n] += 1
+                xy[n] = (x, z)
+            use[nodes[0][0]] += 1
+            use[nodes[-1][0]] += 1
+        out = []
+        for wid, nodes, t in ways:
+            start = 0
+            for i in range(1, len(nodes)):
+                if use[nodes[i][0]] > 1 or i == len(nodes) - 1:
+                    ids = [n for n, _, _ in nodes[start:i + 1]]
+                    p = np.array([(x, z) for _, x, z in nodes[start:i + 1]])
+                    if np.hypot(*np.diff(p, axis=0).T).sum() > 0.05:
+                        out.append(dict(way=wid, ids=ids, p=p, t=t))
+                    start = i
+        return out, xy
+
+    def measure(self, edges):
+        """Lane counts from tags, widths from the City of Perth kerb survey where one exists."""
+        graph = json.loads((ROOT / "portable/roads.json").read_text())["edges"]
+        survey = json.loads((ROOT / "geo/road-widths.json").read_text())["widths"]
+        lines = [LineString(e["p"]) for e in graph]
+        tree = shapely.STRtree(lines)
+        for e in edges:
+            t = e["t"]
+            h = t["highway"]
+            line = LineString(e["p"])
+            mid = line.interpolate(.5, normalized=True)
+            oneway = t.get("oneway") in ("yes", "1", "true", "-1") or h in ("motorway", "motorway_link")
+            if t.get("oneway") == "-1":
+                e["p"], e["ids"] = e["p"][::-1], e["ids"][::-1]
+            lanes = number(t.get("lanes"))
+            wide, surveyed = None, False
+            near = tree.query(mid, predicate="dwithin", distance=1.6)
+            if len(near):
+                a = e["p"][-1] - e["p"][0]
+                best = None
+                for k in near:
+                    q = np.array(graph[k]["p"])
+                    b = q[-1] - q[0]
+                    c = abs(a @ b) / (np.linalg.norm(a) * np.linalg.norm(b) + 1e-6)
+                    if c > .9 and (best is None or lines[k].distance(mid) < best[0]):
+                        best = (lines[k].distance(mid), k)
+                if best:
+                    wide = graph[best[1]]["w"]
+                    if str(best[1]) in survey:
+                        wide, surveyed = survey[str(best[1])], True
+            if oneway:
+                fwd, bwd = lanes or LANES.get(h, 1), 0
+                if not lanes and wide and wide >= 9.5:
+                    fwd = 3
+                elif not lanes and wide and wide >= 6.5 and h not in ("service", "motorway_link"):
+                    fwd = max(fwd, 2)
+            else:
+                lanes = lanes or (4 if wide and wide >= 13.5 else 2)
+                bwd = max(1, lanes // 2)
+                fwd = max(1, lanes - bwd)
+            total = fwd + bwd
+            need = total * (3.5 if h.startswith("motorway") else 3.1 if total > 1 else 3.4) + (1.2 if h.startswith("motorway") else 0.3)
+            if h in ("residential", "unclassified", "tertiary") and not surveyed:
+                need = max(need, 7.0 if total > 1 else 4.4)  # room for kerbside parking
+            if h == "service":
+                need = 3.6 * total if total > 1 else 4.0
+            w = wide if surveyed and wide >= total * 2.75 else need
+            e.update(oneway=oneway, fwd=fwd, bwd=bwd, w=float(min(w, total * 3.7 + 7.5)), surveyed=surveyed,
+                     cls=h, rank=RANK[h], name=t.get("name", ""), bridge=t.get("bridge", "no") != "no",
+                     tunnel=t.get("tunnel", "no") not in ("no", ""), limit=LIMIT[h])
+            if h not in ("motorway", "motorway_link", "trunk") and CORE.contains(mid):
+                e["limit"] = min(40, e["limit"])
+            if PARK.contains(mid) and h not in ("motorway", "motorway_link", "trunk", "primary", "secondary"):
+                e["limit"] = min(40, e["limit"])
+            if h == "motorway" and mid.y > 700:
+                e["limit"] = 100
+
+    # -- junctions ---------------------------------------------------------------------------
+    def cluster(self, edges, xy):
+        """Give each junction node a cluster. Short links between the halves of a divided
+        crossing are inside the junction."""
+        ends = defaultdict(list)
+        for i, e in enumerate(edges):
+            ends[e["ids"][0]].append(i)
+            ends[e["ids"][-1]].append(i)
+        parent = {n: n for n in ends}
+
+        def find(n):
+            while parent[n] != n:
+                parent[n] = parent[parent[n]]
+                n = parent[n]
+            return n
+
+        signals = {i: (x, z) for i, x, z, t in self.osm["points"] if t.get("highway") == "traffic_signals"}
+        self.signal_nodes = signals
+        spots = shapely.points(np.array(list(signals.values()))) if signals else []
+        tree = shapely.STRtree(spots)
+        inside = set()
+        for i, e in enumerate(edges):
+            a, b = e["ids"][0], e["ids"][-1]
+            if a == b or e["cls"] == "motorway":
+                continue
+            length = np.hypot(*np.diff(e["p"], axis=0).T).sum()
+            mid = LineString(e["p"]).interpolate(.5, normalized=True)
+            lit = len(tree.query(mid, predicate="dwithin", distance=26)) > 0
+            if e["rank"] < 1 and not (lit and length < 22):
+                continue
+            if len(ends[a]) < 3 or len(ends[b]) < 3:
+                if not (lit and length < 11 and (a in signals or b in signals)):
+                    continue
+            divided = sum(edges[k]["oneway"] for k in ends[a]) >= 1 and sum(edges[k]["oneway"] for k in ends[b]) >= 1
+            if (divided and length < (34 if lit else 17)) or length < 7 or (lit and length < 16):
+                inside.add(i)
+                parent[find(a)] = find(b)
+        groups = defaultdict(list)
+        for n in ends:
+            groups[find(n)].append(n)
+        self.ends, self.inside, self.xy = ends, inside, xy
+        return groups, find
+
+    def build(self):
+        edges, xy = self.edges()
+        self.measure(edges)
+        groups, find = self.cluster(edges, xy)
+        self.edges_ = edges
+        order = {g: i for i, g in enumerate(groups)}
+        node_of = {n: order[find(n)] for n in self.ends}
+        for g, members in groups.items():
+            c = np.mean([xy[n] for n in members], axis=0)
+            self.junctions.append(dict(id=order[g], nodes=members, x=float(c[0]), z=float(c[1]), into=[], out=[],
+                                       signal=False, kind="plain"))
+        # Directed links.
+        for i, e in enumerate(edges):
+            if i in self.inside or e["rank"] < 1 and not e["name"] and False:
+                continue
+            pairs = [(e["p"], e["ids"], e["fwd"], 1)]
+            if not e["oneway"]:
+                pairs.append((e["p"][::-1], e["ids"][::-1], e["bwd"], -1))
+            for p, ids, lanes, way in pairs:
+                k = len(self.links)
+                a, b = node_of[ids[0]], node_of[ids[-1]]
+                self.links.append(dict(id=k, a=a, b=b, edge=i, way=way, p=np.array(p), ids=ids, lanes=int(lanes),
+                                       w=e["w"], oneway=e["oneway"], cls=e["cls"], rank=e["rank"], name=e["name"],
+                                       limit=e["limit"], bridge=e["bridge"], tunnel=e["tunnel"], twin=None))
+                self.junctions[a]["out"].append(k)
+                self.junctions[b]["into"].append(k)
+            if not e["oneway"]:
+                self.links[-1]["twin"] = self.links[-2]["id"]
+                self.links[-2]["twin"] = self.links[-1]["id"]
+        self.inner_paths(edges, node_of)
+        self.lane_lines()
+        self.signalise()
+        self.trim()
+        self.connect()
+        self.cross()
+        return self
+
+    def inner_paths(self, edges, node_of):
+        """Which exits each entry can reach through the inside of its junction."""
+        inner = defaultdict(list)
+        for i in self.inside:
+            e = edges[i]
+            inner[e["ids"][0]].append(e["ids"][-1])
+            if not e["oneway"]:
+                inner[e["ids"][-1]].append(e["ids"][0])
+        self.reach = {}
+        for n in self.ends:
+            seen, todo = {n}, [n]
+            while todo:
+                for m in inner[todo.pop()]:
+                    if m not in seen:
+                        seen.add(m)
+                        todo.append(m)
+            self.reach[n] = seen
+        self.banned = defaultdict(set)
+        ways = defaultdict(set)
+        for i, e in enumerate(edges):
+            ways[e["way"]].add(i)
+        for members in self.osm["restrictions"]:
+            a = [r for k, r, role in members if role == "from" and k == "w"]
+            b = [r for k, r, role in members if role == "to" and k == "w"]
+            via = [r for k, r, role in members if role == "via" and k == "n"]
+            if len(a) == 1 and len(b) == 1 and len(via) == 1 and via[0] in self.ends:
+                self.banned[via[0]].add((a[0], b[0]))
+
+    def lane_lines(self):
+        """Offsets of the lane centres to the left of the way's own line, in metres."""
+        for l in self.links:
+            n, w = l["lanes"], l["w"]
+            if l["oneway"]:
+                lane = min(3.6 if l["cls"].startswith("motorway") else 3.45, (w - .3) / n)
+                # Extra width on a one-way street is kerbside parking on the left.
+                left = n * lane / 2 if w - n * lane < 1.6 else w / 2 - (w - n * lane) * .55
+                l["lane"], l["off"] = lane, [left - lane * (k + .5) for k in range(n)]
+            else:
+                twin = self.links[l["twin"]]["lanes"]
+                lane = min(3.45, (w - .3) / (n + twin))
+                shift = (n - twin) * lane / 2  # the centre line moves when one side has more lanes
+                l["lane"], l["off"] = lane, [n * lane - shift - lane * (k + .5) for k in range(n)]
+            seg = np.hypot(*np.diff(l["p"], axis=0).T)
+            l["s"] = np.r_[0, np.cumsum(seg)]
+            l["len"] = float(l["s"][-1])
+
+    def signalise(self):
+        spots = np.array(list(self.signal_nodes.values()))
+        ids = list(self.signal_nodes)
+        centre = np.array([(j["x"], j["z"]) for j in self.junctions])
+        on_way = defaultdict(list)
+        for l in self.links:
+            for k, n in enumerate(l["ids"]):
+                if n in self.signal_nodes:
+                    on_way[n].append((l["id"], float(l["s"][k])))
+        self.midblock = []
+        for i, n in enumerate(ids):
+            x, z = spots[i]
+            hit = None
+            for l, s in on_way.get(n, []):
+                link = self.links[l]
+                # A signal at a stop line belongs to the junction ahead of it.
+                gap = link["len"] - s
+                if gap < 42 and len(self.junctions[link["b"]]["into"]) + len(self.junctions[link["b"]]["out"]) >= 3:
+                    if hit is None or gap < hit[0]:
+                        hit = (gap, link["b"])
+                if link["oneway"] is False and s < 42 and len(self.junctions[link["a"]]["into"]) + len(self.junctions[link["a"]]["out"]) >= 3:
+                    if hit is None or s < hit[0]:
+                        hit = (s, link["a"])
+            if hit is None:
+                d = np.hypot(centre[:, 0] - x, centre[:, 1] - z)
+                j = int(np.argmin(d))
+                if d[j] < 24 and len(self.junctions[j]["into"]) + len(self.junctions[j]["out"]) >= 3:
+                    hit = (d[j], j)
+            if hit:
+                self.junctions[hit[1]]["signal"] = True
+                self.junctions[hit[1]]["kind"] = "signal"
+            elif n in on_way:
+                self.midblock.append((n, on_way[n]))
+
+    def at(self, l, s, off=0.0):
+        """Point and unit tangent at distance s along link l, moved `off` metres to the left."""
+        s = min(max(s, 0), l["len"])
+        i = int(np.clip(np.searchsorted(l["s"], s, side="right") - 1, 0, len(l["s"]) - 2))
+        a, b = l["p"][i], l["p"][i + 1]
+        seg = max(l["s"][i + 1] - l["s"][i], 1e-9)
+        t = (b - a) / max(np.hypot(*(b - a)), 1e-9)
+        q = a + (b - a) * ((s - l["s"][i]) / seg)
+        return q + np.array([t[1], -t[0]]) * off, t
+
+    def trim(self):
+        """Pull each link back from its junctions, to its stop line at the end."""
+        for j in self.junctions:
+            arms = [(k, True) for k in j["into"]] + [(k, False) for k in j["out"]]
+            for k, end in arms:
+                l = self.links[k]
+                others = []
+                for m, e2 in arms:
+                    o = self.links[m]
+                    if o["edge"] == l["edge"]:
+                        continue
+                    t1 = self.at(l, l["len"] if end else 0)[1] * (1 if end else -1)
+                    t2 = self.at(o, o["len"] if e2 else 0)[1] * (1 if e2 else -1)
+                    if abs(t1[0] * t2[1] - t1[1] * t2[0]) > .34:  # not the same road carrying on
+                        others.append(LineString(o["p"]).buffer(o["w"] / 2 + .4, cap_style="flat"))
+                clear = 0.0
+                if others:
+                    area = shapely.union_all(others)
+                    shapely.prepare(area)
+                    reach = min(34.0, l["len"] * .47)
+                    for s in np.arange(0, reach + .01, .75):
+                        u = l["len"] - s if end else s
+                        side = [self.at(l, u, o)[0] for o in (-l["w"] / 2 + .6, 0, l["w"] / 2 - .6)]
+                        if shapely.intersects(area, shapely.points(np.array(side))).any():
+                            clear = s
+                    clear = min(clear + (5.2 if j["signal"] else 1.4), reach)
+                l["t1" if end else "t0"] = float(clear)
+        for l in self.links:
+            l.setdefault("t0", 0.0)
+            l.setdefault("t1", 0.0)
+            if l["t0"] + l["t1"] > l["len"] - 1.0:
+                k = max(l["len"] - 1.0, 0) / (l["t0"] + l["t1"])
+                l["t0"] *= k
+                l["t1"] *= k
+
+    def allowed(self, a, b):
+        """Can link a turn into link b at the junction they share?"""
+        n, m = a["ids"][-1], b["ids"][0]
+        if m not in self.reach.get(n, ()):
+            return False
+        return (self.edges_[a["edge"]]["way"], self.edges_[b["edge"]]["way"]) not in self.banned[n] or n != m
+
+    def connect(self):
+        for j in self.junctions:
+            for ka in j["into"]:
+                a = self.links[ka]
+                exits = []
+                for strict in (True, False):
+                    for kb in j["out"]:
+                        b = self.links[kb]
+                        if a["twin"] == kb or a["edge"] == b["edge"]:
+                            continue
+                        if b["ids"][0] not in self.reach.get(a["ids"][-1], ()):
+                            continue
+                        if strict and not self.allowed(a, b):
+                            continue
+                        pa, ta = self.at(a, a["len"] - a["t1"])
+                        pb, tb = self.at(b, b["t0"])
+                        angle = turn(math.atan2(ta[0], ta[1]), math.atan2(tb[0], tb[1]))
+                        if abs(angle) > 2.75:
+                            continue
+                        exits.append((angle, kb))
+                    if exits:
+                        break
+                if not exits:
+                    if a["twin"] is not None and len(j["out"]) == 1:
+                        exits = [(math.pi, a["twin"])]  # a dead end: turn round
+                    else:
+                        continue
+                exits.sort(key=lambda q: -q[0])  # leftmost first
+                straight = min(exits, key=lambda q: abs(q[0]))[1]
+                n = a["lanes"]
+                for angle, kb in exits:
+                    b = self.links[kb]
+                    m = b["lanes"]
+                    kind = "S" if kb == straight and abs(angle) < .85 or abs(angle) < .5 else "L" if angle > 0 else "R"
+                    if abs(angle) > 2.8:
+                        kind = "U"
+                    lefts = [q for q in exits if q[0] > angle and q[1] != kb]
+                    rights = [q for q in exits if q[0] < angle and q[1] != kb]
+                    if kind == "S":
+                        # Lanes carry straight on, less a turning lane where the road narrows.
+                        spare = n - m
+                        first = 1 if spare > 0 and lefts and n > 1 else 0
+                        pairs = [(i, min(max(i - (first if spare > 0 else 0), 0), m - 1)) for i in range(n)]
+                        if spare > 0:
+                            pairs = [(i, i - first) for i in range(first, n) if 0 <= i - first < m]
+                            if not pairs:
+                                pairs = [(min(first, n - 1), 0)]
+                        elif m > n:  # the road widens: the outer lane can choose
+                            pairs += [(n - 1, i) for i in range(n, m)]
+                    elif kind == "L":
+                        k = 2 if n >= 3 and m >= 2 and not any(abs(q[0]) < .85 for q in exits) else 1
+                        pairs = [(i, min(i, m - 1)) for i in range(min(k, n))]
+                    else:
+                        k = 2 if n >= 3 and m >= 2 and not any(abs(q[0]) < .85 for q in exits) else 1
+                        pairs = [(n - 1 - i, max(m - 1 - i, 0)) for i in range(min(k, n))]
+                    for la, lb in dict.fromkeys(pairs):
+                        p0, t0 = self.at(a, a["len"] - a["t1"], a["off"][la])
+                        p1, t1 = self.at(b, b["t0"], b["off"][lb])
+                        self.connectors.append(dict(id=len(self.connectors), j=j["id"], a=ka, la=la, b=kb, lb=lb,
+                                                    kind=kind, angle=float(angle), p0=p0, t0=t0, p1=p1, t1=t1))
+
+    def cross(self):
+        """Mapped pedestrian crossings, as (link, distance, node, signalised)."""
+        marks = {i: (x, z) for i, x, z, t in self.osm["points"] if t.get("highway") == "crossing"}
+        lit = {n for n, _ in self.midblock}
+        seen = {}
+        for l in self.links:
+            if l["rank"] < 1:
+                continue
+            for k, n in enumerate(l["ids"]):
+                if n in marks or n in lit:
+                    seen.setdefault(n, []).append((l["id"], float(l["s"][k])))
+        for n, on in seen.items():
+            x, z = marks.get(n) or self.signal_nodes[n]
+            near = min(self.junctions, key=lambda j: (j["x"] - x) ** 2 + (j["z"] - z) ** 2 if j["signal"] else 1e12)
+            d = math.hypot(near["x"] - x, near["z"] - z)
+            owner = near["id"] if d < 46 and any(self.links[l][e] == near["id"] for l, _ in on for e in "ab") else None
+            self.crossings.append(dict(node=n, x=x, z=z, on=on, junction=owner, midblock=n in lit))
+
+
+if __name__ == "__main__":
+    osm = pickle.loads(Path(sys.argv[1]).read_bytes())
+    net = Network(osm).build()
+    data = {k: getattr(net, k) for k in ("links", "junctions", "connectors", "crossings", "midblock")}
+    data["edges"] = net.edges_
+    data["inside"] = net.inside
+    Path(sys.argv[2]).write_bytes(pickle.dumps(data, protocol=5))
+    L = net.links
+    print(len(net.edges_), "edges", len(net.inside), "inside junctions", len(L), "links",
+          round(sum(l["len"] for l in L) / 1000, 1), "km")
+    print(len(net.junctions), "junctions,", sum(j["signal"] for j in net.junctions), "signalised;",
+          len(net.midblock), "mid-block signals;", len(net.connectors), "connectors", Counter(c["kind"] for c in net.connectors))
+    print(len(net.crossings), "crossings;", sum(c["junction"] is not None for c in net.crossings), "at signals")

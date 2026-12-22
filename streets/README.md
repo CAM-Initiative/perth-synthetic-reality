@@ -1,0 +1,52 @@
+# The street layer
+
+These files hold everything that the Mac app draws and simulates at street level in a region of 6.2 by 5.1 kilometres around central Perth, South Perth and Kings Park. The C++ headers `src/street_*.hpp` read them, and `src/street.metal` shades them. Coordinates use the project grid, in metres east and south of 31.96° S, 115.855° E.
+
+| File | What it holds | Source |
+| --- | --- | --- |
+| `ground.gz` | Carriageways, kerbs, medians, footpaths, a 1 m land-cover map, terrain, grass avenues | OpenStreetMap, City of Perth kerb survey, Copernicus terrain |
+| `buildings.gz` | 14,062 footprints with height, use, facade family, roof form and frontages | OpenStreetMap, Microsoft building footprints |
+| `network.gz` | 8,680 street links, one for each direction of travel, with lanes, turns, crossings, signals and daily volumes | OpenStreetMap, Main Roads WA traffic counts |
+| `timetable.gz` | Transperth trips from 15 December 2026 to 15 March 2027, matched to the streets | Transperth |
+| `footways.gz` | Footpaths, their width, doorways and crossings | OpenStreetMap |
+| `people.gz`, `people-*.jpg` | 24 people and 24 movements | Microsoft Rocketbox |
+| `trees.gz`, `leaves-*.jpg` | 12 kinds of tree and shrub, grown by `trees.py` | Drawn for this project |
+| `surface-*.jpg` | 24 ground, wall and roof materials | Drawn by `textures.py`; asphalt and lawn from Poly Haven |
+| `openness.gz` | How much sky each part of the street sees | Computed from the buildings |
+| `landmarks.json` | Heights, facades and roofs set by hand from photographs | [Photo list](../references/street-photos.json) |
+| `kept.json`, `corridor.json` | Buildings and the foreshore strip that keep their earlier hand-made models | This project |
+
+## What is measured and what is estimated
+
+- **Buses** run the published trips for the date and time shown in the app. They keep to the mapped streets of their route and wait at the lights, so they can run late as real ones do. The feed has no passenger numbers, so the number of people on board is a guess from the hour.
+- **Traffic** starts from the weekday counts in Main Roads' Metropolitan Traffic Digest and a daily pattern. Streets without a count use a typical figure for their class. Each driver then follows lanes, gives way and obeys the signals.
+- **Signals** stand where OpenStreetMap maps them: 174 junctions and 43 crossings between junctions. The phases and timing are designed for the shape of each junction. They are not Main Roads' own timings.
+- **People** follow mapped footpaths. How many there are is estimated from the street, the hour and the day.
+- **Terrain** comes from a 30 metre surface model, which turns the cliffs of Kings Park into a long slope. `levels.py` carries the level of the park out to the edge that OpenStreetMap maps and drops from there. Heights near that edge are therefore estimates.
+- **Trees** in the City of Perth stand at their surveyed positions with their recorded species. Elsewhere they are placed by land use.
+
+After 15 March 2027 the app repeats the last matching week of the timetable. Run `transit.py` on a newer feed to update it.
+
+## Rebuild
+
+The steps need Python 3.12 with `numpy scipy shapely osmium opencv-python-headless numba mapbox_earcut cairocffi`, the [inputs of the original scene](../docs/RENDER.md#rebuild-the-geography). Work files go to `build/streets`.
+
+```sh
+mkdir -p build/streets
+python streets/osm.py geo/raw/Perth.osm.pbf build/streets/osm.pkl
+python streets/network.py build/streets/osm.pkl build/streets/network.pkl
+python streets/levels.py build/streets geo/height.npy geo/river.wkb
+python streets/ground.py build/streets geo && python streets/pack_ground.py build/streets streets
+python streets/pack_network.py build/streets streets data/geo.bin
+python streets/buildings.py build/streets geo && python streets/pack_buildings.py build/streets streets
+python streets/openness.py build/streets streets
+python streets/footways.py build/streets streets
+python streets/transit.py GTFS_FOLDER build/streets streets
+python streets/textures.py streets && python streets/trees.py streets
+```
+
+`people.py` also needs Blender's Python module and a checkout of Microsoft Rocketbox. The usage line at the top of each script lists its arguments.
+
+## Terms
+
+Timetable information is from [Transperth](https://www.transperth.wa.gov.au), where it is available free of charge. This project is not endorsed by Transperth or the Public Transport Authority. Map data © OpenStreetMap contributors, and the derived files `ground.gz`, `buildings.gz`, `network.gz` and `footways.gz` are available under [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/). See [CREDITS.md](../CREDITS.md#the-street-layer) for the full notices and [LICENSE-Rocketbox.txt](LICENSE-Rocketbox.txt) for the people.
