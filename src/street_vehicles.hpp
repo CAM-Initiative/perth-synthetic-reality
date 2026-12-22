@@ -115,7 +115,7 @@ struct Body {
         }
     }
     void put(V p, V n, const Look &l) {
-        bool glass = l.kind == Glazed;
+        bool glass = l.kind == float(Glazed);
         out.push_back({p.x, p.y, p.z, l.kind, n.x, n.y, n.z, l.param, glass ? p.x : p.z, p.y, float(l.part), 0, l.colour.x, l.colour.y, l.colour.z, glass ? p.z : l.aux});
     }
     // Fill the square left for a wheel with a round arch, a lip and a dark well.
@@ -272,7 +272,7 @@ inline Mesh ute() {
                 float z = std::min(v.z, end);
                 v.y = v.y * sy + up;
                 v.z = z * sz;
-                if (v.kind == Glazed) { v.param = 3; }
+                if (v.kind == float(Glazed)) { v.param = 3; }
             }
             out.push_back(v);
         }

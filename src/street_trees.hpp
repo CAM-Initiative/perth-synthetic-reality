@@ -277,7 +277,7 @@ class Grove {
     static void crown(Mesh &out, const Mesh &tree) {
         V sum{0, 0, 0}, square_{0, 0, 0};
         float n = 0;
-        for (auto &v : tree) if (v.kind == Leafy) { V p{v.x, v.y, v.z}; sum += p; square_ += p * p; ++n; }
+        for (auto &v : tree) if (v.kind == float(Leafy)) { V p{v.x, v.y, v.z}; sum += p; square_ += p * p; ++n; }
         if (n < 1) return;
         V c = sum / n, r = square_ / n - c * c;
         r = V{sqrtf(std::max(.01f, r.x)), sqrtf(std::max(.01f, r.y)), sqrtf(std::max(.01f, r.z))} * 1.62f;

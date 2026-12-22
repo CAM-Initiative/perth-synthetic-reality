@@ -1,4 +1,4 @@
-# Build the Mac app and its shaders, and run the tests that need no window or scene download.
+# Build the Mac app and its shaders, run the native tests and, where the runner's GPU can trace rays, the app itself.
 name: Mac build
 
 on:
@@ -15,9 +15,9 @@ jobs:
     runs-on: macos-latest
     timeout-minutes: 40
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: Install SDL2 and TurboJPEG
-        run: brew install sdl2-compat jpeg-turbo
+        run: brew install --quiet sdl2-compat jpeg-turbo
       - name: Build the app
         run: ./build.sh
       - name: Compile the shaders
@@ -34,6 +34,13 @@ jobs:
           PY
           xcrun -sdk macosx metal --version || xcodebuild -downloadComponent MetalToolchain
           xcrun -sdk macosx metal -c build/shaders.metal -o build/shaders.air
+      - name: Keep the scene archive between runs
+        uses: actions/cache@v4
+        with:
+          path: build/perth-scene.zip
+          key: scene-${{ hashFiles('scripts/assets.sha256') }}
+      - name: Install the scene
+        run: ./scripts/assets.sh scene | tail -1
       - name: Test physics, traffic, buses, people and geometry
         run: ./scripts/test-foreshore.sh
       - name: Check the data
@@ -41,3 +48,20 @@ jobs:
           python3 -m venv build/venv
           build/venv/bin/pip install --quiet numpy pillow pytest shapely
           build/venv/bin/python -m pytest -q tests
+      - name: Describe the GPU
+        id: gpu
+        run: |
+          cat > build/gpu.swift <<'SWIFT'
+          import Foundation
+          import Metal
+          guard let d = MTLCreateSystemDefaultDevice() else { print("raytracing=none"); exit(0) }
+          print("name=\(d.name)")
+          print("raytracing=\(d.supportsRaytracing)")
+          print("memory=\(d.recommendedMaxWorkingSetSize >> 20) MB, buffers up to \(d.maxBufferLength >> 20) MB")
+          for f in 1...10 { if let g = MTLGPUFamily(rawValue: 1000 + f), d.supportsFamily(g) { print("family=apple\(f)") } }
+          SWIFT
+          xcrun swift build/gpu.swift | tee -a "$GITHUB_OUTPUT"
+          sysctl -n hw.memsize hw.ncpu machdep.cpu.brand_string
+      - name: Open the street mode
+        if: steps.gpu.outputs.raytracing == 'true'
+        run: ./build/perth drive test
