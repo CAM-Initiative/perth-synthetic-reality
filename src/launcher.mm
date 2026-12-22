@@ -61,7 +61,8 @@ std::string choosePerthMode(int testChoice) {
         [window.contentView addSubview:field];
     };
     label(@"Explore Perth", 28, 314, NSColor.whiteColor);
-    label(@"Map © OpenStreetMap contributors  ·  openstreetmap.org/copyright", 12, 15, NSColor.secondaryLabelColor);
+    label(@"Map © OpenStreetMap contributors  ·  Bus times: Transperth, free of charge at www.transperth.wa.gov.au", 12, 15,
+          NSColor.secondaryLabelColor);
     auto card = [&](int tag, NSString *title, NSString *caption, NSString *key, NSString *file) {
         auto button = [[PerthChoice alloc] initWithFrame:NSMakeRect(28 + (tag - 1) * 338, 46, 320, 254)];
         button.title = title;
@@ -78,8 +79,8 @@ std::string choosePerthMode(int testChoice) {
         [window.contentView addSubview:button];
         return button;
     };
-    auto fly = card(1, @"Fly over Perth", @"Follow the flight or detach the camera.", @"f", @"swan.jpg");
-    auto drive = card(2, @"Drive through Perth", @"Take the wheel or press V to cruise.", @"d", @"foreshore-cruise.jpg");
+    auto fly = card(1, @"Aerial", @"Fly anywhere over the live city.", @"a", @"swan.jpg");
+    auto drive = card(2, @"Street", @"Drive, open the door and walk.", @"s", @"foreshore-cruise.jpg");
     [window center];
     [NSApp activateIgnoringOtherApps:YES];
     if (testChoice) {
@@ -91,5 +92,5 @@ std::string choosePerthMode(int testChoice) {
     [window orderOut:nil];
     window.delegate = nil;
     [window close];
-    return choice == 1 ? "flight" : choice == 2 ? "drive" : "";
+    return choice == 1 ? "aerial" : choice == 2 ? "drive" : "";
 }

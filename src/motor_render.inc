@@ -2,29 +2,52 @@
 // remain immutable while the next frame's simulation advances.
 // Cull contiguous blocks independently for the windscreen, rear mirror
 // and sun. Keep triangle order and the full reflection structure intact.
-void drawBlocks(id<MTLRenderCommandEncoder> enc, bool light) {
-    auto &m = meshes.front();
-    [enc setVertexBuffer:m.vertices offset:0 atIndex:0];
-    [enc setVertexBuffer:m.instances offset:0 atIndex:1];
-    V eye = globals.eye.xyz;
+void cullPlanes(bool light, bool close, V &eye, F4 *planes) {
+    eye = globals.eye.xyz;
     V right = globals.right.xyz, up = globals.up.xyz;
     V x = globals.forward.xyz * (globals.right.w * 1.01f), y = x * globals.up.w;
-    F4 planes[] = {vec(x - right), vec(x + right), vec(y - up), vec(y + up)};
+    planes[0] = vec(x - right);
+    planes[1] = vec(x + right);
+    planes[2] = vec(y - up);
+    planes[3] = vec(y + up);
     if (light) {
         eye = globals.driver.xyz + V{0, 32, 0};
         F4 a = globals.lightX, b = globals.lightY;
+        if (close) {
+            eye = globals.nearC.xyz;
+            a = globals.nearX;
+            b = globals.nearY;
+        }
         planes[0] = a;
         planes[1] = vec(-a.xyz, a.w);
         planes[2] = b;
         planes[3] = vec(-b.xyz, b.w);
     }
+}
+void drawBlocks(id<MTLRenderCommandEncoder> enc, bool light, bool close = false) {
+    auto &m = meshes.front();
+    [enc setVertexBuffer:m.vertices offset:0 atIndex:0];
+    [enc setVertexBuffer:m.instances offset:0 atIndex:1];
+    V eye;
+    F4 planes[4];
+    cullPlanes(light, close, eye, planes);
     size_t first = 0, last = 0;
     auto flush = [&]() {
         if (last > first)
             [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:first vertexCount:last - first];
     };
+    // Solid walls and ground first, then the few blocks with leaves or letters.
+    for (bool holes : {false, true}) {
+    if (light && holes)
+        break;
+    if (!light)
+        [enc setRenderPipelineState:holes ? surface : solidSurface];
+    first = last = 0;
     for (auto &bounds : cityBatches) {
-        bool visible = true;
+        // Trim beyond its useful range costs triangles without adding pixels.
+        bool visible = bounds.reach == 0 || (simd_distance(bounds.centre, globals.eye.xyz) < bounds.reach + simd_reduce_max(bounds.radius) &&
+                                             !(light && !close));
+        visible &= light || bounds.holes == holes;
         for (auto plane : planes) {
             V n = plane.xyz;
             if (simd_dot(bounds.centre - eye, n) + simd_dot(bounds.radius, simd_abs(n)) + plane.w < 0) {
@@ -39,10 +62,15 @@ void drawBlocks(id<MTLRenderCommandEncoder> enc, bool light) {
             first = last;
     }
     flush();
+    }
 }
 void prepareDrive(bool cockpit, float brake, float pitch) {
     const auto &player = world->player;
     globals.signals = world->signals.heads();
+    if (streets) {
+        auto &state = streets->signals.state;
+        lamps = [dev newBufferWithBytes:state.data() length:state.size() * sizeof(float) options:MTLResourceStorageModeShared];
+    }
     globals.driveInfo = {2, 0, float(cockpit), 0};
     float roadWheel = player.wheel;
     globals.controls = {roadWheel, player.speed, pitch, brake};
@@ -119,6 +147,7 @@ void prepareDrive(bool cockpit, float brake, float pitch) {
         upload(fleet[i], batches[i]);
     for (size_t i = 0; i < parkedFleet.size(); ++i)
         upload(parkedFleet[i], distant[i]);
+    chooseTrees({player.x, globals.driver.y + 1.5f, player.z}, 700);
     vegetation.clear();
     for (size_t i = treeBegin; i < meshes.size(); i++) {
         const Mesh &m = meshes[i];
@@ -143,8 +172,23 @@ void driveFrame(Cmd cmd, Camera cam, float time, float night, float brake, float
                 int samples = 1, int phase = -1) {
     prepareDrive(cockpit, brake, pitch);
     if (cockpit) globals.driver.y = cabinHeight;
+    present(cmd, cam, time, night, pitch, cockpit, samples, phase);
+}
+// Shadows, the three mirrors, then the view itself.
+void present(Cmd cmd, Camera cam, float time, float night, float pitch, bool cockpit, int samples, int phase) {
     globals.eye = vec(cam.position, time);
+    // The close shadow map follows the viewer in whole texels, so its edges never crawl.
+    V side = globals.lightX.xyz, rise = globals.lightY.xyz;
+    constexpr float reach = 52;
+    float texel = 2 * reach / shadowSize;
+    V centre = cam.position + simd_normalize(V{cam.forward().x, 0, cam.forward().z} + V{1e-4f, 0, 0}) * (reach * .45f);
+    centre += side * (roundf(simd_dot(centre, side) / texel) * texel - simd_dot(centre, side)) +
+              rise * (roundf(simd_dot(centre, rise) / texel) * texel - simd_dot(centre, rise));
+    globals.nearX = vec(side, reach);
+    globals.nearY = vec(rise, reach);
+    globals.nearC = vec(centre);
     draw(cmd, true);
+    draw(cmd, true, true);
     if (cockpit) {
         // Independent live rear and wing cameras. Skip a feed only when
         // the entire glass is outside the viewing frustum. All three draws
@@ -170,6 +214,8 @@ void driveFrame(Cmd cmd, Camera cam, float time, float night, float brake, float
                 swap(height, h);
                 swap(base, rearBase);
                 swap(normal, rearNormal);
+                swap(extra, rearExtra);
+                swap(motion, rearMotion);
                 swap(depth, rearDepth);
                 swap(hdr, target);
                 globals.viewport = {float(width), float(height), 0, 0};
@@ -187,7 +233,7 @@ void driveFrame(Cmd cmd, Camera cam, float time, float night, float brake, float
     // Rotated four-sample pattern resolves thin spokes and mullions in
     // exported frames. The interactive window uses one centred sample.
     if (samples == 1)
-        sample(cmd, cam, time, night, 0, 0, 0);
+        sample(cmd, cam, time, night, jitter[0], jitter[1], 0);
     else {
         constexpr float offset[4][2] = {{-.375f, -.125f}, {-.125f, .375f}, {.125f, -.375f}, {.375f, .125f}};
         // A time-sampled shutter supplies a new pose for each phase.

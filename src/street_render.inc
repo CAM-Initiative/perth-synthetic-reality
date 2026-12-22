@@ -1,0 +1,502 @@
+// Engine methods for the live streets: the fleet's meshes, and what moves in each frame.
+struct Rigged {
+    Buffer mesh[3], cabin;
+    int count[3] = {}, cabins = 0;
+    simd_float4 rig[6];
+};
+vector<Rigged> rigs;
+street::Life *life = nullptr; // set while the live streets are running
+street::Effects *effects = nullptr;
+vector<pair<int, int>> stripHeads; // signal and approach for each hand-made stop line
+size_t sheets[2] = {}; // where the road furniture and the small print start in the city's buffer
+vector<street::Fallen> fallen;
+double toppledAt = 0;
+Buffer rubberBuffer, pieceBuffer;
+int pieceCount = 0;
+Buffer actorBuffer;
+Pipeline actorPipe, actorShadow, actorNear, personPipe, personShadow, personNear, treePipe, treeShadow, treeNear;
+unique_ptr<street::Grove> grove;
+Tex foliage;
+vector<array<pair<Buffer, int>, street::Grove::levels + 1>> treeMeshes; // levels of detail, then the far shadow
+street::Grove::Batch planted;
+float treeRange = 0;
+V treeEye{0, 0, 0};
+Buffer figureMesh, bodyBuffer, boneBuffer;
+struct Sign {
+    Buffer buffer;
+    int count;
+};
+map<int, Sign> signCache; // destination boards by headsign and body
+
+Pipeline actorRaster(NSString *vertex, bool colour, NSString *cut = nil) {
+    auto p = [MTLRenderPipelineDescriptor new];
+    p.vertexFunction = [library newFunctionWithName:vertex];
+    p.depthAttachmentPixelFormat = MTLPixelFormatDepth32Float;
+    if (colour) {
+        p.fragmentFunction = materials(true);
+        for (int i = 0; i < 4; ++i)
+            p.colorAttachments[i].pixelFormat = i == 3 ? MTLPixelFormatRG16Float : MTLPixelFormatRGBA16Float;
+    }
+    if (cut)
+        p.fragmentFunction = [library newFunctionWithName:cut];
+    NSError *err = nil;
+    Pipeline result = [dev newRenderPipelineStateWithDescriptor:p error:&err];
+    check(err);
+    return result;
+}
+Buffer shared(const void *bytes, size_t length) {
+    if (!length)
+        return [dev newBufferWithLength:256 options:MTLResourceStorageModeShared];
+    return [dev newBufferWithBytes:bytes length:length options:MTLResourceStorageModeShared];
+}
+void loadFleet() {
+    actorPipe = actorRaster(@"actorVertex", true);
+    actorShadow = actorRaster(@"actorLight", false);
+    actorNear = actorRaster(@"actorNear", false);
+    personPipe = actorRaster(@"personVertex", true);
+    personShadow = actorRaster(@"personLight", false);
+    personNear = actorRaster(@"personNear", false);
+    auto cockpit = street::build::openCabin(motor::interior());
+    for (int type = 0; type < street::Classes; ++type) {
+        auto m = street::buildModel(type);
+        if (type < street::Ute)
+            m.cabin = cockpit;
+        Rigged r;
+        for (int i = 0; i < 3; ++i) {
+            r.count[i] = int(m.mesh[i].size());
+            r.mesh[i] = shared(m.mesh[i].data(), m.mesh[i].size() * sizeof(street::Vert));
+        }
+        r.cabins = int(m.cabin.size());
+        r.cabin = shared(m.cabin.data(), m.cabin.size() * sizeof(street::Vert));
+        std::copy_n(m.hub, 4, r.rig);
+        std::copy_n(m.hinge, 2, r.rig + 4);
+        rigs.push_back(r);
+    }
+}
+// Route number and destination on the front board, the kerbside window and the back.
+Sign &busSign(int head, int model) {
+    auto [it, fresh] = signCache.try_emplace(head * 4 + model - street::BusClass);
+    if (!fresh)
+        return it->second;
+    street::Mesh out;
+    const auto &font = streets->font;
+    const string &number = life->transit.numbers[size_t(head)], &place = life->transit.heads[size_t(head)];
+    const V ink = head % 3 ? V{1, .80f, .30f} : V{.96f, .97f, 1};
+    const float glow = 2.7f;
+    auto plan = street::build::busPlan(model - street::BusClass);
+    if (model != street::Trailer) {
+        size_t from = out.size();
+        bool name = number.size() > 4;
+        if (name)
+            font.write(out, number, V{0, 2.60f, 0}, V{-1, 0, 0}, V{0, 1, 0}, .15f, ink, glow, .5f, 1.9f);
+        else {
+            font.write(out, number, V{-1.02f, 2.575f, 0}, V{-1, 0, 0}, V{0, 1, 0}, .20f, ink, glow, 1, .62f);
+            font.write(out, place, V{1.02f, 2.615f, 0}, V{-1, 0, 0}, V{0, 1, 0}, .125f, ink, glow, 0, 1.28f);
+        }
+        // Follow the bowed board above the windscreen.
+        for (size_t i = from; i < out.size(); ++i)
+            out[i].z = street::build::busNose(plan, out[i].x, out[i].y, .012f).z;
+        font.write(out, number, V{-1.252f, 2.16f, plan.doors[0][1] + 1.35f}, V{0, 0, 1}, V{0, 1, 0}, .13f, ink, glow, .5f, .8f);
+    }
+    if (model != street::Bendy)
+        font.write(out, number, V{.55f, 1.78f, plan.tail + .012f}, V{1, 0, 0}, V{0, 1, 0}, .19f, ink, glow, .5f, .7f);
+    it->second = {shared(out.data(), out.size() * sizeof(street::Vert)), int(out.size())};
+    return it->second;
+}
+void drawActors(id<MTLRenderCommandEncoder> enc, bool light, bool close) {
+    if (!life || life->actors.empty())
+        return;
+    [enc setRenderPipelineState:close ? actorNear : light ? actorShadow : actorPipe];
+    auto draw = [&](Buffer mesh, int count, size_t first, size_t copies) {
+        if (!count || !copies)
+            return;
+        [enc setVertexBuffer:mesh offset:0 atIndex:0];
+        [enc setVertexBuffer:actorBuffer offset:first * sizeof(street::Actor) atIndex:1];
+        [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:count instanceCount:copies];
+    };
+    const bool inside = globals.driveInfo.z != 0 || globals.driveInfo.w != 0;
+    for (auto &g : life->groups) {
+        if ((g.own && inside && !light) || (close && g.lod == 2))
+            continue;
+        const auto &r = rigs[size_t(g.model)];
+        [enc setVertexBytes:r.rig length:sizeof(r.rig) atIndex:3];
+        int lod = light ? max(g.lod, 1) : g.lod;
+        draw(r.mesh[lod], r.count[lod], g.first, g.count);
+        if (light || g.lod == 2)
+            continue;
+        for (size_t i = g.first; i < g.first + g.count; ++i) {
+            auto open = life->actors[i].open;
+            bool bus = g.model >= street::BusClass;
+            bool boarded = int(life->actors[i].paint.w) & street::Boarded;
+            if (boarded || (bus ? open.z + open.w > 0 : open.x + open.y > 0))
+                draw(r.cabin, r.cabins, i, 1);
+            int head = life->boards[i];
+            if (bus && head >= 0) {
+                auto &sign = busSign(head, g.model);
+                draw(sign.buffer, sign.count, i, 1);
+            }
+        }
+    }
+}
+// Lift or lower the outer edge of the hand-made strip so that its lawns meet the general ground.
+void knitStrip(vector<float> &street) {
+    const auto &g = streets->ground;
+    for (size_t i = 0; i + 15 < street.size(); i += 16) {
+        float *v = &street[i];
+        int kind = int(v[3] + .5f);
+        if (kind != 5 && kind != 26 && kind != 27)
+            continue;
+        if (!g.inside(v[0], v[2], 4) || (g.coverAt(v[0], v[2]) & street::Ground::OnRoad))
+            continue;
+        bool in = false, out = false;
+        street::P away{0, 0};
+        for (int k = 0; k < 8; ++k) {
+            street::P d{cosf(k * float(M_PI) / 4), sinf(k * float(M_PI) / 4)};
+            bool c = streets->corridor(v[0] + 1.3f * d.x, v[2] + 1.3f * d.y);
+            (c ? in : out) = true;
+            away += c ? -d : d;
+        }
+        float level = g.surface(v[0], v[2]);
+        if (!in || !out || simd_length(away) < .3f || fabsf(v[1] - level) > .4f)
+            continue;
+        // Tuck the edge half a metre under its neighbour.
+        away = simd_normalize(away) * .5f;
+        v[0] += away.x;
+        v[2] += away.y;
+        v[1] = g.surface(v[0], v[2]) - .012f;
+    }
+}
+// Gather the surveyed trees, the older scatter and new planting into one grove.
+void growGrove(motor::Streets &detail) {
+    grove = make_unique<street::Grove>(street::Pack("streets/trees.gz"));
+    treePipe = actorRaster(@"treeVertex", true);
+    treeShadow = actorRaster(@"treeLight", false);
+    treeNear = actorRaster(@"treeNear", false, @"treeCut");
+    auto today = [NSCalendar.currentCalendar components:NSCalendarUnitMonth | NSCalendarUnitDay fromDate:NSDate.date];
+    grove->bloomShare = street::Grove::bloomOn(int(today.month), int(today.day));
+    for (auto &t : detail.grove)
+        grove->add({t.x, t.y, t.z}, t.height, t.kind, t.seed | 1u);
+    constexpr int same[] = {street::Grove::Plane, street::Grove::BrushBox, street::Grove::RoughGum, street::Grove::Jacaranda};
+    for (int m = 0; m < 4; ++m)
+        for (size_t i = 0; i + 7 < detail.plants[m].size(); i += 8) {
+            const float *p = &detail.plants[m][i];
+            grove->add({p[0], p[1], p[2]}, p[3] * motor::Streets::tall[m], same[m], street::mix32(uint32_t(i * 4 + m)));
+        }
+    const auto &g = streets->ground;
+    for (int file : {0, 1, 2, 3, 5, 6, 7, 10, 11}) {
+        ifstream input("data/tree" + to_string(file) + ".inst", ios::binary);
+        float p[8];
+        const int model = file < 4 ? file : file < 10 ? file - 5 : (file - 10) * 2;
+        for (uint32_t n = 0; input.read((char *)p, sizeof(p)); ++n) {
+            if (!g.inside(p[0], p[2], 4) || detail.exclude(*world, p[0], p[2], file))
+                continue;
+            float y = p[1];
+            if (!streets->corridor(p[0], p[2])) {
+                if (g.onRoad(p[0], p[2]) || streets->cell(p[0], p[2]))
+                    continue;
+                y = g.surface(p[0], p[2]) - .04f;
+            }
+            uint32_t seed = street::mix32(n * 16 + uint32_t(file));
+            bool bush = (g.coverAt(p[0], p[2]) & 31) == street::Ground::Bush;
+            constexpr int wild[] = {street::Grove::Banksia, street::Grove::RoughGum, street::Grove::Sheoak, street::Grove::RoughGum, street::Grove::Banksia, street::Grove::Paperbark, street::Grove::RoughGum, street::Grove::Sheoak};
+            constexpr int park[] = {street::Grove::RoughGum, street::Grove::Plane, street::Grove::Paperbark, street::Grove::Fig, street::Grove::Peppermint, street::Grove::BrushBox, street::Grove::LemonGum, street::Grove::Peppermint};
+            int kind = (bush ? wild : park)[seed >> 29];
+            float r = (seed & 1023) / 1024.f;
+            grove->add({p[0], y, p[2]}, .5f * (p[3] * motor::Streets::tall[model] + street::Grove::usual(kind, r)), kind, seed);
+        }
+    }
+    grove->plant(g, streets->network, [&](float x, float z, float r) {
+        for (float a : {-r, 0.f, r})
+            for (float b : {-r, 0.f, r})
+                if (streets->cell(x + a, z + b) || streets->corridor(x + a, z + b) || g.onRoad(x + a * .6f, z + b * .6f))
+                    return false;
+        return true;
+    });
+    erase_if(grove->trees, [&](const street::Tree &t) {
+        for (auto &c : streets->clearings)
+            if (hypotf(t.at.x - c.x, t.at.z - c.y) < c.z)
+                return true;
+        return false;
+    });
+    for (auto &t : grove->trees) {
+        int kind = int(t.look.w) / street::Grove::variants;
+        if (kind < street::Grove::Shrub)
+            streets->obstacles.posts.push_back({{t.at.x, t.at.z}, max(.07f, grove->models[size_t(t.look.w)].trunk * t.at.w), t.at.y - 1, t.at.y + 5, 0});
+    }
+    grove->finish(g);
+    size_t triangles = 0;
+    for (auto &m : grove->models) {
+        array<pair<Buffer, int>, street::Grove::levels + 1> lods;
+        for (int k = 0; k <= street::Grove::levels; ++k) {
+            const auto &mesh = k < street::Grove::levels ? m.mesh[k] : m.shade;
+            lods[k] = {shared(mesh.data(), mesh.size() * sizeof(street::Vert)), int(mesh.size())};
+            triangles += mesh.size() / 3;
+        }
+        treeMeshes.push_back(lods);
+    }
+    cout << "Grove " << grove->trees.size() << " trees and bushes, " << triangles << " triangles in the models\n";
+}
+// The viewer that levels of detail follow, and how far trees are drawn.
+void chooseTrees(V eye, float widest) {
+    treeEye = eye;
+    treeRange = widest;
+}
+void drawGrove(id<MTLRenderCommandEncoder> enc, bool light, bool close) {
+    if (!grove)
+        return;
+    // Every camera and shadow map gets only the trees that it can see.
+    const bool mirror = globals.driveInfo.w != 0;
+    street::Grove::Sight sight;
+    cullPlanes(light, close, sight.from, sight.planes);
+    grove->choose(planted, treeEye, light ? min(treeRange, 2.4f * shadowReach + 300) : mirror ? min(treeRange, 600.f) : treeRange, sight, light, close);
+    if (planted.trees.empty())
+        return;
+    Buffer trees = shared(planted.trees.data(), planted.trees.size() * sizeof(street::Tree));
+    [enc setRenderPipelineState:close ? treeNear : light ? treeShadow : treePipe];
+    if (close)
+        [enc setFragmentTexture:foliage atIndex:18];
+    constexpr int picture = street::Grove::levels - 1;
+    for (auto &d : planted.draws) {
+        // The picture level casts a plain crown. Mirrors are small enough for the next level down.
+        int level = light ? (d.level == picture ? picture + 1 : close ? d.level : max(d.level, 1)) : mirror ? min(d.level + 1, picture) : d.level;
+        auto &[mesh, count] = treeMeshes[size_t(d.model)][size_t(level)];
+        if (!count)
+            continue;
+        [enc setVertexBuffer:mesh offset:0 atIndex:0];
+        [enc setVertexBuffer:trees offset:d.first * sizeof(street::Tree) atIndex:1];
+        [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:count instanceCount:d.count];
+    }
+}
+// Posts knocked down since the last frame, and those still falling.
+void topple(double clock) {
+    float dt = clamp(float(clock - toppledAt), 0.f, .1f);
+    toppledAt = clock;
+    auto all = (street::Vert *)meshes[0].vertices.contents;
+    auto &things = life->scene.obstacles;
+    for (auto &b : life->physics.broken) {
+        const auto &post = things.posts[size_t(b.post)];
+        street::Fallen f;
+        for (auto &piece : things.pieces)
+            if (piece.post == b.post) {
+                size_t from = sheets[piece.sheet - 1] + piece.first;
+                f.spans.push_back({from, piece.count});
+                f.rest.insert(f.rest.end(), all + from, all + from + piece.count);
+            }
+        V way{b.push.x, 0, b.push.z};
+        float speed = simd_length(way);
+        if (f.rest.empty() || speed < .1f)
+            continue;
+        f.foot = {post.at.x, post.low + 1, post.at.y};
+        f.along = way / speed;
+        f.high = max(2.f, post.high - post.low - 1);
+        f.speed = min(speed, 9.f) * .7f;
+        f.spin = min(2.6f, speed / f.high);
+        fallen.push_back(std::move(f));
+        std::erase_if(lights, [&](F4 l) { return hypotf(l.x - post.at.x, l.z - post.at.y) < 3.4f && l.y > post.low + 4; });
+    }
+    life->physics.broken.clear();
+    for (auto &f : fallen)
+        f.step(dt, all);
+}
+void prepareEffects(V eye) {
+    std::fill(std::begin(globals.puffs), std::end(globals.puffs), F4{});
+    pieceCount = 0;
+    if (!effects)
+        return;
+    auto &fx = *effects;
+    constexpr size_t strip = 6 * sizeof(street::Vert);
+    if (!rubberBuffer)
+        rubberBuffer = shared(fx.rubber.data(), fx.rubber.size() * sizeof(street::Vert));
+    for (; fx.fresh; --fx.fresh, fx.first = (fx.first + 1) % fx.most)
+        memcpy((char *)rubberBuffer.contents + fx.first * strip, &fx.rubber[fx.first * 6], strip);
+    fx.shape(eye);
+    pieceCount = int(fx.pieces.size());
+    if (pieceCount)
+        pieceBuffer = shared(fx.pieces.data(), fx.pieces.size() * sizeof(street::Vert));
+    for (size_t i = 0; i < min(fx.puffs.size(), std::size(globals.puffs)); ++i) {
+        auto &q = fx.puffs[i];
+        float fade = smooth(q.age * 8) * (1 - q.age / q.life);
+        globals.puffs[i] = vec(q.at, floorf(q.radius * 64) + clamp(q.density * fade, 0.f, .98f));
+    }
+}
+void drawEffects(id<MTLRenderCommandEncoder> enc) {
+    if (!life || !rubberBuffer)
+        return;
+    auto draw = [&](Buffer mesh, size_t count) {
+        [enc setVertexBuffer:mesh offset:0 atIndex:0];
+        [enc setVertexBuffer:meshes[0].instances offset:0 atIndex:1];
+        [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:count];
+    };
+    draw(rubberBuffer, street::Effects::most * 6);
+    if (pieceCount)
+        draw(pieceBuffer, pieceCount);
+}
+void drawPeople(id<MTLRenderCommandEncoder> enc, bool light, bool close) {
+    if (!life || life->bodies.empty())
+        return;
+    if (!figureMesh) {
+        const auto &m = life->figures.mesh;
+        figureMesh = shared(m.data(), m.size() * sizeof(street::Vert));
+    }
+    [enc setRenderPipelineState:close ? personNear : light ? personShadow : personPipe];
+    [enc setVertexBuffer:figureMesh offset:0 atIndex:0];
+    [enc setVertexBuffer:boneBuffer offset:0 atIndex:3];
+    for (auto &g : life->troupe) {
+        int lod = light ? max(g.lod, 1) : g.lod;
+        if (light && !close && g.lod == 2)
+            continue;
+        auto &range = life->figures.figures[size_t(g.figure)].range[lod];
+        [enc setVertexBuffer:bodyBuffer offset:g.first * sizeof(street::Body2) atIndex:1];
+        [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:range[0] vertexCount:range[1] instanceCount:g.count];
+    }
+}
+// Uniforms and instances for one live frame. focus is the player: at the wheel, on foot, or in the air.
+struct LiveView {
+    Camera camera;
+    V focus;
+    float yaw = 0, pitch = 0, roll = 0;
+    bool cockpit = false;
+    float nearest = 0; // near plane, or 0 for the usual one
+};
+// The three junctions modelled by hand on the foreshore follow the same plan as the traffic there.
+F4 stripSignals() {
+    const auto &plan = streets->signals;
+    if (stripHeads.empty())
+        for (const auto &stop : motor::Signals::lines) {
+            pair<int, int> best{-1, 0};
+            float most = 45;
+            for (size_t i = 0; i < plan.list.size(); ++i)
+                for (size_t k = 0; k < plan.list[i].in.size(); ++k) {
+                    const auto &link = streets->network.links[size_t(plan.list[i].in[k].link)];
+                    auto at = streets->network.on(link, link.stop, 0).at;
+                    float d = simd_distance(street::P{at.x, at.z}, stop.centre);
+                    if (d < most && simd_dot(street::heading(plan.list[i].in[k].yaw), stop.direction) > .8f) {
+                        most = d;
+                        best = {int(i), int(k)};
+                    }
+                }
+            stripHeads.push_back(best);
+        }
+    F4 out{0, 0, 0, 0};
+    for (int g = 0; g < 3; ++g)
+        for (int side = 0; side < 2; ++side) {
+            auto [signal, approach] = stripHeads[size_t(g + side * 3)];
+            int now = signal < 0 ? 2 : int(plan.at(signal, approach, street::Signals::Main) + .5f);
+            if (now < 2 && out[g] == 0)
+                out[g] = (side ? -1.f : 1.f) * (now + 1);
+        }
+    return out;
+}
+void prepareLive(const LiveView &view, float clock) {
+    globals.signals = stripSignals();
+    auto &state = streets->signals.state;
+    lamps = shared(state.data(), state.size() * sizeof(float));
+    const auto &car = life->car;
+    globals.controls = {car.wheelAngle, car.speed(), view.pitch, float(life->braking)};
+    globals.instruments = {car.rpm / 8000.f, fabsf(car.speed()) / 50.f, 0, 0};
+    globals.driver = vec(view.focus, view.yaw);
+    globals.pose = {view.roll, view.nearest, 0, 0};
+    auto range = [&](F4 a) { return simd_length_squared(a.xyz - view.focus); };
+    size_t count = min(lights.size(), std::size(globals.lamps));
+    std::partial_sort(lights.begin(), lights.begin() + count, lights.end(),
+                      [&](F4 a, F4 b) { return range(a) < range(b); });
+    std::copy_n(lights.begin(), count, globals.lamps);
+    size_t roots = min(palmBases.size(), std::size(globals.roots));
+    std::partial_sort(palmBases.begin(), palmBases.begin() + roots, palmBases.end(),
+                      [&](F4 a, F4 b) { return range(a) < range(b); });
+    std::copy_n(palmBases.begin(), roots, globals.roots);
+    globals.instruments.w = float(roots);
+    topple(clock);
+    prepareEffects(view.camera.position);
+    life->cast(view.camera.position, clock);
+    actorBuffer = shared(life->actors.data(), life->actors.size() * sizeof(street::Actor));
+    bodyBuffer = shared(life->bodies.data(), life->bodies.size() * sizeof(street::Body2));
+    boneBuffer = shared(life->bones.data(), life->bones.size() * sizeof(F4));
+    auto &shades = life->shades;
+    std::stable_partition(shades.begin(), shades.end(), [](const auto &s) { return s.bulk.z > 0; });
+    int lit = 0;
+    for (size_t i = 0; i < shades.size(); ++i) {
+        globals.cars[i] = shades[i].pose;
+        globals.bulk[i] = shades[i].bulk;
+        lit += shades[i].bulk.z > 0;
+    }
+    globals.driveInfo = {2, float(shades.size()), float(view.cockpit), 0};
+    globals.instruments.z = float(lit);
+    // Trees near the viewer. From high up the whole region has to stay planted.
+    float lift = max(0.f, view.camera.position.y - 30);
+    chooseTrees(view.camera.position, min(5200.f, 1100 + lift * 22));
+    vegetation.clear();
+    for (size_t i = treeBegin; i < meshes.size(); i++) {
+        const Mesh &m = meshes[i];
+        const F4 *p = (const F4 *)m.instances.contents;
+        vector<F4> instances;
+        float radius = m.visibility > 0 ? m.visibility : m.count > 30000 ? 66.f : m.count > 4500 ? 268.f : 620.f;
+        if (radius > 600)
+            radius += lift * 14;
+        for (int j = 0; j < m.copies; ++j, p += 2) {
+            float dx = p[0].x - view.camera.position.x, dz = p[0].z - view.camera.position.z;
+            if (dx * dx + dz * dz < radius * radius) {
+                instances.push_back(p[0]);
+                instances.push_back(p[1]);
+            }
+        }
+        auto subset = m;
+        subset.copies = int(instances.size() / 2);
+        if (subset.copies)
+            subset.instances = shared(instances.data(), instances.size() * sizeof(F4));
+        vegetation.push_back(subset);
+    }
+}
+void liveFrame(Cmd cmd, const LiveView &view, float clock, float night, int samples = 1) {
+    prepareLive(view, clock);
+    if (samples > 1) {
+        settledFrames = 0;
+        globals.pose.z = globals.pose.w = 0;
+        present(cmd, view.camera, clock, night, view.pitch, view.cockpit, samples, -1);
+        return;
+    }
+    // Sample a new point inside the pixels every frame, on a sequence that fills them evenly.
+    auto radical = [](int i, int base) {
+        float f = 1, r = 0;
+        for (; i; i /= base)
+            r += (f /= base) * float(i % base);
+        return r - .5f;
+    };
+    int step = 1 + ticks++ % 16;
+    jitter[0] = radical(step, 2);
+    jitter[1] = radical(step, 3);
+    // Cuts start a new average.
+    if (simd_distance(view.camera.position, lastEye) > 12)
+        settledFrames = 0;
+    if (!settledFrames)
+        remember(view);
+    lastEye = view.camera.position;
+    settledFrames = min(settledFrames + 1, 64);
+    globals.pose.z = float(settledFrames);
+    globals.pose.w = 1;
+    present(cmd, view.camera, clock, night, view.pitch, view.cockpit, samples, -1);
+    jitter[0] = jitter[1] = 0;
+    auto enc = [cmd computeCommandEncoder];
+    [enc setTexture:hdr atIndex:0];
+    [enc setTexture:past atIndex:1];
+    [enc setTexture:settled atIndex:2];
+    [enc setTexture:depth atIndex:3];
+    [enc setTexture:motion atIndex:4];
+    dispatch(enc, average, settled);
+    swap(settled, past);
+    remember(view);
+}
+Tex motion, rearMotion, settled, past;
+id<MTLComputePipelineState> average;
+float jitter[2] = {0, 0};
+int settledFrames = 0, ticks = 0;
+V lastEye{0, 0, 0};
+// Keep this frame's camera and car for the next one.
+void remember(const LiveView &view) {
+    const Camera &c = view.camera;
+    globals.wasEye = vec(c.position, view.pitch);
+    globals.wasRight = vec(c.right(), tan(c.fov * rad * .5f));
+    globals.wasUp = vec(c.up(), float(height) / width);
+    globals.wasForward = vec(c.forward(), view.roll);
+    globals.wasDriver = vec(view.focus, view.yaw);
+}

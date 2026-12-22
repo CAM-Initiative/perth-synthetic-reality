@@ -20,6 +20,10 @@
 #include "motor_world.hpp"
 #include "motor_streets.hpp"
 #include "motor_palms.hpp"
+#include "street_scene.hpp"
+#include "street_life.hpp"
+#include "street_effects.hpp"
+#include "street_trees.hpp"
 #include <CommonCrypto/CommonDigest.h>
 namespace fs = std::filesystem;
 using namespace std;
@@ -34,6 +38,8 @@ struct Uniforms {
     F4 driveInfo, cars[24];
     F4 driver, controls, instruments, lamps[12], roots[24];
     F4 signals;
+    F4 live, beam, bounce, glow, azimuth, moon, region, nearX, nearY, nearC, sh[9], pose, bulk[24];
+    F4 puffs[8], wasEye, wasRight, wasUp, wasForward, wasDriver;
     static_assert(drive::count <= 24);
 };
 struct Mesh {
@@ -51,6 +57,77 @@ static void fail(const string &msg) {
 static void check(NSError *err) {
     if (err)
         fail(err.localizedDescription.UTF8String);
+}
+// The shader source is one file for the compiler. Lines of the form #include "x" pull in src/x.
+static string shaderSource(const string &file) {
+    ifstream in("src/" + file);
+    if (!in)
+        fail("Can't read src/" + file);
+    string line, out;
+    while (getline(in, line)) {
+        if (line.rfind("#include \"", 0) == 0)
+            out += shaderSource(line.substr(10, line.find('"', 10) - 10));
+        else
+            out += line;
+        out += "\n";
+    }
+    return out;
+}
+// Draw the sign alphabet once. Each letter sits in a 64 px cell with room for its descender.
+static void drawLetters(street::Font &font) {
+    constexpr int N = street::Font::size, cell = street::Font::cell;
+    vector<unsigned char> bytes(N * N * 4);
+    auto space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+    auto ctx = CGBitmapContextCreate(bytes.data(), N, N, 8, N * 4, space,
+                                     uint32_t(kCGBitmapByteOrder32Little) | uint32_t(kCGImageAlphaPremultipliedFirst));
+    CGColorSpaceRelease(space);
+    if (!ctx)
+        fail("Could not draw the sign letters");
+    CGContextTranslateCTM(ctx, 0, N);
+    CGContextScaleCTM(ctx, 1, -1);
+    [NSGraphicsContext saveGraphicsState];
+    NSGraphicsContext.currentContext = [NSGraphicsContext graphicsContextWithCGContext:ctx flipped:YES];
+    NSFont *face = [NSFont fontWithName:@"HelveticaNeue-Bold" size:100] ?: [NSFont boldSystemFontOfSize:100];
+    CGFloat size = 100 * street::Font::cap / face.capHeight;
+    face = [NSFont fontWithName:@"HelveticaNeue-Bold" size:size] ?: [NSFont boldSystemFontOfSize:size];
+    auto attrs = @{NSFontAttributeName : face, NSForegroundColorAttributeName : NSColor.whiteColor};
+    // Find the baseline that drawAtPoint: uses from a capital H.
+    int slot = 0;
+    CGFloat lineTop = 0;
+    for (int pass = 0; pass < 2; ++pass) {
+        for (int c = 32; c < 256; ++c) {
+            if (c > 126 && c < 161)
+                continue;
+            if (pass == 0 && c != 'H')
+                continue;
+            unichar u = unichar(c);
+            NSString *text = [NSString stringWithCharacters:&u length:1];
+            float advance = [text sizeWithAttributes:attrs].width;
+            int col = slot % (N / cell), row = slot / (N / cell);
+            float x = col * cell + 4, y = row * cell;
+            [text drawAtPoint:NSMakePoint(x, y + (pass ? street::Font::base - lineTop : 0)) withAttributes:attrs];
+            if (pass == 0) {
+                [NSGraphicsContext.currentContext flushGraphics];
+                for (int j = 0; j < cell; ++j)
+                    for (int i = 0; i < cell; ++i)
+                        if (bytes[(size_t(j) * N + i) * 4 + 3] > 127)
+                            lineTop = j + 1;
+                CGContextClearRect(ctx, CGRectMake(0, 0, N, N));
+                break;
+            }
+            auto &g = font.glyphs[c];
+            float w = min(advance + 6.f, cell - 6.f);
+            g = {(x - 3) / N, float(y) / N, (x - 3 + w) / N, float(y + cell) / N, advance, -3, w};
+            if (c == 32 || c == 160)
+                g.width = 0;
+            ++slot;
+        }
+    }
+    [NSGraphicsContext restoreGraphicsState];
+    CGContextRelease(ctx);
+    font.pixels.resize(N * N);
+    for (size_t i = 0; i < font.pixels.size(); ++i)
+        font.pixels[i] = bytes[i * 4 + 3];
 }
 static NSData *readFile(string file) {
     auto data = [NSData dataWithContentsOfFile:@(file.c_str()) options:NSDataReadingMappedIfSafe error:nil];
@@ -119,7 +196,18 @@ struct Engine {
     vector<Mesh> vegetation;
     struct Bounds {
         V centre, radius;
+        float reach = 0; // small details are skipped beyond this distance
+        bool holes = false; // leaves or letters among its triangles
     };
+    unique_ptr<street::Scene> streets;
+    street::Atmosphere air;
+    double skyTime = 0; // Unix time on the street clock, or 0 for the filmed dusk
+    float cloud = .35f;
+    Tex extra, rearExtra, sunNear, skyTable, layerColour, layerDetail, landCover, noises, openMap, levelMap, letters;
+    Tex peoplePages, peopleCuts; // skin and clothes of each figure, and the outlines of hair
+    Tex lampMap; // street lighting after dark
+    Buffer styles, lamps; // facade table, and the state of every signal head
+    Pipeline nearPipe;
     static constexpr size_t batchVertices = 3 * 512;
     vector<Bounds> cityBatches;
     int treeBegin = 0;
@@ -129,7 +217,7 @@ struct Engine {
     id<MTLLibrary> library;
     id<MTLDepthStencilState> depthState;
     id<MTLAccelerationStructure> city;
-    Pipeline surface, shadowPipe;
+    Pipeline surface, solidSurface, shadowPipe;
     id<MTLComputePipelineState> shade, finish, bloom;
     Tex base, normal, depth, sunDepth, sky, ground, cover, hdr, glow, out, cabin;
     Tex aggregate, relief, cracks, grass, grassNormal;
@@ -156,14 +244,25 @@ struct Engine {
         check(err);
         return p;
     }
-    Pipeline raster(bool shadow) {
+    // The material shader comes in two builds: with holes for leaves and letters, and solid.
+    id<MTLFunction> materials(bool holes) {
+        auto values = [MTLFunctionConstantValues new];
+        [values setConstantValue:&holes type:MTLDataTypeBool atIndex:0];
+        NSError *err = nil;
+        id<MTLFunction> f = [library newFunctionWithName:@"materials" constantValues:values error:&err];
+        check(err);
+        return f;
+    }
+    Pipeline raster(bool shadow, bool close = false, bool holes = true) {
         auto p = [MTLRenderPipelineDescriptor new];
-        p.vertexFunction = [library newFunctionWithName:shadow ? @"lightVertex" : @"mainVertex"];
+        p.vertexFunction = [library newFunctionWithName:close ? @"nearLightVertex" : shadow ? @"lightVertex" : @"mainVertex"];
         p.depthAttachmentPixelFormat = MTLPixelFormatDepth32Float;
         if (!shadow) {
-            p.fragmentFunction = [library newFunctionWithName:@"materials"];
+            p.fragmentFunction = materials(holes);
             p.colorAttachments[0].pixelFormat = MTLPixelFormatRGBA16Float;
             p.colorAttachments[1].pixelFormat = MTLPixelFormatRGBA16Float;
+            p.colorAttachments[2].pixelFormat = MTLPixelFormatRGBA16Float;
+            p.colorAttachments[3].pixelFormat = MTLPixelFormatRG16Float;
         }
         NSError *err = nil;
         Pipeline result = [dev newRenderPipelineStateWithDescriptor:p error:&err];
@@ -248,6 +347,125 @@ struct Engine {
         [cmd waitUntilCompleted];
         check(cmd.error);
     }
+    // Stack of square tiles, one JPEG, into an array texture with mips.
+    // Tiles are square unless their height is given.
+    // cut names a grey image of the same size for the alpha channel.
+    Tex layers(string path, MTLPixelFormat format, int tall = 0, string cut = "") {
+        int w = 1, h = 1, sub, color;
+        auto jpg = readFile(path);
+        tjhandle decoder = tjInitDecompress();
+        if (tjDecompressHeader3(decoder, (const unsigned char *)jpg.bytes, jpg.length, &w, &h, &sub, &color) || h % (tall ? tall : w))
+            fail("Bad JPEG " + path);
+        const int rows = tall ? tall : w;
+        vector<unsigned char> pixels(size_t(w) * h * 4);
+        if (tjDecompress2(decoder, (const unsigned char *)jpg.bytes, jpg.length, pixels.data(), w, 0, h, TJPF_RGBA, 0))
+            fail("Material decode failed");
+        if (!cut.empty()) {
+            auto mask = readFile(cut);
+            vector<unsigned char> grey(size_t(w) * h);
+            int mw = 0, mh = 0;
+            if (tjDecompressHeader3(decoder, (const unsigned char *)mask.bytes, mask.length, &mw, &mh, &sub, &color) || mw != w || mh != h ||
+                tjDecompress2(decoder, (const unsigned char *)mask.bytes, mask.length, grey.data(), w, 0, h, TJPF_GRAY, 0))
+                fail("Bad JPEG " + cut);
+            for (size_t i = 0; i < grey.size(); ++i)
+                pixels[4 * i + 3] = grey[i];
+        }
+        tjDestroy(decoder);
+        auto desc = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:format width:w height:rows mipmapped:YES];
+        desc.textureType = MTLTextureType2DArray;
+        desc.arrayLength = h / rows;
+        desc.usage = MTLTextureUsageShaderRead;
+        desc.storageMode = MTLStorageModeShared;
+        Tex t = [dev newTextureWithDescriptor:desc];
+        if (!t)
+            fail("Texture allocation failed");
+        for (int i = 0; i < h / rows; ++i)
+            [t replaceRegion:MTLRegionMake2D(0, 0, w, rows)
+                 mipmapLevel:0
+                       slice:i
+                   withBytes:pixels.data() + size_t(i) * w * rows * 4
+                 bytesPerRow:4 * w
+               bytesPerImage:4 * w * rows];
+        return t;
+    }
+    Tex image(int w, int h, MTLPixelFormat format, const void *bytes, int stride, bool mips = false) {
+        Tex t = texture(w, h, format, MTLTextureUsageShaderRead, mips, true);
+        [t replaceRegion:MTLRegionMake2D(0, 0, w, h) mipmapLevel:0 withBytes:bytes bytesPerRow:size_t(w) * stride];
+        return t;
+    }
+    // Maps for the street materials. The aerial viewer binds single pixels in their place.
+    void loadStreetTextures() {
+        uint8_t blank[16] = {};
+        auto table = street::styleTable();
+        styles = [dev newBufferWithBytes:table.data() length:table.size() * sizeof(F4) options:MTLResourceStorageModeShared];
+        float dark[4] = {3, 3, 3, 3};
+        lamps = [dev newBufferWithBytes:dark length:sizeof(dark) options:MTLResourceStorageModeShared];
+        vector<F4> sky(street::Atmosphere::W * street::Atmosphere::H, F4{0, 0, 0, 1});
+        skyTable = image(street::Atmosphere::W, street::Atmosphere::H, MTLPixelFormatRGBA16Float, street::halves((const float *)sky.data(), sky.size() * 4).data(), 8);
+        if (!world) {
+            layerColour = layerDetail = nil;
+            auto desc = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA8Unorm width:1 height:1 mipmapped:NO];
+            desc.textureType = MTLTextureType2DArray;
+            desc.arrayLength = 1;
+            desc.usage = MTLTextureUsageShaderRead;
+            layerColour = layerDetail = peoplePages = peopleCuts = foliage = [dev newTextureWithDescriptor:desc];
+            landCover = openMap = noises = lampMap = image(1, 1, MTLPixelFormatRGBA8Unorm, blank, 4);
+            levelMap = image(1, 1, MTLPixelFormatR16Float, blank, 2);
+            letters = image(1, 1, MTLPixelFormatR8Unorm, blank, 1);
+            return;
+        }
+        streets = make_unique<street::Scene>();
+        drawLetters(streets->font);
+        const auto &g = streets->ground;
+        globals.region = {g.x0, g.z0, 1 / (g.x1 - g.x0), 1 / (g.z1 - g.z0)};
+        layerColour = layers("streets/surface-colour.jpg", MTLPixelFormatRGBA8Unorm_sRGB);
+        layerDetail = layers("streets/surface-detail.jpg", MTLPixelFormatRGBA8Unorm);
+        landCover = image(g.coverWidth, g.coverHeight, MTLPixelFormatR8Unorm, g.cover.data(), 1);
+        noises = image(256, 256, MTLPixelFormatRGBA8Unorm, street::noiseImage().data(), 4, true);
+        auto open = streets->opennessPack.get<uint8_t>("open");
+        openMap = image(int(open.columns / 4), int(open.rows), MTLPixelFormatRGBA8Unorm, open.data, 4);
+        levelMap = image(g.columns, g.rows, MTLPixelFormatR16Float, street::halves(g.height.data(), g.height.size()).data(), 2);
+        letters = image(street::Font::size, street::Font::size, MTLPixelFormatR8Unorm, streets->font.pixels.data(), 1, true);
+        auto cmd = [queue commandBuffer];
+        auto enc = [cmd blitCommandEncoder];
+        peoplePages = layers("streets/people-colour.jpg", MTLPixelFormatRGBA8Unorm_sRGB, 768);
+        peopleCuts = layers("streets/people-cut.jpg", MTLPixelFormatRGBA8Unorm, 384);
+        foliage = layers("streets/leaves-colour.jpg", MTLPixelFormatRGBA8Unorm_sRGB, 512, "streets/leaves-cut.jpg");
+        for (Tex t : {layerColour, layerDetail, noises, letters, peoplePages, peopleCuts, foliage})
+            [enc generateMipmapsForTexture:t];
+        [enc endEncoding];
+        [cmd commit];
+        [cmd waitUntilCompleted];
+        check(cmd.error);
+    }
+    // Follow the street clock. Rebuild the sky only once the sun has moved enough to see.
+    float shadowReach = 420; // half the width of the wide shadow map; grows with height above the city
+    void setClock(double unixSeconds) {
+        bool fresh = skyTime == 0 || fabs(unixSeconds - skyTime) > 20;
+        if (fresh) {
+            skyTime = unixSeconds;
+            auto d = street::daylight(air, unixSeconds, cloud);
+            [skyTable replaceRegion:MTLRegionMake2D(0, 0, street::Atmosphere::W, street::Atmosphere::H)
+                        mipmapLevel:0
+                          withBytes:street::halves((const float *)d.table.data(), d.table.size() * 4).data()
+                        bytesPerRow:street::Atmosphere::W * 8];
+            globals.live = d.live;
+            globals.beam = d.beam;
+            globals.bounce = d.bounce;
+            globals.glow = d.glow;
+            globals.azimuth = d.azimuth;
+            globals.moon = d.moon;
+            std::copy_n(d.sh, 9, globals.sh);
+            // Moonless nights still need a direction for the shadow maps.
+            globals.sun = vec(d.sun, smooth(d.sun.y / .02f));
+        }
+        V sun = globals.sun.xyz;
+        V side = simd_normalize(simd_cross(sun, fabsf(sun.y) > .98f ? V{0, 0, 1} : V{0, 1, 0}));
+        V rise = simd_cross(side, sun);
+        // A low sun needs a wide, flat map. A high one can hold the same detail over a square.
+        globals.lightX = vec(side, shadowReach);
+        globals.lightY = vec(rise, shadowReach * clamp(fabsf(sun.y) + .30f, .45f, 1.f));
+    }
     Buffer readBuffer(string path) {
         NSData *bytes = readFile(path);
         return [dev newBufferWithBytes:bytes.bytes length:bytes.length options:MTLResourceStorageModeShared];
@@ -279,6 +497,7 @@ struct Engine {
                        withBytes:mask.bytes
                      bytesPerRow:side];
             world->filterParking((const uint8_t *)mask.bytes);
+            world->streets = detail.scene = streets.get();
         }
         vector<float> street;
         size_t baseStreet = 0;
@@ -293,14 +512,34 @@ struct Engine {
             } else {
                 detail.load(*world, street);
                 lights = std::move(detail.lights);
+                // The general streets take over beyond the hand-made foreshore strip.
                 auto roads = world->roadMesh();
-                street.insert(street.end(), roads.begin(), roads.end());
+                for (size_t i = 0; i + 48 <= roads.size(); i += 48) {
+                    const float *p = &roads[i];
+                    if (streets->corridor((p[0] + p[16] + p[32]) / 3, (p[2] + p[18] + p[34]) / 3))
+                        street.insert(street.end(), p, p + 48);
+                }
                 baseStreet = street.size();
                 motor::doubleTree(street, *world);
                 motor::ritzQuay(street, *world);
                 motor::swanBells(street, *world);
             }
             staticVertexCount += street.size() / 16;
+        }
+        street::Mesh solid, marks, fine;
+        if (world) {
+            vector<street::P> posts;
+            for (auto &group : detail.fixtures.cells)
+                posts.insert(posts.end(), group.second.begin(), group.second.end());
+            knitStrip(street);
+            growGrove(detail);
+            vector<street::P> lit;
+            for (F4 l : lights)
+                if (l.w > .9f)
+                    lit.push_back(street::P{l.x, l.z});
+            streets->build(solid, marks, fine, posts, lit);
+            lights.insert(lights.end(), streets->lights.begin(), streets->lights.end());
+            staticVertexCount += solid.size() + marks.size() + fine.size();
         }
         auto all = [dev newBufferWithLength:staticVertexCount * 64 options:MTLResourceStorageModeShared];
         size_t cursor = 0;
@@ -323,14 +562,30 @@ struct Engine {
             if (world && path == "data/geo.bin") {
                 world->fitBridge((float *)bytes, n / 64);
                 n = motor::Streets::removeReplacedBlocks((float *)bytes, n);
+                n = streets->strip3((street::Vert *)bytes, n / 64) * 64;
             }
             cout << path << " " << n / 192 << " triangles\n";
             cursor += n;
         }
         if (driving) {
             memcpy((char *)all.contents + cursor, street.data(), street.size() * sizeof(float));
+            cursor += street.size() * sizeof(float);
         }
-        staticVertexCount = cursor / 64 + street.size() / 16;
+        const size_t marksFrom = cursor / 64 + solid.size();
+        for (auto *part : {&solid, &marks, &fine}) {
+            memcpy((char *)all.contents + cursor, part->data(), part->size() * 64);
+            cursor += part->size() * 64;
+        }
+        const size_t fineFrom = cursor / 64 - fine.size();
+        sheets[0] = marksFrom;
+        sheets[1] = fineFrom;
+        cout << "Streets " << solid.size() / 3 << " + " << marks.size() / 3 << " + " << fine.size() / 3 << " triangles\n";
+        if (world) {
+            streets->survey((const street::Vert *)all.contents, cursor / 64);
+            street::LampMap m(streets->ground, lights, streets->floor);
+            lampMap = image(m.columns, m.rows, MTLPixelFormatR8Unorm, m.bytes.data(), 1);
+        }
+        staticVertexCount = cursor / 64;
         meshes.push_back({all, one, int(staticVertexCount), 1});
         if (world) {
             auto p = static_cast<const F4 *>(all.contents);
@@ -340,7 +595,12 @@ struct Engine {
                     lo = simd_min(lo, p[v * 4].xyz);
                     hi = simd_max(hi, p[v * 4].xyz);
                 }
-                cityBatches.push_back({(lo + hi) * .5f, (hi - lo) * .5f + 1.f});
+                bool holes = false;
+                for (size_t v = start; v < min(staticVertexCount, start + batchVertices); v += 3) {
+                    int kind = int(p[v * 4].w + .5f);
+                    holes |= kind == 6 || kind == street::Text;
+                }
+                cityBatches.push_back({(lo + hi) * .5f, (hi - lo) * .5f + 1.f, start >= fineFrom ? 260.f : start >= marksFrom ? 430.f : 0.f, holes});
             }
         }
         if (fs::exists("data/life.bin")) {
@@ -385,6 +645,7 @@ struct Engine {
                 fleet.push_back(upload(car));
                 parkedFleet.push_back(upload(parkedCarMesh(car)));
             }
+            loadFleet();
         } else if (driving) {
             auto cars = drive::traffic();
             auto buf = [dev newBufferWithBytes:cars.data()
@@ -397,6 +658,8 @@ struct Engine {
             auto path = "data/tree" + to_string(i);
             if (!fs::exists(path + ".inst") || !fs::file_size(path + ".inst"))
                 continue;
+            if (world && (i < 4 || i == 10 || i == 11))
+                continue; // the grove has taken these over
             auto buf = readBuffer(path + ".bin"), inst = readBuffer(path + ".inst");
             int copies = int(inst.length / 32);
             if (driving) {
@@ -407,7 +670,7 @@ struct Engine {
                     auto p = data + 8 * j;
                     float d = drive::lateral(p[0], p[2]);
                     if (world) {
-                        if (i >= 5 && i <= 7 && detail.inArea(p[0], p[2]))
+                        if (i >= 5 && i <= 7 && streets->ground.inside(p[0], p[2], 4))
                             continue;
                         if (detail.exclude(*world, p[0], p[2], i))
                             continue;
@@ -519,8 +782,13 @@ struct Engine {
         auto rw = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite;
         base = texture(w, h, MTLPixelFormatRGBA16Float, rasterUse);
         normal = texture(w, h, MTLPixelFormatRGBA16Float, rasterUse);
+        extra = texture(w, h, MTLPixelFormatRGBA16Float, rasterUse);
+        motion = texture(w, h, MTLPixelFormatRG16Float, rasterUse);
         depth = texture(w, h, MTLPixelFormatDepth32Float, rasterUse);
         hdr = texture(w, h, MTLPixelFormatRGBA16Float, rw);
+        settled = texture(world ? w : 1, world ? h : 1, MTLPixelFormatRGBA16Float, rw);
+        past = texture(world ? w : 1, world ? h : 1, MTLPixelFormatRGBA16Float, rw);
+        settledFrames = 0;
         glow = texture((w + 3) / 4, (h + 3) / 4, MTLPixelFormatRGBA16Float, rw, true);
         out = texture(w, h, MTLPixelFormatBGRA8Unorm, rw, false, true);
         globals.viewport = {float(w), float(h), 0, 0};
@@ -534,18 +802,18 @@ struct Engine {
         queue = [dev newCommandQueue];
         cout << dev.name.UTF8String << " | " << w << "x" << h << endl;
         NSError *err = nil;
-        auto src = [NSString stringWithContentsOfFile:@"src/perth.metal"
-                                             encoding:NSUTF8StringEncoding
-                                                error:&err];
-        check(err);
+        auto src = @(shaderSource("perth.metal").c_str());
         library = [dev newLibraryWithSource:src options:nil error:&err];
         if (!library)
             check(err);
         shadowPipe = raster(true);
+        nearPipe = raster(true, true);
         surface = raster(false);
+        solidSurface = raster(false, false, false);
         shade = compute(@"illuminate");
         finish = compute(@"grade");
         bloom = compute(@"highlights");
+        average = compute(@"settle");
         auto dep = [MTLDepthStencilDescriptor new];
         dep.depthCompareFunction = MTLCompareFunctionGreater;
         dep.depthWriteEnabled = YES;
@@ -554,6 +822,7 @@ struct Engine {
         auto rw = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite;
         resizeFrame(w, h);
         sunDepth = texture(shadowSize, shadowSize, MTLPixelFormatDepth32Float, rasterUse);
+        sunNear = texture(world ? shadowSize : 1, world ? shadowSize : 1, MTLPixelFormatDepth32Float, rasterUse);
         auto mirror = [&]() {
             return texture(world ? mirrorWidth : 1, world ? mirrorHeight : 1, MTLPixelFormatRGBA16Float, rw);
         };
@@ -563,10 +832,13 @@ struct Engine {
         if (world) {
             rearBase = texture(mirrorWidth, mirrorHeight, MTLPixelFormatRGBA16Float, rasterUse);
             rearNormal = texture(mirrorWidth, mirrorHeight, MTLPixelFormatRGBA16Float, rasterUse);
+            rearExtra = texture(mirrorWidth, mirrorHeight, MTLPixelFormatRGBA16Float, rasterUse);
+            rearMotion = texture(mirrorWidth, mirrorHeight, MTLPixelFormatRG16Float, rasterUse);
             rearDepth = texture(mirrorWidth, mirrorHeight, MTLPixelFormatDepth32Float, rasterUse);
         }
         @autoreleasepool {
             loadTextures();
+            loadStreetTextures();
             loadGeometry();
         }
         setSun(0);
@@ -593,22 +865,22 @@ struct Engine {
         globals.lightX = vec(horizontal, driving ? 500 : 3400);
         globals.lightY = vec(simd_cross(horizontal, sun), driving ? 210 : 970);
     }
-    void draw(Cmd cmd, bool light) {
+    void draw(Cmd cmd, bool light, bool close = false) {
         auto pass = [MTLRenderPassDescriptor renderPassDescriptor];
-        pass.depthAttachment.texture = light ? sunDepth : depth;
+        pass.depthAttachment.texture = close ? sunNear : light ? sunDepth : depth;
         pass.depthAttachment.clearDepth = 0;
         pass.depthAttachment.loadAction = MTLLoadActionClear;
         pass.depthAttachment.storeAction = MTLStoreActionStore;
         if (!light) {
-            for (int i = 0; i < 2; ++i) {
+            for (int i = 0; i < 4; ++i) {
                 auto a = pass.colorAttachments[i];
-                a.texture = i ? normal : base;
+                a.texture = i == 3 ? motion : i == 2 ? extra : i ? normal : base;
                 a.loadAction = MTLLoadActionDontCare;
                 a.storeAction = MTLStoreActionStore;
             }
         }
         auto enc = [cmd renderCommandEncoderWithDescriptor:pass];
-        [enc setRenderPipelineState:light ? shadowPipe : surface];
+        [enc setRenderPipelineState:close ? nearPipe : light ? shadowPipe : surface];
         [enc setDepthStencilState:depthState];
         [enc setVertexBytes:&globals length:sizeof(globals) atIndex:2];
         if (!light) {
@@ -619,7 +891,21 @@ struct Engine {
             [enc setFragmentTexture:(world ? cracks : ground) atIndex:4];
             [enc setFragmentTexture:(world ? grass : ground) atIndex:5];
             [enc setFragmentTexture:(world ? grassNormal : ground) atIndex:6];
+            [enc setFragmentTexture:layerColour atIndex:7];
+            [enc setFragmentTexture:layerDetail atIndex:8];
+            [enc setFragmentTexture:landCover atIndex:9];
+            [enc setFragmentTexture:noises atIndex:10];
+            [enc setFragmentTexture:openMap atIndex:11];
+            [enc setFragmentTexture:levelMap atIndex:12];
+            [enc setFragmentTexture:letters atIndex:13];
+            [enc setFragmentTexture:sunDepth atIndex:14];
+            [enc setFragmentTexture:sunNear atIndex:15];
+            [enc setFragmentTexture:peoplePages atIndex:16];
+            [enc setFragmentTexture:peopleCuts atIndex:17];
+            [enc setFragmentTexture:foliage atIndex:18];
             [enc setFragmentBytes:&globals length:sizeof(globals) atIndex:2];
+            [enc setFragmentBuffer:styles offset:0 atIndex:3];
+            [enc setFragmentBuffer:lamps offset:0 atIndex:4];
         }
         auto submit = [&](const Mesh &m) {
             if (!m.copies)
@@ -635,20 +921,27 @@ struct Engine {
             for (auto &m : meshes)
                 submit(m);
         } else {
-            drawBlocks(enc, light);
+            drawBlocks(enc, light, close);
+            if (!light)
+                [enc setRenderPipelineState:surface];
             for (int i = 1; i < treeBegin; ++i)
                 submit(meshes[i]);
             for (auto &m : vegetation)
                 submit(m);
-            for (size_t i = 0; i < fleet.size(); ++i) {
+            for (size_t i = 0; i < fleet.size() && !life; ++i) {
                 if (i == 0 && (globals.driveInfo.z != 0 || globals.driveInfo.w != 0) && !light)
                     continue;
                 submit(fleet[i]);
             }
-            for (auto &m : parkedFleet)
-                submit(m);
+            for (size_t i = 0; i < parkedFleet.size() && !life; ++i)
+                submit(parkedFleet[i]);
             if (!light && globals.driveInfo.z != 0 && globals.driveInfo.w == 0)
                 submit(trim);
+            if (!light)
+                drawEffects(enc);
+            drawActors(enc, light, close);
+            drawPeople(enc, light, close);
+            drawGrove(enc, light, close);
         }
         [enc endEncoding];
     }
@@ -685,21 +978,31 @@ struct Engine {
         [enc setTexture:globals.driveInfo.w == 0 ? rear : base atIndex:6];
         [enc setTexture:globals.driveInfo.w == 0 ? leftMirror : base atIndex:7];
         [enc setTexture:globals.driveInfo.w == 0 ? rightMirror : base atIndex:8];
+        [enc setTexture:extra atIndex:9];
+        [enc setTexture:skyTable atIndex:10];
+        [enc setTexture:openMap atIndex:11];
+        [enc setTexture:levelMap atIndex:12];
+        [enc setTexture:sunNear atIndex:13];
+        [enc setTexture:noises atIndex:14];
+        [enc setTexture:lampMap atIndex:15];
+        [enc setBuffer:styles offset:0 atIndex:3];
         [enc setBuffer:meshes[0].vertices offset:0 atIndex:1];
         [enc setAccelerationStructure:city atBufferIndex:2];
         dispatch(enc, shade, hdr);
     }
 #include "motor_render.inc"
+#include "street_render.inc"
     void develop(Cmd cmd, Tex target) {
+        Tex picture = settledFrames ? past : hdr;
         auto enc = [cmd computeCommandEncoder];
-        [enc setTexture:hdr atIndex:0];
+        [enc setTexture:picture atIndex:0];
         [enc setTexture:glow atIndex:1];
         dispatch(enc, bloom, glow);
         auto blit = [cmd blitCommandEncoder];
         [blit generateMipmapsForTexture:glow];
         [blit endEncoding];
         enc = [cmd computeCommandEncoder];
-        [enc setTexture:hdr atIndex:0];
+        [enc setTexture:picture atIndex:0];
         [enc setTexture:glow atIndex:1];
         [enc setTexture:target atIndex:2];
         [enc setTexture:cabin atIndex:3];
@@ -734,14 +1037,15 @@ int main(int argc, char **argv) {
                 fs::current_path(bundle.resourcePath.fileSystemRepresentation);
             string action = argc > 1 ? argv[1] : "";
             if (action == "test" && argc == 2) {
-                if (choosePerthMode(1) != "flight" || choosePerthMode(2) != "drive")
+                if (choosePerthMode(1) != "aerial" || choosePerthMode(2) != "drive")
                     fail("The launcher selected the wrong viewer");
-                cout << "PASS: flight and drive launcher" << endl;
+                cout << "PASS: aerial and street launcher" << endl;
                 viewer(true);
                 motorViewer("test");
                 return 0;
             }
-            if (action.empty() || (packaged && action != "flight" && action != "drive" && action != "view")) {
+            if (action.empty() || (packaged && action != "aerial" && action != "drive" && action != "street" && action != "flight" &&
+                                   action != "view")) {
                 action = choosePerthMode();
                 if (action.empty())
                     return 0;
@@ -753,7 +1057,13 @@ int main(int argc, char **argv) {
                 viewer(argc == 3);
                 return 0;
             }
-            if (action == "drive") {
+            if (action == "aerial") {
+                if (argc > 2)
+                    fail("Use perth aerial");
+                motorViewer("aerial");
+                return 0;
+            }
+            if (action == "drive" || action == "street") {
                 string mode = argc > 2 ? argv[2] : "";
                 if (argc > 3 || !(mode.empty() || mode == "test" ||
                     (!packaged && (mode == "proof" || mode == "demo" || mode == "story" ||
@@ -771,9 +1081,10 @@ int main(int argc, char **argv) {
         if (argc < 7) {
             auto &out = help ? cout : cerr;
             out << "perth                  Choose a mode\n"
-                   "perth flight [test]    Fly over Perth (alias: view)\n"
-                   "perth drive [test]     Drive through Perth (V for cruise)\n"
-                   "perth test             Check both native viewers\n";
+                   "perth aerial           Fly over the live city\n"
+                   "perth drive [test]     Drive and walk the live streets (alias: street)\n"
+                   "perth flight [test]    The filmed flight with its timeline (alias: view)\n"
+                   "perth test             Check the native viewers\n";
             out << "perth WIDTH HEIGHT SAMPLES FIRST LAST DIRECTORY [STEP] [--still | --portrait | --civic "
                     "| --drive]\nperth drive [proof | demo | story | cinema | scout | "
                     "riverside | riverside4k | survey | foreshore | junction]\n";

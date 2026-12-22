@@ -14,14 +14,19 @@
 #include "motor_perth_station.hpp"
 #include "motor_ferry.hpp"
 #include "motor_civic.hpp"
+#include "street_trees.hpp"
 #include <array>
 #include <fstream>
 #include <iostream>
 
 namespace motor {
 struct Streets {
+    const street::Scene *scene = nullptr;
     static constexpr int resolution = 8192;
     std::array<std::vector<float>, 5> plants;
+    struct Planted { float x, y, z, height; int kind; uint32_t seed; };
+    std::vector<Planted> grove; // leafy trees by species, for the street-level models
+    static constexpr float tall[] = {11.59f, 9.61f, 14.05f, 9.24f, 10.3f}; // of the older models
     std::array<std::vector<float>, 2> riverPalms;
     NSData *mask;
     std::vector<F4> lights;
@@ -247,6 +252,11 @@ struct Streets {
                 fixtures.close(q, 1.45f))
                 continue;
             p.y = world.height(p.x, p.z) - (world.onPavement(p.x, p.z) ? -.04f : .135f);
+            if (world.general(p.x, p.z)) {
+                if (scene->ground.onRoad(p.x, p.z) || type == 1)
+                    continue; // street_signals.hpp places the signal poles
+                p.y = scene->ground.surface(p.x, p.z) - .02f;
+            }
             // The survey vector points from the pole across the kerb.
             // Rotate signs and signals to face approaching left-hand traffic.
             if (type == 1 || type == 4 || type == 5)
@@ -295,8 +305,8 @@ struct Streets {
                 uint32_t seed = [row[3] unsignedIntValue] * 2654435761u;
                 float r = ((seed >> 8) & 65535) / 65536.f;
                 int model = palm ? 4 : [name hasPrefix:@"Eucalyptus"] ? 2 : int(seed >> 30);
-                constexpr float tall[] = {11.59f, 9.61f, 14.05f, 9.24f, 10.3f};
                 float scale = h > 0 ? std::clamp(h / tall[model], .23f, 1.58f) : .62f + .46f * r;
+                const float guess = scale;
                 // Dense shade trees along the Esplanade and above the
                 // bus station. Keep surveyed heights wherever recorded.
                 bool canopy = (x > 80 && x < 309 && fabsf(z - .393f * x + 478.f) < 22.f) ||
@@ -324,6 +334,11 @@ struct Streets {
                 if (x > 338 && x < 367 && d > 4 && d < 11 && [name hasPrefix:@"Jacaranda"])
                     scale = .4f;
                 float y = world.height(x, z) - (world.onPavement(x, z) ? -.02f : .19f);
+                if (world.general(x, z)) {
+                    if (scene->ground.onRoad(x, z) || scene->cell(x, z))
+                        continue;
+                    y = scene->ground.surface(x, z) - .04f;
+                }
                 if (x < -55 && x > -1974 && z > -191 && z < 1178) {
                     fan = [name hasPrefix:@"Washingtonia"];
                     date = [name hasPrefix:@"Phoenix"];
@@ -335,6 +350,14 @@ struct Streets {
                     if (river)
                         y = std::min(y, drive::surface - .12f);
                 }
+                if (!fan && !date && !palm) {
+                    int kind = street::Grove::kindOf(name.UTF8String ? name.UTF8String : "", seed);
+                    float height = h > 0 ? h : scale != guess ? scale * tall[model] : street::Grove::usual(kind, r);
+                    grove.push_back({x, y, z, height, kind, seed});
+                    trees.insert(q);
+                    ++treeCount;
+                    continue;
+                }
                 auto &v = fan || date ? riverPalms[int(date)] : plants[model];
                 v.insert(v.end(), {x, y, z, scale, 6.283f * (seed & 255) / 256.f, .85f + .25f * r,
                                    .90f + .20f * r, .86f + .21f * r});
@@ -342,22 +365,12 @@ struct Streets {
                 ++treeCount;
             }
         }
-        // Remap low-poly reserve scatter to matching detailed trees. Use
-        // the original instance locations and tint, never move the trunk.
-        for (int i = 5; i <= 7; ++i) {
-            std::ifstream input("data/tree" + std::to_string(i) + ".inst", std::ios::binary);
-            float p[8];
-            while (input.read(reinterpret_cast<char *>(p), sizeof(p))) {
-                if (!inArea(p[0], p[2]) || exclude(world, p[0], p[2], i))
-                    continue;
-                auto &group = plants[i - 5];
-                group.insert(group.end(), p, p + 8);
-            }
-        }
-
         for (NSArray *row in layer[@"fronts"])
             @autoreleasepool {
                 auto size = mesh.size();
+                // Shopfronts of the general street layer replace the generic trim.
+                if ([row[6] intValue] < 2 && scene && scene->cell([row[0] floatValue] - .6f * [row[4] floatValue], [row[1] floatValue] - .6f * [row[5] floatValue]) != 2)
+                    continue;
                 frontage(mesh, world, row);
                 if (mesh.size() > size && [row[6] intValue] == 1) {
                     float x = .5f * ([row[0] floatValue] + [row[2] floatValue]) + [row[4] floatValue];
@@ -370,6 +383,15 @@ struct Streets {
         barrack::streets(mesh, world, lights);
         quayPines(mesh, world);
         eastRiverside(mesh, world, lights, riverPalms);
+        // Date palms and one tall Washingtonia beside the State War Memorial, placed from photographs
+        // taken on the roof of Central Park.
+        struct { float x, z, scale; bool date; } reserve[] = {
+            {-981.5f, 75.9f, 1.04f, true}, {-984.4f, 71.3f, .98f, true}, {-987.6f, 66.6f, 1.07f, true}, {-1027.6f, 113.5f, 1.5f, false}};
+        for (auto p : reserve) {
+            float y = scene ? scene->ground.surface(p.x, p.z) - .08f : world.height(p.x, p.z) - .3f;
+            auto &v = riverPalms[int(p.date)];
+            v.insert(v.end(), {p.x, y, p.z, p.scale, p.x * 7.3f, 1, .98f, .94f});
+        }
         esplanade(mesh, world, lights, &plants);
         birdiya(mesh, world, lights, riverPalms, &plants);
         memorial(mesh, world);

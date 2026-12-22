@@ -6,6 +6,7 @@
 #include <array>
 #include <cmath>
 #include <cstdint>
+#include <functional>
 
 namespace motor {
 
@@ -44,8 +45,11 @@ class Sound {
         started = false;
     }
 
-    void update(const World &world, float throttle, bool handbrake, bool paused) {
-        if (!device || (paused && volume == 0))
+    // The live streets add everything outside the car. quiet silences the car itself, for walking.
+    std::function<void(float *samples, int frames, bool paused)> street;
+
+    void update(const World &world, float throttle, bool handbrake, bool paused, bool quiet = false) {
+        if (!device || (paused && volume == 0 && !street))
             return;
         constexpr int lead = 4096; // 85 ms, including headroom for a slow frame
         int queued = int(SDL_GetQueuedAudioSize(device) / (2 * sizeof(float)));
@@ -53,7 +57,9 @@ class Sound {
             return;
         int frames = lead - queued;
         std::array<float, lead * 2> samples;
-        render(world, throttle, handbrake, paused, samples.data(), frames);
+        render(world, throttle, handbrake, paused || quiet, samples.data(), frames);
+        if (street)
+            street(samples.data(), frames, paused);
         if (SDL_QueueAudio(device, samples.data(), frames * 2 * sizeof(float)) != 0) {
             close();
         } else if (!started) {

@@ -2,6 +2,7 @@
 
 #import <AppKit/AppKit.h>
 #include "motor_cruise.hpp"
+#include "street_play.hpp"
 #include <algorithm>
 #include <cmath>
 
@@ -98,8 +99,9 @@ struct Place {
 };
 static const Place places[] = {{-1218, -1528, @"West Perth"}, {335, -1516, @"Northbridge"},
                                {511, -884, @"Perth Station"}, {1855, -857, @"East Perth"},
-                               {-1416, -88, @"Kings Park"},   {145, -319, @"Elizabeth Quay"},
-                               {1325, 90, @"Riverside Dr"},   {-360, 1585, @"South Perth"}};
+                               {-1034, -210, @"Kings Park"},  {145, -319, @"Elizabeth Quay"},
+                               {1325, 90, @"Riverside Dr"},   {-360, 1585, @"South Perth"},
+                               {-1775, 473, @"DNA Tower"}};
 // Logical points at a 720-point window height. One shared layout for drawing
 // and hit testing, independent of the screen's backing scale.
 inline NSRect cityRect(NSSize size) {
@@ -176,6 +178,7 @@ inline void arrow(CGContextRef ctx, CGFloat x, CGFloat y, CGFloat yaw) {
 @interface MotorHUD : NSView
 @property(nonatomic, assign) motor::World *world;
 @property(nonatomic, assign) const motor::Foreshore *route;
+@property(nonatomic, assign) const street::Play *play; // the live streets, or null
 @property(nonatomic) BOOL mapOpen, minimal, cockpit, quality, paused, help, routeFinished;
 @property(nonatomic) float fps, night;
 @property(nonatomic, readonly) NSInteger photoIndex;
@@ -385,6 +388,8 @@ inline void arrow(CGContextRef ctx, CGFloat x, CGFloat y, CGFloat yaw) {
             CGContextStrokePath(ctx);
         }
     }
+    if (_play)
+        [self drawTraffic:ctx full:full zoom:zoom x:x z:z];
     // Collect all pips into two paths so that the rounded clip is
     // applied only once per colour, even with all 160 cars in view.
     for (bool edge : {true, false}) {
@@ -426,6 +431,190 @@ inline void arrow(CGContextRef ctx, CGFloat x, CGFloat y, CGFloat yaw) {
         CGFloat nx = cx + radius * std::sin(yaw), ny = cy - radius * std::cos(yaw);
         dot(nx, ny, 10, ink(ocean));
         text(@"N", nx, ny, 10, ink(snow), .5, NSFontWeightBold);
+    }
+}
+
+// Live cars and buses. The full map shows every bus on the road at this minute.
+- (void)drawTraffic:(CGContextRef)ctx full:(BOOL)full zoom:(CGFloat)zoom x:(CGFloat)x z:(CGFloat)z {
+    using namespace motorhud;
+    const auto &life = _play->life;
+    auto pip = [&](CGFloat px, CGFloat pz, CGFloat r, NSColor *colour) {
+        r /= zoom;
+        CGContextSetFillColorWithColor(ctx, colour.CGColor);
+        CGContextFillEllipseInRect(ctx, CGRectMake(px - r, pz - r, 2 * r, 2 * r));
+    };
+    const unsigned green = 0x46d58a;
+    if (full) {
+        const auto &transit = life.transit;
+        transit.underWay([&](int trip, int elapsed, double) {
+            const auto &t = transit.trips[size_t(trip)];
+            V at;
+            if (t.mode == street::Transit::Bus) {
+                if (!transit.locate(trip, float(elapsed), at))
+                    return;
+            } else {
+                street::P d;
+                if (!transit.onLine(trip, transit.where(trip, float(elapsed)), at, d))
+                    return;
+            }
+            if (at.x < west + 20 || at.x > west + span - 20 || at.z < north + 20 || at.z > north + span - 20)
+                return;
+            const std::string &no = transit.numbers[size_t(t.head)];
+            bool numbered = t.mode == street::Transit::Bus && no.size() < 4;
+            CGFloat s = 1 / zoom, w = numbered ? 21 : 8, h = numbered ? 11 : 8;
+            CGContextSaveGState(ctx);
+            CGContextTranslateCTM(ctx, at.x, at.z);
+            CGContextScaleCTM(ctx, s, s);
+            box(NSMakeRect(-w / 2 - 1, -h / 2 - 1, w + 2, h + 2), 4, ink(ocean));
+            box(NSMakeRect(-w / 2, -h / 2, w, h), 3, t.mode == street::Transit::Bus ? ink(green) : t.mode == street::Transit::Train ? ink(0xf0884a) : ink(0x6ab7ff));
+            if (numbered)
+                text([NSString stringWithUTF8String:no.c_str()], 0, 0, 8, ink(ocean), .5, NSFontWeightBold);
+            CGContextRestoreGState(ctx);
+        });
+    } else
+        for (auto &a : life.traffic.agents) {
+            if (a->own || std::abs(a->body.p.x - x) > 150 || std::abs(a->body.p.z - z) > 150)
+                continue;
+            bool bus = a->type >= street::BusClass;
+            pip(a->body.p.x, a->body.p.z, bus ? 4.2 : 2.9, ink(ocean, .85));
+            pip(a->body.p.x, a->body.p.z, bus ? 3.2 : 1.9, bus ? ink(green) : ink(aqua));
+        }
+    if (_play->mode != street::Play::Driving) { // where the car is parked
+        pip(life.car.p.x, life.car.p.z, 5, ink(ocean));
+        pip(life.car.p.x, life.car.p.z, 3.6, ink(0xff6b5e));
+    }
+}
+
+// The display for the live streets: place and time, what the action key does, the bus board.
+- (void)drawLive {
+    using namespace motorhud;
+    using street::Play;
+    auto ctx = NSGraphicsContext.currentContext.CGContext;
+    const auto &s = *_play;
+    CGFloat w = self.bounds.size.width, h = self.bounds.size.height;
+    auto white = ink(snow), muted = ink(snow, .74), accent = ink(amber);
+    if (_paused) {
+        box(NSMakeRect(w / 2 - 94, 25, 188, 36), 18, ink(ocean, .81));
+        text(@"Paused     ·     P to resume", w / 2, 43, 13, white, .5);
+    }
+    auto hint = [&](NSString *key, NSString *what, CGFloat y) {
+        auto font = [NSFont monospacedDigitSystemFontOfSize:15 weight:NSFontWeightSemibold];
+        CGFloat width = [what sizeWithAttributes:@{NSFontAttributeName : font}].width + 66;
+        width = std::min(width, w - 60);
+        box(NSMakeRect((w - width) / 2, y - 20, width, 40), 20, ink(ocean, .84), ink(snow, .18));
+        box(NSMakeRect((w - width) / 2 + 9, y - 12, 26, 24), 6, ink(amber));
+        text(key, (w - width) / 2 + 22, y, 14, ink(ocean), .5, NSFontWeightBold);
+        text(what, (w - width) / 2 + 46, y, 15, white, 0, NSFontWeightSemibold);
+    };
+    auto str = [](const std::string &t) { return [NSString stringWithUTF8String:t.c_str()] ?: @""; };
+    if (!_paused) {
+        NSString *offer = nil;
+        switch (s.offer()) {
+        case Play::GetOut:
+            offer = s.clock < 25 || std::abs(s.life.car.speed()) < 1 ? @"Get out" : nil;
+            break;
+        case Play::GetIn:
+            offer = @"Get in";
+            break;
+        case Play::Board: {
+            auto *a = s.nearbyBus();
+            auto *r = a ? const_cast<street::Transit &>(s.life.transit).runOf(a->id) : nullptr;
+            if (r) {
+                int head = s.life.transit.trips[size_t(r->trip)].head;
+                offer = [NSString stringWithFormat:@"Board the %@ to %@", str(s.life.transit.numbers[size_t(head)]), str(s.life.transit.heads[size_t(head)])];
+            }
+            break;
+        }
+        case Play::StepOff:
+            offer = @"Step off";
+            break;
+        default:
+            break;
+        }
+        if (s.inWater() && s.mode == Play::Driving)
+            hint(@"~", @"The car is in the river. Putting it back on the road.", h - 58);
+        else if (s.overturned() && s.mode == Play::Driving)
+            hint(@"R", @"Put the car back on its wheels", h - 58);
+        else if (offer)
+            hint(@"E", offer, h - 58);
+        else if (s.mode == Play::Flying && s.clock < 40)
+            hint(@"T", @"Back to the street     ·     Return   Land here", h - 58);
+    }
+    if (_minimal)
+        return;
+    CGContextSaveGState(ctx);
+    CGContextSetShadowWithColor(ctx, CGSizeMake(0, 1), 5, ink(0, .9).CGColor);
+    // Clock, as it is in Perth.
+    static NSDateFormatter *time, *date;
+    if (!time) {
+        time = [NSDateFormatter new];
+        date = [NSDateFormatter new];
+        time.timeZone = date.timeZone = [NSTimeZone timeZoneForSecondsFromGMT:8 * 3600];
+        time.locale = date.locale = [NSLocale localeWithLocaleIdentifier:@"en_AU"];
+        time.dateFormat = @"h:mm a";
+        date.dateFormat = @"EEE d MMM";
+    }
+    NSDate *now = [NSDate dateWithTimeIntervalSince1970:s.life.now];
+    bool live = std::abs(now.timeIntervalSinceNow) < 90;
+    text([time stringFromDate:now].lowercaseString, w - 32, 40, 22, white, 1, NSFontWeightSemibold);
+    text([NSString stringWithFormat:@"%@  ·  %@", [date stringFromDate:now], live ? @"live" : @"N or [ ] change the time"], w - 32, 63, 12, live ? ink(0x7de3a8) : muted, 1);
+    CGFloat d = std::clamp(h * .216, 114., 183.);
+    [self drawChart:NSMakeRect(32, h - d - 32, d, d) full:NO];
+    if (!s.street.empty())
+        text(str(s.street), 32, h - d - 50, 15, white, 0, NSFontWeightSemibold);
+    if (s.mode == Play::Driving || s.mode == Play::Leaving || s.mode == Play::Entering) {
+        const auto &car = s.life.car;
+        float speed = car.speed();
+        text([NSString stringWithFormat:@"%d", (int)std::round(std::abs(speed) * 3.6)], w - 86, h - 67, 56, white, 1, NSFontWeightMedium, -2);
+        text(speed < -.1 ? @"R" : car.gear > 0 ? [NSString stringWithFormat:@"D%d", car.gear] : @"R", w - 71, h - 77, 16, accent, 0, NSFontWeightSemibold);
+        text(@"km/h", w - 71, h - 55, 13, white);
+        if (s.cruising())
+            text(@"Autopilot", w - 32, h - 108, 14, ink(0x7de3a8), 1, NSFontWeightSemibold);
+        else if (car.health < .75f)
+            text(car.health < .45f ? @"Engine badly damaged" : @"Engine damaged", w - 32, h - 108, 13, accent, 1, NSFontWeightSemibold);
+    } else if (s.mode == Play::Flying)
+        text([NSString stringWithFormat:@"%.0f m up", s.drone.position.y], w - 32, h - 55, 22, white, 1, NSFontWeightSemibold);
+    CGContextRestoreGState(ctx);
+    const auto &transit = s.life.transit;
+    if (s.mode == Play::Riding) {
+        auto *r = const_cast<street::Transit &>(transit).runOf(s.bus);
+        if (r) {
+            int head = transit.trips[size_t(r->trip)].head, next = transit.nextStop(*r);
+            CGFloat x = w - 352;
+            box(NSMakeRect(x, 86, 320, 86), 13, ink(ocean, .88), ink(snow, .16));
+            text(str(transit.numbers[size_t(head)]), x + 16, 111, 20, ink(0x7de3a8), 0, NSFontWeightBold);
+            text(str(transit.heads[size_t(head)]), x + 304, 111, 14, white, 1, NSFontWeightSemibold);
+            text(next >= 0 ? [@"Next   " stringByAppendingString:str(transit.stops[size_t(next)].name)] : @"Leaving the map soon", x + 16, 136, 12.5, muted);
+            int late = int(std::round(transit.late(*r) / 60));
+            text(late > 1 ? [NSString stringWithFormat:@"%d min late", late] : late < -1 ? [NSString stringWithFormat:@"%d min early", -late] : @"On time", x + 16, 156, 12, late > 1 ? accent : ink(0x7de3a8));
+        }
+    } else if (s.stop >= 0) {
+        const auto &o = transit.stops[size_t(s.stop)];
+        CGFloat x = w - 352, tall = 58 + 24 * std::max<size_t>(1, s.board_.size());
+        box(NSMakeRect(x, 86, 320, tall), 13, ink(ocean, .88), ink(snow, .16));
+        text(str(o.name), x + 16, 108, 14, white, 0, NSFontWeightSemibold);
+        CGFloat y = 136;
+        for (auto &c : s.board_) {
+            int minutes = int((c.when - s.life.now) / 60);
+            text(str(c.number), x + 16, y, 14, ink(0x7de3a8), 0, NSFontWeightBold);
+            NSString *to = str(c.head);
+            if (to.length > 27)
+                to = [[to substringToIndex:26] stringByAppendingString:@"…"];
+            text(to, x + 78, y, 13, white);
+            text(minutes < 1 ? @"now" : [NSString stringWithFormat:@"%d min", minutes], x + 304, y, 13, accent, 1);
+            y += 24;
+        }
+        if (s.board_.empty())
+            text(@"No more buses in the next hour and a half", x + 16, y, 13, muted);
+    }
+    if (s.clock - s.modeAt < (s.modeAt ? 9 : 14) && !_paused) {
+        NSString *keys = s.tour ? @"Guided flight      WASD  Take over      V  On and off      M  Map      H  Help"
+                         : s.mode == Play::Flying ? @"WASD  Fly      Space / X  Up, down      Shift  Faster      M  Map      H  Help"
+                         : s.mode == Play::Walking ? @"WASD  Walk      Shift  Run      Mouse  Look      C  Camera      T  Fly      H  Help"
+                         : s.mode == Play::Riding ? @"Mouse  Look      E  Step off at a stop      T  Fly      H  Help"
+                                                  : @"WASD  Drive      E  Get out      T  Fly      V  Autopilot      M  Map      H  Help";
+        box(NSMakeRect(w / 2 - 285, 22, 570, 34), 17, ink(ocean, .76), ink(snow, .16));
+        text(keys, w / 2, 39, 13, white, .5, NSFontWeightSemibold);
     }
 }
 
@@ -540,6 +729,36 @@ inline void arrow(CGContextRef ctx, CGFloat x, CGFloat y, CGFloat yaw) {
     self.layer.contents = (__bridge id)image;
     CGImageRelease(image);
 }
+- (void)drawHelp:(CGFloat)x y:(CGFloat)y {
+    using namespace motorhud;
+    y -= 34;
+    box(NSMakeRect(x, y, 488, 452), 18, ink(ocean, .95), ink(snow, .2));
+    text(@"Perth, live", x + 26, y + 37, 23, ink(snow), 0, NSFontWeightSemibold);
+    text(@"H   CLOSE", x + 461, y + 38, 11, ink(snow, .74), 1, NSFontWeightSemibold, 1);
+    NSArray *left = @[
+        @"In the car", @"WASD or arrows|Drive", @"Space|Handbrake", @"E|Get out", @"C|Camera", @"V|Autopilot", @"R|Back on the road", @"",
+        @"On foot", @"WASD|Walk", @"Shift|Run", @"Space|Jump", @"Mouse|Look", @"E|Get in, board a bus"
+    ];
+    NSArray *right = @[
+        @"In the air", @"T|Take off, come back", @"WASD|Fly", @"Space and X|Up and down", @"Shift|Faster", @"Return|Land here", @"", @"",
+        @"Everywhere", @"M|Map, photos, buses", @"N|Now, noon, dusk, night", @"[ and ]|15 minutes back, on", @"P  ·  Q  ·  F|Pause, detail, full screen", @"Tab  ·  G|Hide display, Street View"
+    ];
+    int column = 0;
+    for (NSArray *list in @[ left, right ]) {
+        CGFloat tx = x + 26 + 228 * column++, ty = y + 78;
+        for (NSString *line in list) {
+            NSArray *part = [line componentsSeparatedByString:@"|"];
+            if (part.count == 1)
+                text(line, tx, ty, 12, ink(aqua), 0, NSFontWeightBold, .6);
+            else {
+                text(part[0], tx, ty, 12, ink(amber), 0, NSFontWeightSemibold);
+                text(part[1], tx + 208, ty, 12, ink(snow), 1);
+            }
+            ty += 23;
+        }
+    }
+    text([NSString stringWithFormat:@"%@    ·    %.0f fps    ·    Bus times from Transperth, free at www.transperth.wa.gov.au", _quality ? @"1080p" : @"720p", _fps], x + 244, y + 428, 11, ink(snow, .7), .5);
+}
 - (void)drawRect:(NSRect)dirty {
     using namespace motorhud;
     auto ctx = NSGraphicsContext.currentContext.CGContext;
@@ -560,7 +779,8 @@ inline void arrow(CGContextRef ctx, CGFloat x, CGFloat y, CGFloat yaw) {
         BOOL miss = _missUntil > NSDate.timeIntervalSinceReferenceDate;
         text(miss ? @"Choose a point closer to a road" : @"Click a street or landmark to drive there",
              NSMidX(frame), NSMaxY(frame) + 22 * s, 14 * s, miss ? accent : white, .5);
-        text(@"© OpenStreetMap contributors  ·  ODbL 1.0", NSMidX(frame), NSMaxY(frame) + 42 * s, 10 * s,
+        text(_play ? @"© OpenStreetMap contributors, ODbL 1.0  ·  Bus times: Transperth, free of charge at www.transperth.wa.gov.au"
+                   : @"© OpenStreetMap contributors  ·  ODbL 1.0", NSMidX(frame), NSMaxY(frame) + 42 * s, 10 * s,
              muted, .5);
         [self drawGallery];
         return;
@@ -570,6 +790,8 @@ inline void arrow(CGContextRef ctx, CGFloat x, CGFloat y, CGFloat yaw) {
         box(NSMakeRect(x, y, 488, 384), 18, ink(ocean, .94), ink(snow, .2));
         text(@"Driving controls", x + 26, y + 37, 23, white, 0, NSFontWeightSemibold);
         text(@"H   CLOSE", x + 461, y + 38, 11, muted, 1, NSFontWeightSemibold, 1);
+        if (_play)
+            return [self drawHelp:x y:y];
         NSArray *keys = @[
             @"WASD  /  ↑↓←→", @"Space", @"C", @"Hold + drag", @"M", @"G", @"R", @"V", @"B", @"P", @"N", @"Q",
             @"Tab", @"F", @"H", @"Esc"
@@ -597,6 +819,8 @@ inline void arrow(CGContextRef ctx, CGFloat x, CGFloat y, CGFloat yaw) {
                             : @"Paused     ·     P to resume",
              w / 2, 43, 13, white, .5);
     }
+    if (_play && !(_landmark && !_paused))
+        return [self drawLive];
     if (_landmark && !_paused) {
         if (!_minimal) {
             box(NSMakeRect(30, h - 105, 375, 75), 13, ink(ocean, .9), ink(snow, .17));
