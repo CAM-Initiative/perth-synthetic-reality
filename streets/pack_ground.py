@@ -99,6 +99,65 @@ def mesh(shape, x0, z0, size, slope):
     return np.vstack(V), np.vstack(T)
 
 
+def level(x, z):
+    """Height of the terrain grid at points in the region, as the app reads it."""
+    grid = STATE["height"]
+    u, w = np.clip((x - X0) / 4, 0, grid.shape[1] - 1.001), np.clip((z - Z0) / 4, 0, grid.shape[0] - 1.001)
+    i, j = u.astype(int), w.astype(int)
+    u, w = u - i, w - j
+    h = lambda b, a: grid[b, a] / 128.  # noqa: E731
+    return (h(j, i) * (1 - u) + h(j, i + 1) * u) * (1 - w) + (h(j + 1, i) * (1 - u) + h(j + 1, i + 1) * u) * w
+
+
+def strays(a, b):
+    """Edges that leave the curved ground by more than 3 cm somewhere between their ends."""
+    ya, yb = level(*a.T), level(*b.T)
+    gap = np.zeros(len(a))
+    for k in (.25, .5, .75):
+        gap = np.maximum(gap, np.abs(level(*(a + (b - a) * k).T) - (ya + (yb - ya) * k)))
+    return (gap > .03) & (np.hypot(*(b - a).T) > 1.6)
+
+
+def refine(v, t, corner):
+    """Split the triangles whose edges stray. The choice depends on the edge alone, so neighbours split alike."""
+    for _ in range(5):
+        n = len(v)
+        e = np.sort(np.stack([t[:, [0, 1]], t[:, [1, 2]], t[:, [2, 0]]], 1), 2).astype("i8")
+        edge, back = np.unique(e[..., 0] * n + e[..., 1], return_inverse=True)
+        a, b = v[edge // n], v[edge % n]
+        cut = strays(a + corner, b + corner)
+        if not cut.any():
+            break
+        at = np.full(len(edge), -1)
+        at[cut] = n + np.arange(cut.sum())
+        v = np.vstack([v, np.round((a[cut] + b[cut]) / 2, 2)])
+        m = at[back.reshape(-1, 3)]  # new points on the edges 01, 12 and 20 of every triangle
+        out = [t[(m < 0).all(1)]]
+        count = (m >= 0).sum(1)
+        for k in range(3):  # turn each triangle so that the split edges come first
+            p, q, r = t[:, k], t[:, (k + 1) % 3], t[:, (k + 2) % 3]
+            x, y, w = m[:, k], m[:, (k + 1) % 3], m[:, (k + 2) % 3]
+            one = (count == 1) & (x >= 0)
+            two = (count == 2) & (w < 0)
+            three = (count == 3) & (k == 0)
+            out += [np.stack(c, 1) for c in ((p[one], x[one], r[one]), (x[one], q[one], r[one]),
+                                             (x[two], q[two], y[two]), (p[two], x[two], y[two]), (p[two], y[two], r[two]),
+                                             (p[three], x[three], w[three]), (x[three], q[three], y[three]),
+                                             (w[three], y[three], r[three]), (x[three], y[three], w[three]))]
+        t = np.vstack(out)
+    return v, t
+
+
+def follow(p):
+    """The same for a line."""
+    for _ in range(5):
+        cut = strays(p[:-1], p[1:])
+        if not cut.any():
+            break
+        p = np.insert(p, np.flatnonzero(cut) + 1, np.round((p[:-1][cut] + p[1:][cut]) / 2, 2), axis=0)
+    return p
+
+
 STATE = {}
 
 
@@ -165,7 +224,7 @@ def edge_lines(cell, road, water):
             for k in range(1, len(kind) + 1):
                 if k == len(kind) or kind[k] != kind[start]:
                     if kind[start] != NONE:
-                        out.append((int(kind[start]), p[start:k + 1]))
+                        out.append((int(kind[start]), p[start:k + 1] if kind[start] == BEACH else follow(p[start:k + 1])))
                     start = k
     return out
 
@@ -189,7 +248,7 @@ def tile(args):
         m = mesh(clip[k], x0, z0, TILE, slope) if not clip[k].is_empty else None
         if m is None:
             continue
-        v, t = m
+        v, t = refine(*m, np.array([x0, z0]))
         assert len(v) < 65536, (tx, tz, k, len(v))
         turn = np.zeros(len(t), "u1")
         if k in LAID:

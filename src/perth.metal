@@ -373,6 +373,14 @@ fragment Surface materials(Interpolants in [[stage_in]],texture2d<float> map [[t
             s=plainSkin(paint,N,.66);
         }else if(m==62){s=plainSkin(float3(0.),N,1.);s.emit=paint*in.code;}
         else s=solid(p,N,uv,data,paint,f,layerColour,layerDetail,noises);
+        if(m!=55){
+            // Thin sheets show the side that is looked at. Relief that would face away is hidden behind the relief
+            // in front of it, so bend it back towards the eye.
+            float3 e=unit(p-f.eye.xyz);
+            if(dot(N,e)>0.)s.normal=-s.normal;
+            float away=dot(s.normal,e)+.04;
+            if(away>0.)s.normal=unit(s.normal-e*away);
+        }
         Surface out=packSkin(s,m);
         out.motion=half2(travelled(in.pos.xy,in.before,f));
         return out;

@@ -98,13 +98,12 @@ class Obstacles {
         columns = int(ceilf((east - west) / cell)); rows = int(ceilf((south - north) / cell));
         wallCells.assign(size_t(columns) * rows, {});
         postCells.assign(size_t(columns) * rows, {});
-        for (size_t k = 0; k < walls.size(); ++k) {
-            const Wall &w = walls[k];
-            visit(std::min(w.a.x, w.b.x) - .2f, std::min(w.a.y, w.b.y) - .2f, std::max(w.a.x, w.b.x) + .2f, std::max(w.a.y, w.b.y) + .2f, [&](size_t c, P lo, P hi) {
-                if (touches(w, lo, hi)) wallCells[c].push_back(int(k));
-            });
-        }
+        for (size_t k = 0; k < walls.size(); ++k) enter(int(k));
         for (size_t k = 0; k < posts.size(); ++k) insert(int(k));
+    }
+    void addWall(Wall w) {
+        walls.push_back(w);
+        if (columns) enter(int(walls.size() - 1));
     }
     int addPost(Post p) {
         posts.push_back(p);
@@ -145,6 +144,12 @@ class Obstacles {
     float x0 = 0, z0 = 0;
     int columns = 0, rows = 0;
     std::vector<std::vector<int>> wallCells, postCells;
+    void enter(int k) {
+        const Wall &w = walls[size_t(k)];
+        visit(std::min(w.a.x, w.b.x) - .2f, std::min(w.a.y, w.b.y) - .2f, std::max(w.a.x, w.b.x) + .2f, std::max(w.a.y, w.b.y) + .2f, [&](size_t c, P lo, P hi) {
+            if (touches(w, lo, hi)) wallCells[c].push_back(k);
+        });
+    }
     void insert(int k) {
         const Post &p = posts[size_t(k)];
         int i = int(floorf((p.at.x - x0) / cell)), j = int(floorf((p.at.y - z0) / cell));

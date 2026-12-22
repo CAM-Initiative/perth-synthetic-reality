@@ -99,6 +99,13 @@ def mown(osm):
 
 
 def landcover(feat, osm, road, medians, buildings):
+    solids = [g for g, _ in feat["building"]]
+    index = shapely.STRtree(solids)
+
+    def built(g):
+        """A site that is mapped as under construction although its buildings stand."""
+        return sum(solids[k].intersection(g).area for k in index.query(g, predicate="intersects")) > .3 * g.area
+
     cols, rows = int(X1 - X0), int(Z1 - Z0)
     img = np.full((rows, cols), YARD, np.uint8)
     fill_raster(img, URBAN, PAVING)
@@ -128,7 +135,7 @@ def landcover(feat, osm, road, medians, buildings):
         elif le == "pitch":
             v = LAWN if g.area > 1600 else COURT
         elif le == "playground":
-            v = COURT
+            v = COURT if g.area < 6000 else BUSH  # the big one is Naturescape, in the bush of Kings Park
         elif le == "track":
             v = COURT
         elif le == "swimming_pool":
@@ -142,7 +149,7 @@ def landcover(feat, osm, road, medians, buildings):
         elif m == "pier":
             v = DECK
         elif l in ("construction", "brownfield"):
-            v = DIRT
+            v = PAVING if built(g) else DIRT
         elif l in ("commercial", "retail") and g.area < 60000:
             v = PAVING
         elif l == "industrial":

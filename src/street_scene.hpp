@@ -101,13 +101,14 @@ struct Scene {
         return near(1, 1) || (kind == 2 && !near(1, 2) && near(3, 1));
     }
     // Remove replaced triangles in place. Returns the number of vertices left.
-    size_t strip3(Vert *v, size_t count) const {
+    size_t strip3(Vert *v, size_t count) {
         size_t out = 0;
         for (size_t i = 0; i + 2 < count; i += 3)
-            if (!replaces(v + i)) {
+            if (fencing(v + i) ? trim(v + i) : !replaces(v + i)) {
                 if (out != i) std::copy_n(v + i, 3, v + out);
                 out += 3;
             }
+        verge = {};
         return out;
     }
     // Three meshes by how far they stay useful: solid always, marks for a few blocks, fine close up.
@@ -149,6 +150,87 @@ struct Scene {
     }
 
   private:
+    // Garden fences of the baked scene, known by their five colours (geo/lots.py). They were laid out from the
+    // houses alone, so they run on to the kerb, across paths and through the house next door.
+    static constexpr float fencesX = -1500, fencesZ = 700;
+    static constexpr int fencesWide = 3800, fencesDeep = 2300;
+    std::vector<uint8_t> verge; // metres to the nearest carriageway, times 3, where there are fences
+    static bool fencing(const Vert *t) {
+        const Vert &v = t[0];
+        if (v.kind != 0 || v.x < fencesX || v.z < fencesZ || v.x > fencesX + fencesWide || v.z > fencesZ + fencesDeep) return false;
+        // Panels and posts are upright. The posts have small caps.
+        bool cap = v.ny > .99f && std::max(fabsf(t[2].x - v.x), fabsf(t[2].z - v.z)) < .4f;
+        if (fabsf(v.ny) > .01f && !cap) return false;
+        static const V paint[] = {{.62f, .58f, .51f}, {.52f, .52f, .48f}, {.68f, .66f, .63f}, {.48f, .41f, .35f}, {.33f, .38f, .30f}};
+        for (V c : paint)
+            if (simd_length(V{v.r, v.g, v.b} - c) < .004f) return true;
+        return false;
+    }
+    float kerbside(float x, float z) {
+        if (verge.empty()) { // two passes that carry the distance across the map
+            verge.assign(size_t(fencesWide) * fencesDeep, 255);
+            auto at = [&](int i, int j) -> uint8_t & { return verge[size_t(j) * fencesWide + i]; };
+            auto carry = [&](int i, int j, int di, int dj, int step) {
+                int a = i + di, b = j + dj;
+                if (a >= 0 && b >= 0 && a < fencesWide && b < fencesDeep) at(i, j) = uint8_t(std::min(int(at(i, j)), at(a, b) + step));
+            };
+            for (int j = 0; j < fencesDeep; ++j)
+                for (int i = 0; i < fencesWide; ++i) {
+                    if (ground.onRoad(fencesX + i + .5f, fencesZ + j + .5f)) at(i, j) = 0;
+                    carry(i, j, -1, 0, 3); carry(i, j, 0, -1, 3); carry(i, j, -1, -1, 4); carry(i, j, 1, -1, 4);
+                }
+            for (int j = fencesDeep - 1; j >= 0; --j)
+                for (int i = fencesWide - 1; i >= 0; --i) { carry(i, j, 1, 0, 3); carry(i, j, 0, 1, 3); carry(i, j, 1, 1, 4); carry(i, j, -1, 1, 4); }
+        }
+        int i = std::clamp(int(x - fencesX), 0, fencesWide - 1), j = std::clamp(int(z - fencesZ), 0, fencesDeep - 1);
+        return verge[size_t(j) * fencesWide + i] / 3.f;
+    }
+    // Keep the longest stretch of a panel that is clear of streets, paths and houses. Its two triangles share their
+    // ends, so they agree. Posts go, since the panels no longer end at them. Returns false when nothing useful is left.
+    bool trim(Vert *t) {
+        P a{t[0].x, t[0].z}, b = a;
+        for (int k = 1; k < 3; ++k)
+            if (simd_distance(a, P{t[k].x, t[k].z}) > .01f) { b = P{t[k].x, t[k].z}; break; }
+        if (!ground.inside(a.x, a.y, 2) || !ground.inside(b.x, b.y, 2)) return true;
+        float length = simd_distance(a, b);
+        if (length < .4f || t[0].param > 1) return false;
+        P d = (b - a) / length;
+        auto clear = [&](P p) {
+            if (cell(p.x, p.y) || ground.coverAt(p.x, p.y) & (Ground::OnRoad | Ground::OnPath)) return false;
+            float far = kerbside(p.x, p.y);
+            if (far > 7) return true;
+            // A fence between two front gardens stops at the houses. One along a side street may stand closer.
+            P away{kerbside(p.x + 2, p.y) - kerbside(p.x - 2, p.y), kerbside(p.x, p.y + 2) - kerbside(p.x, p.y - 2)};
+            bool along = simd_length(away) > .1f && fabsf(simd_dot(simd_normalize(away), d)) < .6f;
+            return along && far > 2.6f;
+        };
+        int n = std::max(2, int(length / .5f)), from = -1, best0 = 0, best1 = -1;
+        for (int k = 0; k <= n + 1; ++k) {
+            bool ok = k <= n && clear(a + d * (length * k / n));
+            if (ok && from < 0) from = k;
+            if (!ok && from >= 0) {
+                if (k - 1 - from > best1 - best0) { best0 = from; best1 = k - 1; }
+                from = -1;
+            }
+        }
+        float u0 = float(best0) / n, u1 = float(best1) / n;
+        if (best1 < best0 || (u1 - u0) * length < 2) return false;
+        P p = a + (b - a) * u0, q = a + (b - a) * u1;
+        float high = 0; // of the panel, from the end that shows both its edges
+        for (int k = 0; k < 3; ++k)
+            for (int m = 0; m < 3; ++m)
+                if (simd_distance(P{t[k].x, t[k].z}, P{t[m].x, t[m].z}) < .01f) high = std::max(high, t[m].y - t[k].y);
+        bool first = simd_distance(P{t[1].x, t[1].z}, P{t[2].x, t[2].z}) < .01f;
+        for (int k = 0; k < 3; ++k) {
+            bool start = simd_distance(P{t[k].x, t[k].z}, a) < .01f;
+            bool top = first ? k == 2 : k > 0;
+            P w = start ? p : q;
+            t[k].x = w.x; t[k].z = w.y;
+            t[k].y = ground.paving(w.x, w.y) - .35f + (top ? high - .10f : 0);
+        }
+        if (first) obstacles.addWall({p, q, ground.paving(p.x, p.y) - 1, ground.paving(p.x, p.y) + high - .45f});
+        return true;
+    }
     bool nearStrip(float x, float z) const {
         for (float a : {-3.f, 0.f, 3.f})
             for (float b : {-3.f, 0.f, 3.f})
