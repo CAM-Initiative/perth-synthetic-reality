@@ -1,0 +1,43 @@
+# Build the Mac app and its shaders, and run the tests that need no window or scene download.
+name: Mac build
+
+on:
+  pull_request:
+  push:
+    branches-ignore: [gh-pages]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: macos-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install SDL2 and TurboJPEG
+        run: brew install sdl2-compat jpeg-turbo
+      - name: Build the app
+        run: ./build.sh
+      - name: Compile the shaders
+        run: |
+          python3 - <<'PY'
+          import re
+          from pathlib import Path
+
+          def read(name):  # the app joins the files in the same way
+              lines = Path("src", name).read_text().splitlines()
+              return "\n".join(read(m[1]) if (m := re.match(r'#include "(.+?)"', line)) else line for line in lines)
+
+          Path("build/shaders.metal").write_text(read("perth.metal"))
+          PY
+          xcrun -sdk macosx metal --version || xcodebuild -downloadComponent MetalToolchain
+          xcrun -sdk macosx metal -c build/shaders.metal -o build/shaders.air
+      - name: Test physics, traffic, buses, people and geometry
+        run: ./scripts/test-foreshore.sh
+      - name: Check the data
+        run: |
+          python3 -m venv build/venv
+          build/venv/bin/pip install --quiet numpy pillow pytest shapely
+          build/venv/bin/python -m pytest -q tests
