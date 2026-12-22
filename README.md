@@ -1,5 +1,5 @@
 <h1 align="center">Perth · Synthetic Reality</h1>
-<p align="center">Fly over the Swan River and drive the Perth foreshore at sunset in a 3D city built from open data.</p>
+<p align="center">Fly over the Swan River, drive the streets of Perth, open the door and walk. A 3D city built from open data.</p>
 <p align="center">
   <strong><a href="https://elcronos.github.io/perth-synthetic-reality/">Explore in your browser</a></strong> &nbsp; · &nbsp;
   <a href="https://elcronos.github.io/perth-synthetic-reality/films/">Watch the films</a> &nbsp; · &nbsp;
@@ -42,12 +42,15 @@ brew install sdl2-compat jpeg-turbo
 ./Perth.command
 ```
 
-The first launch builds the app and verifies the [329 MiB scene](https://github.com/elcronos/perth-synthetic-reality/releases/download/v1.0.0/perth-scene.zip). Double-click **Perth.command** next time. Choose **Fly over Perth** or **Drive through Perth**. The two original Finder shortcuts still launch their respective modes directly.
+The first launch builds the app and verifies the [329 MiB scene](https://github.com/elcronos/perth-synthetic-reality/releases/download/v1.0.0/perth-scene.zip). Double-click **Perth.command** next time and choose **Aerial** or **Street**. The two Finder shortcuts open those modes directly.
 
 | Mode | Launch from Terminal | Try this first |
 | --- | --- | --- |
-| Flight | `./build/perth flight` | Pause with **Space** at 0:18, press **F** to detach, drag to look around, and press **N** for night. |
-| Drive | `./build/perth drive` | Press **V** to cruise or **WASD** to take control. Press **C** for the chase camera, **M** for the map and **H** for help. |
+| Aerial | `./build/perth aerial` | A guided flight starts by itself. Press **WASD** to take over, **V** to resume it and **Return** to land in the street below. |
+| Street | `./build/perth drive` | Drive with **WASD**. Press **E** to stop and step out, walk, and press **E** beside the car or at an open bus door to get in. **T** takes off from anywhere. |
+| Film | `./build/perth flight` | The original 40-second flight with its timeline. Pause with **Space** at 0:18, press **F** to detach and **N** for night. |
+
+Both live modes start at the current time in Perth. **N** steps through now, noon, golden hour and night, and **[** and **]** move the clock by 15 minutes. **H** shows every key.
 
 [Build a standalone Perth.app](docs/RENDER.md#build-and-check-the-mac-app) · [Driving controls](docs/RENDER.md#drive-the-city) · [Camera controls](#flight-controls) · [Tests](docs/RENDER.md#verification)
 
@@ -92,7 +95,24 @@ If an extracted ZIP lost its executable permissions, run `chmod +x ./*.sh ./*.co
 
 [agileandy’s browser driving contribution](https://github.com/elcronos/perth-synthetic-reality/pull/1) brought the road network, vehicle physics, map and traffic to the project. The native simulator shares those roads and adds a right-hand-drive cabin, live mirrors, 3D instruments, stereo sound and reflections. The sedan, crossover and wagon share a palette of 12 finishes.
 
-The road network spans about 182 km. [City of Perth kerb surveys](geo/README.md#road-widths-and-parking) inform 21 km of road widths. The [visual review](docs/FORESHORE_REVIEW.md) compares the model with the route footage and landmark photographs. Buildings, signs and signal timing are reconstructions for the simulation.
+The [street layer](streets/README.md) covers 6.2 by 5.1 km of the CBD, Northbridge, West Perth, Kings Park and South Perth.
+
+- **Streets and buildings.** Kerbs, medians, footpaths and crossings follow the map and the City's kerb survey. 14,062 buildings have windows with depth, shopfronts and roofs. The Town Hall, both cathedrals, His Majesty's Theatre, the State Buildings, London Court, the Barracks Arch, the museum and others were shaped by hand from [photographs](references/street-photos.json).
+- **Physics.** Every wheel has its own suspension and tyre. The car leans, slides, dents, sheds glass and knocks down light poles, and other vehicles have mass too.
+- **Buses.** Transperth services follow their real routes at the published times for the day and hour. Wait at a stop, board through the front door and take a seat by the window.
+- **Traffic and people.** 174 signalised junctions control cars, buses and pedestrians. Volumes start from Main Roads traffic counts.
+- **Kings Park.** The escarpment follows its mapped edge, with Fraser Avenue, the State War Memorial and its lookout above the river. Climb the 101 steps of the DNA Tower or walk the Broadwalk.
+- **Trees.** City of Perth survey positions and species, with lemon-scented gums along Fraser Avenue. Leaves shade each other and throw flecks of light on the ground.
+
+| | |
+| --- | --- |
+| ![The city and the river from the lookout in Kings Park](docs/images/street/kings-park.jpg) | ![Shoppers under the plane trees of Hay Street Mall beside London Court](docs/images/street/hay-street-mall.jpg) |
+| ![Driving behind route 935 under the gums of Fraser Avenue](docs/images/street/fraser-avenue.jpg) | ![A red car against a light pole that it has knocked over](docs/images/street/crash.jpg) |
+| ![Traffic on the Kwinana Freeway beside South Perth](docs/images/street/narrows.jpg) | ![The State War Memorial above the river](docs/images/street/war-memorial.jpg) |
+
+<sub>Rendered off-screen from the app's own scene and shaders by a software stand-in for the GPU, not captured on a Mac.</sub>
+
+The [data guide](streets/README.md#what-is-measured-and-what-is-estimated) says which parts are measured and which are estimates. The foreshore route keeps its hand-made models. The [visual review](docs/FORESHORE_REVIEW.md) compares those with route footage and photographs.
 
 ## The experiment
 
@@ -152,7 +172,7 @@ The original **40-second flight** consists of **960 frames at 3840 × 2160 and 2
 
 The [production report](REPORT.md) records the original timeline, repeatability checks and GPU measurements.
 
-Photorealism was the goal. The river crossing holds up best. Repeated roofs, simplified trees and estimated façades are easier to spot up close. The model combines several stages of Perth’s development, and some heights are inferred. The original prompt’s test with a Perth resident is still open.
+Photorealism was the goal. The river crossing holds up best. Estimated façades are easier to spot up close, and signs, shop interiors and people are simpler than real ones. The model combines several stages of Perth’s development, and some heights are inferred. The original prompt’s test with a Perth resident is still open.
 
 ## Reproduce or contribute
 
@@ -168,6 +188,8 @@ For a visual change, include a camera position, the commands you ran and a befor
 ## Licence and attribution
 
 The original code and documentation use the [MIT licence](LICENSE). Retain the copyright and permission notice. The films, geographic data and third-party assets have separate terms. See [CREDITS.md](CREDITS.md) for the full notices.
+
+Bus times are from [Transperth](https://www.transperth.wa.gov.au), where they are available free of charge. This project is independent of Transperth and the Public Transport Authority.
 
 Map data © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright). The adapted geographic database is available under [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/). Additional buildings come from [Microsoft](geo/CDLA-Permissive-2.0.txt) and the sky from [Poly Haven](https://polyhaven.com/a/industrial_sunset_puresky).
 

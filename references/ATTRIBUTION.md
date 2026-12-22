@@ -8,6 +8,31 @@ Map anchors © [OpenStreetMap contributors](https://www.openstreetmap.org/copyri
 
 The photo index also contains a nearby road approach `[east, south, yaw]` and a composed 3D view `[east, elevation, south, yaw, pitch, horizontal field of view]`. Coordinates use the project’s metre grid and angles are in degrees. These settings frame the model for comparison. They do not claim to recreate a photographer’s exact location.
 
+## Street layer references
+
+The live street and aerial modes were modelled with 458 photographs from Wikimedia Commons at hand. They informed heights, facade patterns, colours, the shape of landmarks, bus liveries and planting. The project does not include the pictures. [street-photos.json](street-photos.json) lists every title, author, licence and page by subject. These guided the individually modelled buildings most.
+
+| Photograph | Author | Licence | Source |
+| --- | --- | --- | --- |
+| Perth Town Hall - Perth | JJ Harrison (https://www.jjharrison.com.au/) | CC BY-SA 3.0 | [File page](https://commons.wikimedia.org/wiki/File:Perth_Town_Hall_-_Perth.jpg) |
+| David Malcolm Justice centre above Perth Town Hall | JarrahTree | CC BY 2.5 au | [File page](https://commons.wikimedia.org/wiki/File:David_Malcolm_Justice_centre_above_Perth_Town_Hall.jpg) |
+| AUS Perth, Central Business District, Barrack Street 005 | -wuppertaler | CC BY 4.0 | [File page](https://commons.wikimedia.org/wiki/File:AUS_Perth,_Central_Business_District,_Barrack_Street_005.jpg) |
+| His Majesty's Theatre, Perth | Mark (talk) | GFDL | [File page](https://commons.wikimedia.org/wiki/File:His_Majesty%27s_Theatre,_Perth.jpg) |
+| St Mary's Cathedral, Perth 2021 | Grahame Bowlabnd | CC0 | [File page](https://commons.wikimedia.org/wiki/File:St_Mary%27s_Cathedral,_Perth_2021.jpg) |
+| St Mary's Roman Catholic Cathedral, Perth, 2023, 03 | Kgbo | CC BY-SA 4.0 | [File page](https://commons.wikimedia.org/wiki/File:St_Mary%27s_Roman_Catholic_Cathedral,_Perth,_2023,_03.jpg) |
+| AUS Perth, Central Business District, Wesley Church 001 | -wuppertaler | CC BY 4.0 | [File page](https://commons.wikimedia.org/wiki/File:AUS_Perth,_Central_Business_District,_Wesley_Church_001.jpg) |
+| Forrest Place from Murray Street Mall | JarrahTree | CC BY 2.5 au | [File page](https://commons.wikimedia.org/wiki/File:Forrest_Place_from_Murray_Street_Mall.jpg) |
+| Upward shot of northern end of London Court | JarrahTree | CC BY 2.5 au | [File page](https://commons.wikimedia.org/wiki/File:Upward_shot_of_northern_end_of_London_Court.jpg) |
+| AUS Perth, Central Business District, London Court 002 | -wuppertaler | CC BY 4.0 | [File page](https://commons.wikimedia.org/wiki/File:AUS_Perth,_Central_Business_District,_London_Court_002.jpg) |
+| AUS Perth, Central Business District, Barracks Arch 007 | -wuppertaler | CC BY 4.0 | [File page](https://commons.wikimedia.org/wiki/File:AUS_Perth,_Central_Business_District,_Barracks_Arch_007.jpg) |
+| 2023-06-14-Government-House-Perth | Betterkeks | CC BY-SA 4.0 | [File page](https://commons.wikimedia.org/wiki/File:2023-06-14-Government-House-Perth.jpg) |
+| Perth Concert Hall, March 2022 | Calistemon | CC BY-SA 4.0 | [File page](https://commons.wikimedia.org/wiki/File:Perth_Concert_Hall,_March_2022.jpg) |
+| AUS Perth, Central Business District, WA Museum Boola Bardip 002 | -wuppertaler | CC BY 4.0 | [File page](https://commons.wikimedia.org/wiki/File:AUS_Perth,_Central_Business_District,_WA_Museum_Boola_Bardip_002.jpg) |
+| AUS Perth, Central Business District, WA Museum Boola Bardip 001 | -wuppertaler | CC BY 4.0 | [File page](https://commons.wikimedia.org/wiki/File:AUS_Perth,_Central_Business_District,_WA_Museum_Boola_Bardip_001.jpg) |
+| Kings park gnangarra 250815-102 (DNA Tower) | Gnangarra | CC BY 2.5 au | [File page](https://commons.wikimedia.org/wiki/File:Kings_park_gnangarra_250815-102.jpg) |
+| Kings Park war memorial, seen from Central Park, January 2021 01 | Calistemon | CC BY-SA 4.0 | [File page](https://commons.wikimedia.org/wiki/File:Kings_Park_war_memorial,_seen_from_Central_Park,_January_2021_01.jpg) |
+| Kings Park war memorial obelisk | Orderinchaos | CC BY-SA 3.0 | [File page](https://commons.wikimedia.org/wiki/File:Kings_Park_war_memorial_obelisk.jpg) |
+
 ## The Bell Tower
 
 Dietmar Rabich / Wikimedia Commons / [“Perth (AU), The Bell Tower -- 2019 -- 0320-4”](https://commons.wikimedia.org/wiki/File:Perth_%28AU%29,_The_Bell_Tower_--_2019_--_0320-4.jpg) / [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/)
