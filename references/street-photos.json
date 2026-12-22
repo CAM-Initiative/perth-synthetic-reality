@@ -191,7 +191,16 @@
   ["Mandurah Line Shutdown Elizabeth Quay Bus Station signs 04.jpg", "Steelkamp", "CC BY-SA 4.0", "https://commons.wikimedia.org/wiki/File:Mandurah_Line_Shutdown_Elizabeth_Quay_Bus_Station_signs_04.jpg"],
   ["Mandurah Line Shutdown Elizabeth Quay Bus Station signs 01.jpg", "Steelkamp", "CC BY-SA 4.0", "https://commons.wikimedia.org/wiki/File:Mandurah_Line_Shutdown_Elizabeth_Quay_Bus_Station_signs_01.jpg"],
   ["Elizabeth Quay bus stn from PCEC.jpg", "Orderinchaos", "CC BY 4.0", "https://commons.wikimedia.org/wiki/File:Elizabeth_Quay_bus_stn_from_PCEC.jpg"],
-  ["Transperth Mercedes-Benz OC500LE (Volgren CR228L) TP2018 @ Elizabeth Quay Bus Station.jpg", "ZidaneHartono", "CC BY-SA 4.0", "https://commons.wikimedia.org/wiki/File:Transperth_Mercedes-Benz_OC500LE_(Volgren_CR228L)_TP2018_@_Elizabeth_Quay_Bus_Station.jpg"]
+  ["Transperth Mercedes-Benz OC500LE (Volgren CR228L) TP2018 @ Elizabeth Quay Bus Station.jpg", "ZidaneHartono", "CC BY-SA 4.0", "https://commons.wikimedia.org/wiki/File:Transperth_Mercedes-Benz_OC500LE_(Volgren_CR228L)_TP2018_@_Elizabeth_Quay_Bus_Station.jpg"],
+  ["Esplanade Busport 2012 Mounts Bay works.jpg", "Orderinchaos", "CC BY-SA 4.0", "https://commons.wikimedia.org/wiki/File:Esplanade_Busport_2012_Mounts_Bay_works.jpg"],
+  ["Esplanade Busport 2012 roof near Platform B.jpg", "Orderinchaos", "CC BY-SA 4.0", "https://commons.wikimedia.org/wiki/File:Esplanade_Busport_2012_roof_near_Platform_B.jpg"],
+  ["Esplanade Busport 2012 eastern end 2.jpg", "Orderinchaos", "CC BY-SA 4.0", "https://commons.wikimedia.org/wiki/File:Esplanade_Busport_2012_eastern_end_2.jpg"],
+  ["Esplanade Busport 2012 roof near Platform A.jpg", "Orderinchaos", "CC BY-SA 4.0", "https://commons.wikimedia.org/wiki/File:Esplanade_Busport_2012_roof_near_Platform_A.jpg"],
+  ["Esplanade Busport 2012 eastern end 1.jpg", "Orderinchaos", "CC BY-SA 4.0", "https://commons.wikimedia.org/wiki/File:Esplanade_Busport_2012_eastern_end_1.jpg"],
+  ["Esplanade Busport info centre.jpg", "User:Orderinchaos", "CC BY-SA 3.0", "https://commons.wikimedia.org/wiki/File:Esplanade_Busport_info_centre.jpg"],
+  ["Esplanade Busport 2012 lift at Platform B.jpg", "Orderinchaos", "CC BY-SA 4.0", "https://commons.wikimedia.org/wiki/File:Esplanade_Busport_2012_lift_at_Platform_B.jpg"],
+  ["Esplanade Busport artwork 2014.jpg", "User:Orderinchaos", "CC BY-SA 3.0", "https://commons.wikimedia.org/wiki/File:Esplanade_Busport_artwork_2014.jpg"],
+  ["Esplanade Busport from SW.jpg", "User:Orderinchaos", "CC BY-SA 3.0", "https://commons.wikimedia.org/wiki/File:Esplanade_Busport_from_SW.jpg"]
  ],
  "exchange": [
   ["Telephone Exchange Tower, Wellington Street, Perth, August 2021 03.jpg", "Calistemon", "CC BY-SA 4.0", "https://commons.wikimedia.org/wiki/File:Telephone_Exchange_Tower,_Wellington_Street,_Perth,_August_2021_03.jpg"],
@@ -379,6 +388,16 @@
   ["Parliament House Perth, with Mitchell Freeway in foreground.jpg", "JarrahTree", "CC BY 2.5 au", "https://commons.wikimedia.org/wiki/File:Parliament_House_Perth,_with_Mitchell_Freeway_in_foreground.jpg"],
   ["Parliament House, Perth.jpg", "Colton Harris-Moore", "CC BY-SA 3.0", "https://commons.wikimedia.org/wiki/File:Parliament_House,_Perth.jpg"]
  ],
+ "pica": [
+  ["Perth Institute of Contemporary Art.jpg", "Hughesdarren", "CC BY-SA 4.0", "https://commons.wikimedia.org/wiki/File:Perth_Institute_of_Contemporary_Art.jpg"],
+  ["Perth Institute of Contemporary Arts, March 2018.jpg", "Samuel Wiki", "CC0", "https://commons.wikimedia.org/wiki/File:Perth_Institute_of_Contemporary_Arts,_March_2018.jpg"],
+  ["Pica bar outdoor area.jpg", "JarrahTree", "CC BY 2.5 au", "https://commons.wikimedia.org/wiki/File:Pica_bar_outdoor_area.jpg"],
+  ["Pica Bar from east.jpg", "JarrahTree", "CC BY 2.5 au", "https://commons.wikimedia.org/wiki/File:Pica_Bar_from_east.jpg"],
+  ["Candlelight concert at Perth Cultural Centre.jpg", "Karen Farmer", "CC BY-SA 4.0", "https://commons.wikimedia.org/wiki/File:Candlelight_concert_at_Perth_Cultural_Centre.jpg"],
+  ["Perth Institute of Contemporary Arts, seen from Central Park, January 2021.jpg", "Calistemon", "CC BY-SA 4.0", "https://commons.wikimedia.org/wiki/File:Perth_Institute_of_Contemporary_Arts,_seen_from_Central_Park,_January_2021.jpg"],
+  ["AUS Perth, Central Business District, WA Museum Boola Bardip 007.jpg", "-wuppertaler", "CC BY 4.0", "https://commons.wikimedia.org/wiki/File:AUS_Perth,_Central_Business_District,_WA_Museum_Boola_Bardip_007.jpg"],
+  ["School holidays James Street July 2014.jpg", "User:JarrahTree", "CC BY 2.5 au", "https://commons.wikimedia.org/wiki/File:School_holidays_James_Street_July_2014.jpg"]
+ ],
  "quay": [
   ["Elizabeth quay from South Perth across Perth water.jpg", "JarrahTree", "CC BY 2.5 au", "https://commons.wikimedia.org/wiki/File:Elizabeth_quay_from_South_Perth_across_Perth_water.jpg"],
   ["MV Tricia at Elizabeth Quay, Perth, February 2023 03.jpg", "Calistemon", "CC BY-SA 4.0", "https://commons.wikimedia.org/wiki/File:MV_Tricia_at_Elizabeth_Quay,_Perth,_February_2023_03.jpg"],
@@ -399,7 +418,14 @@
   ["Kirkman House, Royal Perth Hospital, January 2021 01.jpg", "Calistemon", "CC BY-SA 4.0", "https://commons.wikimedia.org/wiki/File:Kirkman_House,_Royal_Perth_Hospital,_January_2021_01.jpg"],
   ["Murray Royal Hospital - geograph.org.uk - 3598039.jpg", "Texas Radio and The Big Beat", "CC BY-SA 2.0", "https://commons.wikimedia.org/wiki/File:Murray_Royal_Hospital_-_geograph.org.uk_-_3598039.jpg"],
   ["RPH building A 1941 plaque.jpg", "Orderinchaos", "CC BY-SA 4.0", "https://commons.wikimedia.org/wiki/File:RPH_building_A_1941_plaque.jpg"],
-  ["RPH building A 1948 plaque.jpg", "Orderinchaos", "CC BY-SA 4.0", "https://commons.wikimedia.org/wiki/File:RPH_building_A_1948_plaque.jpg"]
+  ["RPH building A 1948 plaque.jpg", "Orderinchaos", "CC BY-SA 4.0", "https://commons.wikimedia.org/wiki/File:RPH_building_A_1948_plaque.jpg"],
+  ["Royal Perth Hospital (Aerial).jpg", "Dan arndt", "CC BY-SA 4.0", "https://commons.wikimedia.org/wiki/File:Royal_Perth_Hospital_(Aerial).jpg"],
+  ["Royal Perth Hospital (Front full).jpg", "Travis Saron", "CC BY-SA 4.0", "https://commons.wikimedia.org/wiki/File:Royal_Perth_Hospital_(Front_full).jpg"],
+  ["Royal Perth Hospital (Main Entrance).jpg", "Travis Saron", "CC BY-SA 4.0", "https://commons.wikimedia.org/wiki/File:Royal_Perth_Hospital_(Main_Entrance).jpg"],
+  ["Royal Perth Hospital seen from Victoria Square, January 2021 01.jpg", "Calistemon", "CC BY-SA 4.0", "https://commons.wikimedia.org/wiki/File:Royal_Perth_Hospital_seen_from_Victoria_Square,_January_2021_01.jpg"],
+  ["Royal Perth Hospital seen from Victoria Square, January 2021 02.jpg", "Calistemon", "CC BY-SA 4.0", "https://commons.wikimedia.org/wiki/File:Royal_Perth_Hospital_seen_from_Victoria_Square,_January_2021_02.jpg"],
+  ["Royal Perth Hospital, 2023.jpg", "Kgbo", "CC BY-SA 4.0", "https://commons.wikimedia.org/wiki/File:Royal_Perth_Hospital,_2023.jpg"],
+  ["RoyalPerthHospitalBlockA202003.jpg", "PerthDeco", "CC BY 3.0 au", "https://commons.wikimedia.org/wiki/File:RoyalPerthHospitalBlockA202003.jpg"]
  ],
  "signals": [
   ["Historic Wooden Piling Bridge, Fremantle.jpg", "Nagualdesign", "Public domain", "https://commons.wikimedia.org/wiki/File:Historic_Wooden_Piling_Bridge,_Fremantle.jpg"],
@@ -486,6 +512,16 @@
   ["AUS Perth, Central Business District, St Georges Terrace 010.jpg", "-wuppertaler", "CC BY 4.0", "https://commons.wikimedia.org/wiki/File:AUS_Perth,_Central_Business_District,_St_Georges_Terrace_010.jpg"],
   ["AUS Perth, Central Business District, St Georges Terrace 037.jpg", "-wuppertaler", "CC BY 4.0", "https://commons.wikimedia.org/wiki/File:AUS_Perth,_Central_Business_District,_St_Georges_Terrace_037.jpg"]
  ],
+ "waca": [
+  ["WACA Ground redevelopment, December 2022 02.jpg", "Calistemon", "CC BY-SA 4.0", "https://commons.wikimedia.org/wiki/File:WACA_Ground_redevelopment,_December_2022_02.jpg"],
+  ["WACA Ground redevelopment, December 2022 03.jpg", "Calistemon", "CC BY-SA 4.0", "https://commons.wikimedia.org/wiki/File:WACA_Ground_redevelopment,_December_2022_03.jpg"],
+  ["WACA Ground redevelopment, December 2022 04.jpg", "Calistemon", "CC BY-SA 4.0", "https://commons.wikimedia.org/wiki/File:WACA_Ground_redevelopment,_December_2022_04.jpg"],
+  ["Ashes 2010-11 3rd Test at the WACA day2.jpg", "Moondyne", "CC BY-SA 3.0", "https://commons.wikimedia.org/wiki/File:Ashes_2010-11_3rd_Test_at_the_WACA_day2.jpg"],
+  ["Prindiville Stand, November 2021 01.jpg", "Calistemon", "CC BY-SA 4.0", "https://commons.wikimedia.org/wiki/File:Prindiville_Stand,_November_2021_01.jpg"],
+  ["Inverarity Stand, November 2021.jpg", "Calistemon", "CC BY-SA 4.0", "https://commons.wikimedia.org/wiki/File:Inverarity_Stand,_November_2021.jpg"],
+  ["Prindiville Stand, November 2021 02.jpg", "Calistemon", "CC BY-SA 4.0", "https://commons.wikimedia.org/wiki/File:Prindiville_Stand,_November_2021_02.jpg"],
+  ["Prindiville Stand, November 2021 05.jpg", "Calistemon", "CC BY-SA 4.0", "https://commons.wikimedia.org/wiki/File:Prindiville_Stand,_November_2021_05.jpg"]
+ ],
  "walkway": [
   ["Lotterywest Federation Walkway (23377054084).jpg", "David Stanley from Nanaimo, Canada", "CC BY 2.0", "https://commons.wikimedia.org/wiki/File:Lotterywest_Federation_Walkway_(23377054084).jpg"],
   ["Kings Park Glass Bridge.jpg", "ZidaneHartono", "CC BY-SA 4.0", "https://commons.wikimedia.org/wiki/File:Kings_Park_Glass_Bridge.jpg"],
@@ -562,5 +598,11 @@
   ["AUS Perth, Central Business District, Yagan Square 002.jpg", "-wuppertaler", "CC BY 4.0", "https://commons.wikimedia.org/wiki/File:AUS_Perth,_Central_Business_District,_Yagan_Square_002.jpg"],
   ["AUS Perth, Central Business District, Yagan Square 005.jpg", "-wuppertaler", "CC BY 4.0", "https://commons.wikimedia.org/wiki/File:AUS_Perth,_Central_Business_District,_Yagan_Square_005.jpg"],
   ["Yagan Square, Perth, seen from Central Park by night, January 2021.jpg", "Calistemon", "CC BY-SA 4.0", "https://commons.wikimedia.org/wiki/File:Yagan_Square,_Perth,_seen_from_Central_Park_by_night,_January_2021.jpg"]
+ ],
+ "zoo": [
+  ["OIC south perth zoo entrance b.jpg", "Orderinchaos; derivative work by Georgfotoart", "CC BY-SA 3.0", "https://commons.wikimedia.org/wiki/File:OIC_south_perth_zoo_entrance_b.jpg"],
+  ["OIC south perth zoo entrance.jpg", "User:Orderinchaos", "CC BY-SA 3.0", "https://commons.wikimedia.org/wiki/File:OIC_south_perth_zoo_entrance.jpg"],
+  ["OIC south perth windsor park zoo solar.jpg", "User:Orderinchaos", "CC BY-SA 3.0", "https://commons.wikimedia.org/wiki/File:OIC_south_perth_windsor_park_zoo_solar.jpg"],
+  ["Perth Zoo entrance.jpg", "Shinjiman", "Public domain", "https://commons.wikimedia.org/wiki/File:Perth_Zoo_entrance.jpg"]
  ]
 }

@@ -5,7 +5,7 @@ These files hold everything that the Mac app draws and simulates at street level
 | File | What it holds | Source |
 | --- | --- | --- |
 | `ground.gz` | Carriageways, kerbs, medians, footpaths, a 1 m land-cover map, terrain, grass avenues | OpenStreetMap, City of Perth kerb survey, Copernicus terrain |
-| `buildings.gz` | 14,062 footprints with height, use, facade family, roof form and frontages | OpenStreetMap, Microsoft building footprints |
+| `buildings.gz` | 14,061 footprints with height, use, facade family, roof form and frontages | OpenStreetMap, Microsoft building footprints |
 | `network.gz` | 8,680 street links, one for each direction of travel, with lanes, turns, crossings, signals and daily volumes | OpenStreetMap, Main Roads WA traffic counts |
 | `timetable.gz` | Transperth trips from 15 December 2026 to 15 March 2027, matched to the streets | Transperth |
 | `footways.gz` | Footpaths, their width, doorways and crossings | OpenStreetMap |
@@ -24,6 +24,7 @@ These files hold everything that the Mac app draws and simulates at street level
 - **People** follow mapped footpaths. How many there are is estimated from the street, the hour and the day.
 - **Terrain** comes from a 30 metre surface model, which turns the cliffs of Kings Park into a long slope. `levels.py` carries the level of the park out to the edge that OpenStreetMap maps and drops from there. Heights near that edge are therefore estimates.
 - **Bridges** are mapped without heights. `levels.py` gives each one room for whatever passes beneath it, and `footbridges.py` brings streets, ramps and stairs down to the ground from there. Their slopes are therefore estimates.
+- **New buildings.** The photographs of the WACA Ground and of ECU City show them before they were finished in 2026. The WACA's northern pavilion and ECU City's glass follow written descriptions, so their details are estimates.
 - **Trees** in the City of Perth stand at their surveyed positions with their recorded species. Elsewhere they are placed by land use.
 
 After 15 March 2027 the app repeats the last matching week of the timetable. Run `transit.py` on a newer feed to update it.

@@ -1,6 +1,7 @@
 {
  "drop": [
-  1135922319
+  1135922319,
+  1576356673
  ],
  "styles": {
   "25560004": {
@@ -350,6 +351,64 @@
    "style": "plain",
    "h": 2.6,
    "roof": "flat"
+  },
+  "1994658": {
+   "custom": true,
+   "h": 17
+  },
+  "147657144": {
+   "custom": true,
+   "h": 11
+  },
+  "1981184": {
+   "custom": true,
+   "h": 6
+  },
+  "554585576": {
+   "custom": true,
+   "kind": "canopy",
+   "h": 8
+  },
+  "494859637": {
+   "custom": true,
+   "kind": "canopy",
+   "h": 6
+  },
+  "147191759": {
+   "kind": "civic",
+   "style": "hospital",
+   "h": 37,
+   "roof": "flat"
+  },
+  "1573741318": {
+   "kind": "civic",
+   "style": "hospital",
+   "h": 37,
+   "roof": "flat"
+  },
+  "147197861": {
+   "kind": "civic",
+   "style": "schoolBrick",
+   "h": 11.5,
+   "roof": "flat"
+  },
+  "147060172": {
+   "h": 11
+  },
+  "1576356674": {
+   "kind": "curtain",
+   "style": "ecu",
+   "h": 49
+  },
+  "1576356675": {
+   "kind": "curtain",
+   "style": "ecu",
+   "h": 45
+  },
+  "1576356672": {
+   "kind": "curtain",
+   "style": "ecu",
+   "h": 30
   }
  }
 }

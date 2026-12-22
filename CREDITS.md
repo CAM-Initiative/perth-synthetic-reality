@@ -36,7 +36,7 @@ The files in [`streets/`](streets/README.md) drive the live aerial and street mo
 - **Traffic volumes.** Weekday counts from the [Metropolitan Traffic Digest](https://www.mainroads.wa.gov.au) © Main Roads Western Australia, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), assigned to streets and spread over the day by this project.
 - **People.** Avatars and motion from the [Microsoft Rocketbox Avatar Library](https://github.com/microsoft/Microsoft-Rocketbox), © 2020 Microsoft, [MIT licence](streets/LICENSE-Rocketbox.txt). Meshes, textures and clips were reduced.
 - **Materials.** Asphalt and lawn start from the Poly Haven CC0 scans listed above. The other materials, the trees, the vehicles and the sounds are synthesised by the code in this repository.
-- **Photographs.** [458 Wikimedia Commons photographs](references/street-photos.json) of Perth's streets, buildings, buses and parks guided shapes, colours and proportions. None of them is included in the project.
+- **Photographs.** [479 Wikimedia Commons photographs](references/street-photos.json) of Perth's streets, buildings, buses and parks guided shapes, colours and proportions. None of them is included in the project.
 
 ## Film and still credits
 

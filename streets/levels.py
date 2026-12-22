@@ -45,6 +45,22 @@ class Terrain:
         return (h[j, i] * (1 - u) + h[j, i + 1] * u) * (1 - v) + (h[j + 1, i] * (1 - u) + h[j + 1, i + 1] * u) * v
 
 
+# Ground that is level although the surface model, which includes buildings, says otherwise: middle, bearing of its long
+# side, its edges from the middle along and across that side, and its height. The roads of Elizabeth Quay Bus Station.
+LEVEL = [((-94.8, -395.0), 20.9, (-97, 93, -64, 27), 9.4)]
+
+
+def flatten(terrain):
+    for (cx, cz), turn, (x0, x1, z0, z1), height in LEVEL:
+        i0, j0 = int(cx + 7800 - 160) // 4, int(cz + 7800 - 160) // 4
+        x, z = np.meshgrid(np.arange(i0, i0 + 80) * 4. - 7800 - cx, np.arange(j0, j0 + 80) * 4. - 7800 - cz)
+        c, s = np.cos(np.radians(turn)), np.sin(np.radians(turn))
+        u, v = x * c + z * s, z * c - x * s
+        off = np.hypot(np.maximum(0, np.maximum(x0 - u, u - x1)), np.maximum(0, np.maximum(z0 - v, v - z1)))
+        k = 1 - smoothstep(np.clip(off / 22, 0, 1))
+        terrain.h[j0:j0 + 80, i0:i0 + 80] = terrain.h[j0:j0 + 80, i0:i0 + 80] * (1 - k) + height * k
+
+
 # The top of the Mount Eliza escarpment as OpenStreetMap maps it, from south-west to north-east.
 EDGE = (148255802, 148255034)
 
@@ -465,6 +481,7 @@ if __name__ == "__main__":
     river = shapely.from_wkb(Path(sys.argv[3]).read_bytes())
     shapely.prepare(river)
     sharpen(terrain, osm, net)
+    flatten(terrain)
     strip = foreshore()
     shapely.prepare(strip)
     a, b, c, d = (np.array(strip.bounds) + 7800 + np.array([-20, -20, 20, 20])).astype(int) // 4

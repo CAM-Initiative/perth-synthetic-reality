@@ -16,10 +16,16 @@ class Landmarks {
     static constexpr int64_t cenotaph = 51138412;  // the State War Memorial
     static constexpr float cenotaphTurn = 1.879f;  // its steps face the west
     static constexpr float flameAt = 79;           // metres from the obelisk to the Flame of Remembrance
+    static constexpr int64_t cricket = 1981184;    // the WACA Ground
     // Lawns that no tree stands on: x, z and radius.
     static void lawns(const Building &b, std::vector<simd_float3> &out) {
         P c = middle(b);
         if (b.id == lookout) out.push_back(V{c.x, c.y, 20});
+        if (b.id == cricket && b.rings.size() > 1) {
+            P o{0, 0};
+            for (P p : b.rings[1]) o += p / float(b.rings[1].size());
+            out.push_back(V{o.x, o.y, 82});
+        }
         if (b.id == cenotaph) {
             P d{-sinf(cenotaphTurn), cosf(cenotaphTurn)};
             for (float s = -4; s < flameAt + 1; s += 6) out.push_back(V{c.x + d.x * s, c.y + d.y * s, s < 34 ? 19.f : s > 62 ? 15.f : 8.f});
@@ -46,6 +52,12 @@ class Landmarks {
         walkway();
         dnaTower();
         warMemorial();
+        parliament();
+        pica();
+        waca();
+        busStation();
+        hospital();
+        zooEntrance();
     }
 
   private:
@@ -1123,6 +1135,478 @@ class Landmarks {
                 if (i % 3 == 0) for (float e : {-1.f, 1.f}) m.tube(a + r * (e * 1.12f) + up * h0, a + r * e, .04f, .04f, 5);
             }
         }
+    }
+
+    // Parliament House. The sandstone palace of 1904 faces Harvest Terrace in the west: motor_heritage.hpp has the arcade
+    // and the wings of that front, and this is all behind them. The long front of 1964 looks over the city from behind
+    // eight tall piers. Local +x runs east.
+    void parliament() {
+        auto *b = get(1994658);
+        if (!b) return;
+        const float turn = 20.7f * pi / 180;
+        const P c = middle(*b), d{cosf(turn), sinf(turn)}, e{-d.y, d.x};
+        Builder m(out);
+        m.along({c.x, 0, c.y}, d);
+        auto land = [&](float x, float z) { V p = m.world({x, 0, z}); return ground.paving(p.x, p.z); };
+        const float W = land(-26.8f, 0) - .03f, F = land(37, 0) + 2.5f, wing = F + 12.4f, crown = F + 14.6f, cornice = W + 11.55f, upper = W + 12.4f;
+        const V pale{1.13f, 1.31f, 1.68f}, warm{1.10f, 1.25f, 1.60f}, tile{1.02f, .97f, .94f}, flat{.70f, .70f, .69f};
+        auto stoneBox = [&](V colour, float x, float y, float z, float w, float h, float l, const char *skip = "b") { coat(m, colour, Matte, Ashlar).box(x, y, z, w, h, l, skip); };
+        // Outer and courtyard walls follow the mapped outline.
+        for (size_t r = 0; r < b->rings.size(); ++r) {
+            const auto &q = b->rings[r];
+            for (size_t k = 0; k < q.size(); ++k) {
+                P u = q[k] - c, v = q[(k + 1) % q.size()] - c;
+                V a{simd_dot(u, d), 0, simd_dot(u, e)}, z{simd_dot(v, d), 0, simd_dot(v, e)}, mid = (a + z) / 2;
+                if (simd_distance(a, z) < .3f) continue;
+                if (r) { sheet(m, a, z, F - 1.6f, wing - 1.2f, "parliament", 0, 2); continue; }
+                if (mid.x > 28.f && fabsf(mid.z) < 17.4f) continue; // the portico
+                if (mid.x > 12 || (fabsf(mid.z) > 41 && mid.x > -12.5f)) { sheet(m, a, z, F, wing, "parliament", 0, 4.5f); continue; }
+                if (mid.x < -22.6f) { sheet(m, a, z, W, W + 6.9f, "stoneArch", 0, 4); continue; }
+                sheet(m, a, z, W, W + 5.9f, "stoneArch", 0, 4.5f);
+                sheet(m, a, z, W + 5.9f, cornice, "stoneSash");
+            }
+        }
+        // The upper storey stands back behind the arcade, under a tiled roof with chimneys.
+        sheet(m, {-22.3f, 0, 22.3f}, {-22.3f, 0, -22.3f}, W + 5.9f, upper - .9f, "stoneSash");
+        deck(m, -27.2f, -22, -22.3f, 22.3f, W + 6.f, flat);
+        for (float s : {-1.f, 1.f}) stoneBox(warm, -24.6f, W + 6.2f, s * 22.2f, 5.2f, .8f, .45f);
+        stoneBox(warm, -22.7f, upper - 1.3f, 0, 1.3f, .5f, 45.4f);
+        stoneBox(warm, -22.5f, upper - .8f, 0, .6f, 1.1f, 45.f);
+        for (int k = 0; k < 11; ++k) stoneBox(warm, -22.8f, upper - 1.9f, -20.5f + k * 4.1f, .8f, .6f, .42f);
+        deck(m, -22.2f, -7, -40, 40, cornice - .1f, flat);
+        hip(m, -22.f, -6.4f, -22.6f, 22.6f, upper + .2f, 4.3f, tile, RoofTile);
+        sheet(m, {-6.8f, 0, -22.4f}, {-6.8f, 0, 22.4f}, cornice - .2f, upper + .2f, "plain");
+        for (float s : {-1.f, 1.f}) {
+            sheet(m, {-22.f, 0, s * 22.4f}, {-6.8f, 0, s * 22.4f}, cornice - .2f, upper + .2f, "plain");
+            hip(m, -22.9f, -6.6f, s > 0 ? 22.6f : -40.6f, s > 0 ? 40.6f : -22.6f, cornice + .17f, 4.1f, tile, RoofTile);
+            for (float x : {-17.8f, -10.8f}) { stoneBox(warm, x, upper, s * 19.6f, 1.3f, 5.2f, 1.f); stoneBox(warm, x, upper + 5.2f, s * 19.6f, 1.6f, .3f, 1.3f); }
+        }
+        // East: a flat roof over three storeys, with a fin between the windows.
+        deck(m, 14.2f, 29, -45, 44.4f, wing - .5f, flat);
+        deck(m, -9.4f, 14.4f, -46.4f, -17.8f, wing - .5f, flat);
+        deck(m, -9.8f, 14.4f, 18.4f, 46.f, wing - .5f, flat);
+        deck(m, -7.2f, 1.2f, -10, 3.4f, wing - 2.f, flat);
+        deck(m, -7.2f, -6.6f, -18, 18.6f, cornice - .2f, flat);
+        coat(m, flat, Matte, Roofing); drum(m, 14.4f, .2f, wing - .5f, wing + 1.2f, 5.f, 4.6f, 20); m.lathe(14.4f, .2f, {P{4.6f, wing + 1.2f}, P{0, wing + 1.9f}}, 20);
+        for (float s : {-1.f, 1.f}) {
+            float z0 = 17.4f, z1 = s > 0 ? 44.6f : 45.2f, z = s * (z0 + z1) / 2, l = z1 - z0;
+            stoneBox(pale, 29.3f, wing - 1.1f, z, 2.f, 1.3f, l + .6f, "");
+            for (int k = 0; k <= 7; ++k) { float at = s * (z0 + .3f + (l - .6f) * k / 7), low = land(29.8f, at) - .5f; stoneBox(pale, 29.5f, low, at, 1.1f, wing - 1.1f - low, .55f); }
+        }
+        // The portico: end walls, eight piers, a coffered ceiling and a broad flight of steps.
+        const float P0 = 17.f, front = 35.2f;
+        sheet(m, {29, 0, -P0}, {29, 0, P0}, F, crown - 1.4f, "parliament", 0, 1);
+        for (float s : {-1.f, 1.f}) stoneBox(pale, 32.4f, F - 3, s * (P0 - .1f), 7.f, crown - 1.4f - F + 3, 1.f);
+        for (int k = 1; k < 9; ++k) {
+            float z = -P0 + 2 * P0 * k / 9;
+            stoneBox(pale, front - .5f, F, z, 1.1f, crown - 1.4f - F, .66f);
+            stoneBox(pale, 29.2f, F, z, .7f, crown - 1.4f - F, .5f);
+        }
+        stoneBox(pale, 32.6f, crown - 1.4f, 0, 7.6f, 1.4f, 2 * P0 + 1.1f, "");
+        m.paint(V{.30f, .29f, .27f}, Matte, Render);
+        for (int k = 0; k < 9; ++k) for (int j = 0; j < 3; ++j) {
+            float z = -P0 + 2 * P0 * (k + .5f) / 9, x = 30.6f + j * 1.5f, y = crown - 1.41f;
+            m.quad({x - .5f, y, z - 1.2f}, {x + .5f, y, z - 1.2f}, {x + .5f, y, z + 1.2f}, {x - .5f, y, z + 1.2f});
+        }
+        tread(m, {29, F, P0}, {front + .8f, F, P0}, {front + .8f, F, -P0}, {29, F, -P0}, 7);
+        const float E = land(front + 6, 0);
+        const int steps = std::max(1, int(roundf((F - E) / .165f)));
+        for (int k = 0; k < steps; ++k) {
+            float x0 = front + .8f + k * .36f, y1 = F - (F - E) * k / steps, y0 = F - (F - E) * (k + 1) / steps;
+            coat(m, V{.90f, .89f, .86f}, Matte, Render).quad({x0, y0, P0}, {x0, y0, -P0}, {x0, y1, -P0}, {x0, y1, P0});
+            tread(m, {x0, y0, P0}, {x0 + .37f, y0, P0}, {x0 + .37f, y0, -P0}, {x0, y0, -P0}, 7);
+        }
+        for (float s : {-1.f, 1.f}) stoneBox(pale, front + .8f + steps * .18f, E - .6f, s * (P0 + .3f), steps * .36f + .8f, F - E + .1f, .5f);
+        for (float z : {-11.f, 0.f, 11.f}) flag(m, {26, wing - .5f, z}, z == 0 ? 9.f : 7.f);
+        for (int k = 0; k < 5; ++k) { V q = m.world({31.5f, crown - 1.7f, -13.6f + k * 6.8f}); lights.push_back(simd_float4{q.x, q.y, q.z, .5f}); }
+    }
+
+    // The Perth Institute of Contemporary Arts, a school of 1897: red brick under grey iron roofs, and a tower with an
+    // open white belvedere over the arches of its porch. Local -z faces the Cultural Centre.
+    void pica() {
+        auto *b = get(147657144);
+        if (!b) return;
+        const float turn = 28.5f * pi / 180, E = 10.6f;
+        const P c = middle(*b), d{cosf(turn), sinf(turn)}, e{-d.y, d.x};
+        Builder m(out);
+        m.along({c.x, b->datum, c.y}, d);
+        const V red{.98f, .84f, .78f}, trim{.94f, .93f, .90f}, iron{.66f, .69f, .71f}, pane{.14f, .16f, .17f};
+        const auto &q = b->rings[0];
+        for (size_t k = 0; k < q.size(); ++k) {
+            P u = q[k] - c, v = q[(k + 1) % q.size()] - c;
+            V a{simd_dot(u, d), 0, simd_dot(u, e)}, z{simd_dot(v, d), 0, simd_dot(v, e)}, mid = (a + z) / 2;
+            if (simd_distance(a, z) < .3f || (mid.z < -12.6f && mid.x > -14.6f && mid.x < -3.4f)) continue;
+            sheet(m, a, z, 0, E, "schoolBrick", 0, 1.8f);
+        }
+        deck(m, -26, 26, -5, 12, E - .1f, iron * .8f);
+        hip(m, -4.8f, 26.8f, -15.8f, -1.6f, E, 4.3f, iron, Corrugated);
+        hip(m, -26.f, -3.6f, -12.8f, 12.8f, E, 5.4f, iron, Corrugated);
+        hip(m, -6.f, 20.6f, 1.6f, 16.6f, E, 4.4f, iron, Corrugated);
+        hip(m, 19.f, 27.8f, 4.2f, 12.8f, E, 2.4f, iron, Corrugated);
+        hip(m, -30.8f, -24.6f, -5.6f, 5.6f, E, 1.8f, iron, Corrugated);
+        // The tower.
+        const float X = -9.f, Z = -15.2f, top = 16.8f, front = 19.1f;
+        coat(m, red, Matte, Brick).box(X, -1.8f, Z, 10.f, top + 1.8f, 7.8f);
+        coat(m, trim, Matte, Render).box(X, -1.8f, -front - .1f, 10.3f, 7.f, .5f);
+        m.box(X, 5.2f, -front - .2f, 10.7f, .35f, .8f);
+        for (float o : {-2.9f, 0.f, 2.9f}) window(m, North, -X + o, 0, 2.2f, 4.3f, front + .36f, trim, V{.05f, .05f, .055f}, false);
+        coat(m, trim, Matte, Render).box(X, 7.3f, -front - .05f, 4.9f, 6.5f, .4f);
+        m.box(X, 7.f, -front - .2f, 5.5f, .3f, .8f);
+        m.box(X, 13.8f, -front - .15f, 5.5f, .35f, .7f);
+        for (float o : {-1.35f, 0.f, 1.35f}) { window(m, North, -X + o, 7.7f, .95f, 3.5f, front + .26f, trim, pane, false, 1); window(m, North, -X + o, 11.7f, .8f, 1.5f, front + .26f, trim, pane, false); }
+        disc(m, North, -X, 14.9f, .7f, front - .05f, trim);
+        for (float s : {-1.f, 1.f}) for (float o : {-2.f, 1.4f}) window(m, s > 0 ? East : West, s > 0 ? Z + o : -Z - o, 8.4f, 1.f, 3.2f, s > 0 ? X + 5.01f : -X + 5.01f, trim, pane, false);
+        coat(m, trim, Matte, Render).box(X, top, Z, 10.6f, .4f, 8.4f);
+        m.box(X, top + .4f, Z, 9.5f, 3.9f, 7.3f);
+        for (int k = 0; k < 4; ++k) for (int s : {North, South}) window(m, s, (s == North ? -X : X) + (k - 1.5f) * 2.1f, top + .8f, 1.5f, 2.8f, s == North ? 18.86f : -11.54f, trim, V{.09f, .10f, .12f}, false);
+        for (int k = 0; k < 3; ++k) for (int s : {East, West}) window(m, s, (s == East ? -Z : Z) + (k - 1) * 2.1f, top + .8f, 1.5f, 2.8f, s == East ? -4.24f : 13.76f, trim, V{.09f, .10f, .12f}, false);
+        coat(m, trim, Matte, Render).box(X, top + 4.2f, Z, 12.4f, .3f, 10.2f);
+        hip(m, X - 6.3f, X + 6.3f, Z - 5.2f, Z + 5.2f, top + 4.5f, 2.4f, iron, Corrugated);
+        V n = m.world({X, 5.68f, -front - .62f});
+        font.write(small, "PERTH INSTITUTE OF CONTEMPORARY ARTS", n, -m.ex, {0, 1, 0}, .34f, {.10f, .10f, .11f}, 0, .5f, 9.6f);
+        for (float o : {-3.f, 3.f}) { V p = m.world({X + o, 4.2f, -front - 1.2f}); lights.push_back(simd_float4{p.x, p.y, p.z, .35f}); }
+    }
+
+    // The WACA Ground as rebuilt in 2026: the oval, its ring of blue seats, the stand of 1988 in the south, the players'
+    // pavilion in the west, the new northern pavilion, and six leaning light towers.
+    void waca() {
+        auto *b = get(cricket);
+        if (!b || b->rings.size() < 2) return;
+        const auto &rim = b->rings[1];
+        P o{0, 0};
+        for (P p : rim) o += p / float(rim.size());
+        // Distance from the middle to the fence, by bearing (clockwise from east on the map).
+        auto reach = [&](float a) {
+            P d{cosf(a), sinf(a)};
+            float best = 60;
+            for (size_t i = 0; i < rim.size(); ++i) {
+                P p = rim[i] - o, q = rim[(i + 1) % rim.size()] - o, s = q - p;
+                float k = d.x * s.y - d.y * s.x;
+                if (fabsf(k) < 1e-6f) continue;
+                float t = (p.x * s.y - p.y * s.x) / k, u = (p.x * d.y - p.y * d.x) / k;
+                if (t > 0 && u >= 0 && u <= 1) best = t;
+            }
+            return best;
+        };
+        Builder m(out), f(small);
+        const float field = ground.base(o.x, o.y) + .3f;
+        auto spot = [&](float a, float r, float y) { return V{o.x + cosf(a) * r, y, o.y + sinf(a) * r}; };
+        const V seat{.25f, .40f, .58f}, concrete{.70f, .69f, .66f}, paint{.92f, .92f, .90f};
+        struct Bay { float at, half; };  // sectors that a building fills
+        const Bay taken[] = {{pi * .5f, .60f}, {pi, .42f}, {-pi * .5f, .56f}};
+        const int sides = 96, rows = 9;
+        for (int k = 0; k < sides; ++k) {
+            float a0 = 2 * pi * k / sides, a1 = 2 * pi * (k + 1) / sides, a = (a0 + a1) / 2, r0 = reach(a0), r1 = reach(a1);
+            bool shut = false;
+            for (auto &q : taken) shut |= fabsf(remainderf(a - q.at, 2 * pi)) < q.half;
+            // The picket fence along the boundary.
+            V p = spot(a0, r0 - 1.2f, field - .2f), q = spot(a1, r1 - 1.2f, field - .2f), up{0, 1.15f, 0};
+            m.paint(paint, Satin); m.quad(p, q, q + up, p + up); m.quad(q, p, p + up, q + up);
+            int count = shut ? 3 : rows;
+            for (int j = 0; j < count; ++j) {
+                float in = j * .82f, y = field + .25f + j * .37f;
+                V u0 = spot(a0, r0 + in, y), u1 = spot(a1, r1 + in, y), v0 = spot(a0, r0 + in + .82f, y), v1 = spot(a1, r1 + in + .82f, y), low{0, -.38f, 0};
+                m.paint(concrete, Matte, Precast);
+                m.quad(u0, u1, v1, v0); m.quad(u1, u0, v0, v1);
+                m.quad(u1 + low, u0 + low, u0, u1); m.quad(u0 + low, u1 + low, u1, u0);
+                V in0 = spot(a0, r0 + in + .42f, y + .42f), in1 = spot(a1, r1 + in + .42f, y + .42f), out0 = spot(a0, r0 + in + .80f, y + .42f), out1 = spot(a1, r1 + in + .80f, y + .42f), drop{0, -.42f, 0};
+                f.paint(seat, Satin);
+                f.quad(in1, in0, in0 + drop, in1 + drop); f.quad(in0, in1, in1 + drop, in0 + drop);
+                f.quad(in0, in1, out1, out0); f.quad(in1, in0, out0, out1);
+            }
+            if (!shut) { // the back of the terrace
+                float in = rows * .82f, y = field + .25f + (rows - 1) * .37f + 1.1f;
+                V p0 = spot(a0, r0 + in, y), p1 = spot(a1, r1 + in, y);
+                V g0{p0.x, ground.base(p0.x, p0.z) - .5f, p0.z}, g1{p1.x, ground.base(p1.x, p1.z) - .5f, p1.z};
+                m.paint(paint * .94f, Matte, Render); m.quad(g1, g0, p0, p1); m.quad(g0, g1, p1, p0);
+            }
+        }
+        // The strip in the middle, and the ropes of mown bands round it are left to the lawn.
+        for (int k = 0; k < 6; ++k) {
+            float z0 = -11.5f + k * 23.f / 6, z1 = z0 + 23.f / 6;
+            auto at = [&](float x, float z) { return V{o.x + x, ground.paving(o.x + x, o.y + z) + .03f, o.y + z}; };
+            coat(m, V{.86f, .90f, .96f}, Matte, Sand).quad(at(-1.5f, z1), at(1.5f, z1), at(1.5f, z0), at(-1.5f, z0));
+        }
+        // A covered stand: raked seats that face the field, white side walls and a roof held from behind.
+        auto stand = [&](float bearing, float gap, float width, float deep, std::vector<P> tiers, float roof, const char *back) {
+            P d{cosf(bearing), sinf(bearing)};
+            Builder s(out), t(small);
+            V base = spot(bearing, reach(bearing) + gap, field);
+            s.along(base, P{-d.y, d.x}); t.along(base, P{-d.y, d.x}); // local -z looks at the field, +z goes back
+            if (simd_dot(P{s.ez.x, s.ez.z}, d) < 0) { s.along(base, P{d.y, -d.x}); t.along(base, P{d.y, -d.x}); }
+            float w = width / 2;
+            for (size_t k = 0; k < tiers.size(); ++k) {
+                float z0 = tiers[k].x, y0 = tiers[k].y, run = k + 1 < tiers.size() ? tiers[k + 1].x + 3.f - z0 : deep - z0 - 3;
+                int n = int(run / .85f);
+                for (int j = 0; j < n; ++j) {
+                    float z = z0 + j * .85f, y = y0 + j * .46f;
+                    coat(s, concrete, Matte, Precast).quad({-w, y, z + .85f}, {w, y, z + .85f}, {w, y, z}, {-w, y, z});
+                    s.quad({w, y - .46f, z}, {-w, y - .46f, z}, {-w, y, z}, {w, y, z});
+                    t.paint(seat, Satin);
+                    for (float x0 = -w + .6f; x0 < w - 2; x0 += 11.6f) t.box(std::min(x0 + 5.2f, w - .6f), y, z + .55f, std::min(10.4f, w - .6f - x0), .44f, .4f, "b");
+                }
+                float y1 = y0 + n * .46f, z1 = z0 + n * .85f;
+                coat(s, paint, Matte, Render).box(0, y0 - 1.6f, z0 - .1f, width, 1.7f, .25f);
+                if (k) s.quad({-w, y0 - 1.6f, z0}, {w, y0 - 1.6f, z0}, {w, y1 - .8f, z1}, {-w, y1 - .8f, z1});
+                for (float x : {-w, w}) { // side walls that follow the rake
+                    V a{x, y0 - 1.6f, z0 - .4f}, c{x, y0 + 1.1f, z0 - .4f}, g{x, y1 + 1.4f, z1}, h{x, y1 - 2.f, z1}, g0{x, -2, z0 - .4f}, g1{x, -2, z1};
+                    s.quad(a, h, g, c); s.quad(h, a, c, g);
+                    if (k + 1 < tiers.size()) continue;
+                    coat(s, concrete, Matte, Render);
+                    s.quad(g0, g1, h, a); s.quad(g1, g0, a, h);
+                    coat(s, paint, Matte, Render);
+                }
+            }
+            float high = roof;
+            sheet(s, {w, 0, deep}, {-w, 0, deep}, 0, high, back, 0, 2);
+            sheet(s, {w, 0, deep - 4}, {w, 0, deep}, 0, high, "standBack", 0, 2);
+            sheet(s, {-w, 0, deep}, {-w, 0, deep - 4}, 0, high, "standBack", 0, 2);
+            V r0{-w - 1, high + 2.4f, -1.5f}, r1{w + 1, high + 2.4f, -1.5f}, r2{w + 1, high + .2f, deep + 1}, r3{-w - 1, high + .2f, deep + 1}, thick{0, -.4f, 0};
+            coat(s, V{.86f, .87f, .87f}, Matte, Corrugated).quad(r3, r2, r1, r0);
+            s.paint(V{.80f, .80f, .79f}, Matte, Panel).quad(r0 + thick, r1 + thick, r2 + thick, r3 + thick);
+            s.paint(paint, Satin);
+            s.quad(r1 + thick, r0 + thick, r0, r1); s.quad(r3 + thick, r2 + thick, r2, r3); s.quad(r2 + thick, r1 + thick, r1, r2); s.quad(r0 + thick, r3 + thick, r3, r0);
+            for (float x = -w + 2; x < w; x += (width - 4) / std::max(1.f, roundf((width - 4) / 9))) {
+                s.tube({x, 0, deep - 3}, {x, high + .4f, deep - 3}, .22f, .22f, 8);
+                s.tube({x, high - .2f, deep - 3}, {x, high + 1.9f, 0}, .16f, .12f, 6);
+            }
+        };
+        stand(pi * .5f, 4, 84, 32, {P{0, 1.6f}, P{11, 7.4f}, P{20, 12.6f}}, 17.5f, "standBack");
+        stand(pi, 4, 58, 26, {P{0, 1.4f}, P{10, 6.6f}}, 11.4f, "standBack");
+        // The new pavilion: three glazed storeys with terraces, a gymnasium and pools on its far side.
+        {
+            const float bearing = -pi * .5f;
+            Builder s(out);
+            s.along(spot(bearing, reach(bearing) + 5, field), P{1, 0});
+            for (int k = 0; k < 6; ++k) {
+                coat(s, concrete, Matte, Precast).quad({-38, .6f + k * .42f, -k * .85f}, {38, .6f + k * .42f, -k * .85f}, {38, .6f + k * .42f, -k * .85f - .85f}, {-38, .6f + k * .42f, -k * .85f - .85f});
+                s.quad({-38, .18f + k * .42f, -k * .85f}, {38, .18f + k * .42f, -k * .85f}, {38, .6f + k * .42f, -k * .85f}, {-38, .6f + k * .42f, -k * .85f});
+                s.paint(seat, Satin).box(0, .6f + k * .42f, -k * .85f - .55f, 75, .42f, .4f, "b");
+            }
+            block(s, -42, 42, -30, -7.4f, 0, 13.4f, "pavilion", 4.6f, 2);
+            for (float y : {4.5f, 8.9f, 13.3f}) coat(s, paint, Satin, Panel).box(0, y, -18.4f, 88, .45f, 27.4f, "");
+            for (float x = -40; x <= 40; x += 8) s.paint(V{.62f, .47f, .30f}, Satin, Timber).box(x, 0, -5.6f, .35f, 13.4f, .9f);
+            for (float x : {-18.f, 14.f}) coat(s, V{.6f, .61f, .61f}, Matte, Corrugated).box(x, 13.7f, -20, 12, 2.2f, 8);
+        }
+        // Light towers, their heads tipped towards the field.
+        for (float a : {.42f, 1.32f, 2.36f, 3.52f, 4.42f, 5.66f}) {
+            P d{cosf(a), sinf(a)};
+            float r = reach(a) + 30, high = 58;
+            V foot = spot(a, r, 0), in{-d.x, 0, -d.y}, side{-d.y, 0, d.x};
+            foot.y = ground.base(foot.x, foot.z);
+            V knee = foot + V{0, high, 0} + in * 1.6f, tip = simd_normalize(V{0, 1, 0} + in * .30f);
+            coat(m, V{1.12f, 1.10f, 1.05f}, Matte, Precast).tube(foot, knee, 1.45f, .95f, 8);
+            m.tube(knee, knee + tip * 13, .7f, .5f, 6);
+            V face = simd_normalize(simd_cross(side, tip));
+            if (simd_dot(face, in) < 0) face = -face;
+            m.paint(V{.90f, .90f, .88f}, Satin);
+            for (int j = 0; j <= 7; ++j) { V p = knee + tip * (.6f + j * 1.75f) + face * .7f; m.tube(p - side * 3.6f, p + side * 3.6f, .11f, .11f, 5); m.tube(p, p - face * 1.1f, .08f, .08f, 4); }
+            for (float x : {-3.6f, -1.8f, 0.f, 1.8f, 3.6f}) m.tube(knee + tip * .6f + face * .7f + side * x, knee + tip * 12.85f + face * .7f + side * x, .09f, .09f, 5);
+            for (int j = 0; j < 7; ++j) for (int i = 0; i < 8; ++i) {
+                V p = knee + tip * (1.3f + j * 1.75f) + face * .95f + side * ((i - 3.5f) * .9f), u = side * .30f, v = tip * .55f;
+                f.paint(V{.86f, .88f, .90f}, Chrome); f.quad(p - u - v, p + u - v, p + u + v, p - u + v); f.quad(p + u - v, p - u - v, p - u + v, p + u + v);
+            }
+            posts.push_back({{foot.x, foot.z}, 1.8f, foot.y - 1, foot.y + high, 0});
+        }
+    }
+
+    // A straight flight between two levels along local x, with solid sides.
+    static void flight(Builder &m, float x0, float y0, float x1, float y1, float z, float wide, V colour) {
+        int steps = std::max(1, int(roundf(fabsf(y1 - y0) / .17f)));
+        float w = wide / 2, dir = x1 > x0 ? 1.f : -1.f, low = std::min(y0, y1);
+        for (int k = 0; k < steps; ++k) {
+            float a = x0 + (x1 - x0) * k / steps, b = x0 + (x1 - x0) * (k + 1) / steps, y = std::max(y0 + (y1 - y0) * k / steps, y0 + (y1 - y0) * (k + 1) / steps), u = std::min(a, b), v = std::max(a, b);
+            tread(m, {u, y, z + w}, {v, y, z + w}, {v, y, z - w}, {u, y, z - w}, 7);
+            float rise = fabsf(y1 - y0) / steps, face = (y1 > y0) == (dir > 0) ? u : v;
+            coat(m, colour, Matte, Precast);
+            if ((y1 > y0) == (dir > 0)) m.quad({face, y - rise, z - w}, {face, y - rise, z + w}, {face, y, z + w}, {face, y, z - w});
+            else m.quad({face, y - rise, z + w}, {face, y - rise, z - w}, {face, y, z - w}, {face, y, z + w});
+        }
+        for (float s : {-1.f, 1.f}) { // sides with a parapet
+            V a{x0, low - .5f, z + s * w}, b{x1, low - .5f, z + s * w}, c{x1, y1 + 1.f, z + s * w}, d{x0, y0 + 1.f, z + s * w}, t{0, 0, s * .14f};
+            m.quad(a, b, c, d); m.quad(b, a, d, c); m.quad(a + t, b + t, c + t, d + t); m.quad(b + t, a + t, d + t, c + t);
+            m.quad(d, c, c + t, d + t); m.quad(c, d, d + t, c + t);
+        }
+    }
+
+    // Elizabeth Quay Bus Station: a white hall under three glazed vaults stands across six bus roads, with a covered
+    // platform between each pair. Local z runs along the hall. Buses pass beneath it.
+    void busStation() {
+        auto *b = get(554585576);
+        if (!b) return;
+        const float turn = 20.9f * pi / 180;
+        const P c = middle(*b), d{cosf(turn), sinf(turn)};
+        Builder m(out), f(small);
+        m.along({c.x, 0, c.y}, d); f.along({c.x, 0, c.y}, d);
+        auto land = [&](float x, float z) { V p = m.world({x, 0, z}); return ground.paving(p.x, p.z); };
+        const float G = land(-8, -16), L = G + 5.5f, eave = L + 4.3f, X = -8, W = 12.6f, Z0 = -57, Z1 = 30.4f, mid = (Z0 + Z1) / 2, len = Z1 - Z0;
+        const V pale{1.15f, 1.15f, 1.12f}, concrete{1.f, .99f, .96f}, pane{.10f, .14f, .16f}, steel{.62f, .65f, .67f};
+        static const V hues[] = {{.55f, .08f, .06f}, {.20f, .38f, .08f}, {.75f, .40f, .04f}, {.07f, .18f, .42f}, {.42f, .12f, .32f}};
+        static const float platforms[] = {-53, -24.5f, -9.5f, 6.3f, 21.7f};
+        // The deck that carries the hall, on painted columns.
+        coat(m, concrete, Matte, Precast).box(X, L - .9f, mid, W * 2 + 5, .9f, len + 1.5f, "");
+        for (float z = Z0 + 2; z < Z1; z += 2.1f) f.paint(V{.40f, .39f, .37f}, Matte, Precast).box(X, L - 1.15f, z, W * 2 + 4.6f, .26f, .3f, "t");
+        for (int k = 0; k < 5; ++k)
+            for (float x : {X - W - 1, X, X + W + 1}) {
+                m.paint(hues[k], Satin).tube({x, G - .6f, platforms[k]}, {x, L - .9f, platforms[k]}, .36f, .36f, 14);
+                V p = m.world({x, 0, platforms[k]});
+                posts.push_back({{p.x, p.z}, .36f, G - 1, L, 0});
+            }
+        coat(m, concrete, Matte, Precast).box(X, G - 3, Z1 + .9f, W * 2 + 5, L - G + 2.2f, .5f); // the south wall of the undercroft
+        rail(m, {X - W - 2.5f, G - 2, Z1 + .9f}, {X + W + 2.5f, G - 2, Z1 + .9f}, 6);
+        // The hall.
+        coat(m, pale, Matte, Render).box(X, L, mid, W * 2, eave - L, len);
+        m.box(X, eave, mid, W * 2 + .5f, .35f, len + .5f);
+        for (float s : {-1.f, 1.f})
+            for (float z = Z0 + 4; z < Z1 - 3; z += 6.4f) f.paint(pane, GlassFinish).box(X + s * (W + .02f), L + .4f, z, .06f, 2.7f, 4.2f);
+        struct Vault { float x, r, spring; };
+        for (Vault v : {Vault{X, 4.7f, eave + 1.7f}, Vault{X - 8.4f, 3.4f, eave + .3f}, Vault{X + 8.4f, 3.4f, eave + .3f}}) {
+            const int arc = 14, bays = int(roundf(len / 3.2f));
+            auto at = [&](int i, float z, float grow) { float a = pi * i / arc; return V{v.x + cosf(a) * (v.r + grow), v.spring + sinf(a) * (v.r + grow), z}; };
+            coat(m, pale, Matte, Render);
+            for (float s : {-1.f, 1.f}) m.box(v.x + s * v.r, eave, mid, .3f, v.spring - eave + .05f, len, "b");
+            for (int k = 0; k < bays; ++k) {
+                float z0 = Z0 + len * k / bays, z1 = Z0 + len * (k + 1) / bays;
+                for (int i = 0; i < arc; ++i) {
+                    bool light = i >= 5 && i <= 8;
+                    if (light) m.paint(V{.62f, .68f, .70f}, Satin); else m.paint(k % 2 ? pale * .80f : steel, Satin, Panel);
+                    m.quad(at(i, z1, 0), at(i, z0, 0), at(i + 1, z0, 0), at(i + 1, z1, 0));
+                    f.paint(pale * .80f, Satin);
+                    f.quad(at(i, z0 + .22f, .1f), at(i, z0 - .22f, .1f), at(i + 1, z0 - .22f, .1f), at(i + 1, z0 + .22f, .1f));
+                }
+            }
+            for (int side : {North, South}) {
+                float z = side == South ? Z1 : Z0, n = side == South ? 1.f : -1.f;
+                coat(m, pale, Matte, Render);
+                for (int i = 0; i < arc; ++i) {
+                    V o{v.x, v.spring, z};
+                    if (n > 0) m.triangle(o, at(i, z, .25f), at(i + 1, z, .25f), P{0, 0}, P{1, 0}, P{1, 1}); else m.triangle(o, at(i + 1, z, .25f), at(i, z, .25f), P{0, 0}, P{1, 0}, P{1, 1});
+                }
+                m.box(v.x, eave - .3f, z - n * .1f, 2 * v.r + .5f, v.spring - eave + .35f, .3f);
+                window(m, side, n > 0 ? v.x : -v.x, eave - .7f, v.r * 1.72f, v.spring - eave + .7f + v.r * .86f, fabsf(z) + .07f, pale * .80f, pane, false, v.r > 4 ? 3 : 2);
+            }
+        }
+        // Doors, name and rails in the south.
+        for (float x : {-9.f, -3.f, 3.f, 9.f}) f.paint(pane, GlassFinish).box(X + x, L + .1f, Z1 + .03f, 4.2f, 2.7f, .06f);
+        { V p = f.world({X, eave - .95f, Z1 + .1f}); font.write(small, "ELIZABETH QUAY BUS STATION", p, m.ex, {0, 1, 0}, .62f, {.12f, .14f, .15f}, 0, .5f, 17.f); }
+        // Platforms with their canopies, and stairs down from the hall.
+        for (int k = 0; k < 5; ++k) {
+            float z = platforms[k];
+            for (float x0 = -88; x0 < 78; x0 += 8.3f) {
+                float x1 = x0 + 8.3f, y0 = land(x0, z) + .04f, y1 = land(x1, z) + .04f;
+                tread(m, {x0, y0, z + 2.3f}, {x1, y1, z + 2.3f}, {x1, y1, z - 2.3f}, {x0, y0, z - 2.3f}, 7);
+                f.paint(V{.78f, .58f, .08f}, Matte, Render);
+                for (float s : {-1.95f, 1.95f}) f.quad({x0, y0 + .012f, z + s + .15f}, {x1, y1 + .012f, z + s + .15f}, {x1, y1 + .012f, z + s - .15f}, {x0, y0 + .012f, z + s - .15f});
+                if (x1 > -38 && x0 < 22) continue;
+                float y = std::max(y0, y1) + 3.5f;
+                coat(m, pale, Matte, Render).box((x0 + x1) / 2, y, z, 8.32f, .32f, 5.8f, "");
+                m.paint(hues[k], Satin).tube({x0 + 4.1f, y0 - .4f, z}, {x0 + 4.1f, y, z}, .15f, .15f, 10);
+                V p = m.world({x0 + 4.1f, y - .3f, z});
+                posts.push_back({{p.x, p.z}, .15f, y0 - .5f, y, 0});
+                lights.push_back(simd_float4{p.x, p.y, p.z, .4f});
+            }
+            for (float s : {-1.f, 1.f}) {
+                float foot = X + s * (W + 15.5f);
+                flight(m, X + s * (W + 1.2f), L, foot, land(foot, z) + .05f, z, 2.6f, concrete);
+            }
+        }
+        for (float z = Z0 + 6; z < Z1; z += 12) { V p = m.world({X, L - 1.4f, z}); lights.push_back(simd_float4{p.x, p.y, p.z, .5f}); }
+    }
+
+    // Royal Perth Hospital, block A of 1948: what its brick facade family leaves out.
+    void hospital() {
+        for (int64_t id : {int64_t(147191759), int64_t(1573741318)}) {
+            auto *b = get(id);
+            if (!b) continue;
+            Builder m(out);
+            m.frame({0, 0, 0});
+            const V ledge{1.05f, 1.03f, .98f};
+            const auto &r = b->rings[0];
+            // A thin concrete shelf under the two set-back upper floors, all round.
+            for (size_t i = 0; i < r.size(); ++i) {
+                P a = r[i], z = r[(i + 1) % r.size()], t = z - a;
+                float l = simd_length(t);
+                if (l < 2) continue;
+                t /= l;
+                m.along({(a.x + z.x) / 2, 0, (a.y + z.y) / 2}, t);
+                for (float y : {b->top - 7.4f, b->top - 3.7f}) coat(m, ledge, Matte, Precast).box(0, y, 0, l + 1.1f, .26f, 1.2f, "");
+            }
+            P c = middle(*b);
+            m.frame({c.x, b->top, c.y}, .37f);
+            coat(m, V{1.f, .82f, .74f}, Matte, CreamBrick).box(0, 0, 0, 12, 5.4f, 8);
+            coat(m, ledge, Matte, Render).box(9, 0, 1.5f, 1.6f, 11.5f, 1.6f);
+        }
+        // The entrance on Victoria Square, with the hospital's name on its canopy.
+        auto *b = get(147191759);
+        if (!b) return;
+        P from{1086, -541}, best{0, 0}, dir{1, 0};
+        float far = 1e9f;
+        const auto &r = b->rings[0];
+        for (size_t i = 0; i < r.size(); ++i) {
+            P a = r[i], z = r[(i + 1) % r.size()], q = (a + z) / 2;
+            float l = simd_distance(a, z), k = simd_distance(q, from) - l * .4f;
+            if (l > 14 && k < far) { far = k; best = q; dir = (z - a) / l; }
+        }
+        Builder m(out);
+        float y = ground.paving(best.x, best.y);
+        m.along({best.x, y, best.y}, dir);
+        if (simd_dot(P{m.ez.x, m.ez.z}, from - best) < 0) m.along({best.x, y, best.y}, -dir);
+        coat(m, V{1.1f, 1.1f, 1.08f}, Matte, Render).box(0, 3.7f, 4.6f, 21, 1.3f, 9.4f, "");
+        for (float x : {-9.6f, -3.2f, 3.2f, 9.6f}) m.tube({x, -.3f, 8.6f}, {x, 3.7f, 8.6f}, .2f, .2f, 10);
+        m.paint(V{.10f, .13f, .15f}, GlassFinish).box(0, 0, .12f, 17, 3.6f, .1f);
+        V p = m.world({0, 4.12f, 9.33f});
+        font.write(small, "Royal Perth Hospital", p, m.ex, {0, 1, 0}, .62f, {.10f, .10f, .11f}, 0, .5f, 12.f);
+        for (float x : {-7.f, 0.f, 7.f}) { V q = m.world({x, 3.5f, 4.6f}); lights.push_back(simd_float4{q.x, q.y, q.z, .5f}); }
+        for (float x : {-13.f, -11.f, -9.f}) flag(m, {x, 0, 12.f}, 8.f);
+    }
+
+    // The entrance to Perth Zoo on Labouchere Road: a folded white canopy with an orange sail on yellow struts.
+    void zooEntrance() {
+        auto *b = get(494859637);
+        if (!b) return;
+        const auto &r = b->rings[0];
+        const size_t n = r.size();
+        Builder m(out);
+        m.frame({0, 0, 0});
+        const V pale{.92f, .92f, .90f}, yellow{.88f, .64f, .03f}, orange{.92f, .47f, .03f};
+        // Folds: the corners of the roof are high and low by turns.
+        auto level = [&](size_t i) { return b->datum + (i % 2 ? 4.1f : 5.9f); };
+        for (size_t k = 0; k + 2 < b->roofTriangles.size(); k += 3) {
+            V t[3];
+            bool fine = true;
+            for (int i = 0; i < 3; ++i) { size_t v = b->roofTriangles[k + size_t(i)]; fine &= v < n; if (fine) t[i] = V{r[v].x, level(v), r[v].y}; }
+            if (!fine) continue;
+            if (simd_cross(t[1] - t[0], t[2] - t[0]).y < 0) std::swap(t[1], t[2]);
+            m.paint(pale, Satin, Panel).triangle(t[0], t[1], t[2], P{t[0].x, t[0].z}, P{t[1].x, t[1].z}, P{t[2].x, t[2].z});
+            V low{0, -.22f, 0};
+            m.paint(pale * .92f, Satin, Panel).triangle(t[0] + low, t[2] + low, t[1] + low, P{t[0].x, t[0].z}, P{t[2].x, t[2].z}, P{t[1].x, t[1].z});
+        }
+        for (size_t i = 0; i < n; ++i) {
+            size_t j = (i + 1) % n;
+            V a{r[i].x, level(i), r[i].y}, c{r[j].x, level(j), r[j].y}, low{0, -.22f, 0};
+            m.paint(pale, Satin); m.quad(a + low, c + low, c, a); m.quad(c + low, a + low, a, c);
+            if (simd_distance(r[i], r[j]) < 1.5f) continue;
+            m.paint(i % 3 ? pale : yellow, Satin).tube({r[i].x, b->base - .3f, r[i].y}, {r[i].x, level(i) - .2f, r[i].y}, .12f, .12f, 8);
+        }
+        // The sail over the gate.
+        const P tip{-297.7f, 1707.3f}, d = simd_normalize(P{.90f, .43f});
+        m.along({tip.x, ground.paving(tip.x, tip.y), tip.y}, d);
+        V a{-2.5f, 5.2f, -1.2f}, c{13.f, 5.4f, -4.6f}, e{12.f, 5.2f, 4.4f}, top{8.4f, 14.2f, -.4f};
+        auto panel = [&](V p, V q, V s, V colour) { m.paint(colour, Satin).triangle(p, q, s, P{0, 0}, P{1, 0}, P{0, 1}); m.triangle(q, p, s, P{1, 0}, P{0, 0}, P{0, 1}); };
+        panel(c, e, top, orange);
+        panel(a, c, top, orange * .9f);
+        panel(a, e, c, pale);
+        m.paint(pale, Satin);
+        for (auto &[p, q] : {std::pair{a, c}, {a, e}, {c, e}, {c, top}, {e, top}, {a, top}}) m.tube(p, q, .16f, .16f, 6);
+        m.paint(yellow, Satin);
+        for (float z : {-4.6f, 4.4f}) { m.tube({7.f, -.3f, z * 1.5f}, {12.5f, 5.3f, z}, .13f, .13f, 8); m.tube({17.f, -.3f, z * 1.5f}, {12.5f, 5.3f, z}, .13f, .13f, 8); }
+        m.tube({3.5f, -.3f, -3.f}, {-1.6f, 5.2f, -1.2f}, .13f, .13f, 8);
+        for (float s : {-1.f, 1.f}) {
+            V p = m.world(s < 0 ? V{4.6f, 5.75f, -3.1f} : V{4.8f, 5.75f, 1.8f}), u = simd_normalize(m.turn(s < 0 ? a - c : e - a));
+            u.y = 0;
+            font.write(small, "PERTH ZOO", p, simd_normalize(u), {0, 1, 0}, .95f, yellow, 0, .5f, 9.f);
+        }
+        for (float x : {4.f, 14.f, 24.f, 34.f}) { V q = m.world({x, 3.6f, 0}); lights.push_back(simd_float4{q.x, q.y, q.z, .4f}); }
     }
 };
 } // namespace street

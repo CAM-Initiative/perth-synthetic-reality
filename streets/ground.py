@@ -157,6 +157,7 @@ def landcover(feat, osm, road, medians, buildings):
             v = PAVING
         if v is not None:
             layers.append((-g.area, v, g))
+    layers += [(-g.area, LOT, g) for g, t in feat["building"] if t.get("amenity") == "bus_station" and g.intersects(REGION)]
     order = {LAWN: 0, PAVING: 0, LOT: 1, BUSH: 1, DIRT: 1, BALLAST: 1, COURT: 2, BED: 2, SAND: 2, POOL: 3, DECK: 3, ROCK: 2}
     for area, v, g in sorted(layers, key=lambda q: (order[q[1]], q[0])):
         fill_raster(img, g, v)

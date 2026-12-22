@@ -91,10 +91,14 @@ struct Scene {
         }
         if (kind > 4 && kind != 10 && kind != 9) return false;
         if (cell(x, z) == 2) return false;
-        for (float a : {-1.f, 0.f, 1.f})
-            for (float b : {-1.f, 0.f, 1.f})
-                if (cell(x + a, z + b) == 1) return true;
-        return false;
+        auto near = [&](float r, int what) {
+            for (float a : {-r, 0.f, r})
+                for (float b : {-r, 0.f, r})
+                    if (cell(x + a, z + b) == what) return true;
+            return false;
+        };
+        // The baked scene simplified its outlines, so a wall of it can stand a little off the mapped one.
+        return near(1, 1) || (kind == 2 && !near(1, 2) && near(3, 1));
     }
     // Remove replaced triangles in place. Returns the number of vertices left.
     size_t strip3(Vert *v, size_t count) const {

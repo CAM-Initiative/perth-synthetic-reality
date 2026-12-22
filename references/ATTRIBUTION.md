@@ -10,7 +10,7 @@ The photo index also contains a nearby road approach `[east, south, yaw]` and a 
 
 ## Street layer references
 
-The live street and aerial modes were modelled with 458 photographs from Wikimedia Commons at hand. They informed heights, facade patterns, colours, the shape of landmarks, bus liveries and planting. The project does not include the pictures. [street-photos.json](street-photos.json) lists every title, author, licence and page by subject. These guided the individually modelled buildings most.
+The live street and aerial modes were modelled with 479 photographs from Wikimedia Commons at hand. They informed heights, facade patterns, colours, the shape of landmarks, bus liveries and planting. The project does not include the pictures. [street-photos.json](street-photos.json) lists every title, author, licence and page by subject. These guided the individually modelled buildings most.
 
 | Photograph | Author | Licence | Source |
 | --- | --- | --- | --- |
