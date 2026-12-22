@@ -12,6 +12,23 @@ struct Furniture {
     Obstacles &things;
     std::vector<simd_float4> lights;
 
+    // True where the ground, or a deck other than the one given, lies within half a metre of a point.
+    bool landing(V w, const Network::Deck *but) const {
+        if (fabsf(ground.surface(w.x, w.z) - w.y) < .5f) return true;
+        for (auto &d : net.decks) {
+            if (&d == but || d.kind != Network::RoadDeck) continue;
+            for (size_t k = 0; k + 1 < d.line.size(); ++k) {
+                V a = d.line[k], b = d.line[k + 1];
+                float reach = std::max(d.left[k], d.right[k]) + 6;
+                if (fabsf(a.x - w.x) > reach || fabsf(a.z - w.z) > reach) continue;
+                P e{b.x - a.x, b.z - a.z}, q{w.x - a.x, w.z - a.z};
+                float u = simd_dot(q, e) / std::max(1e-4f, simd_length_squared(e)), s = simd_dot(q - e * u, leftOf(e)) > 0 ? 1.f : -1.f;
+                if (u < 0 || u > 1 || simd_length(q - e * u) > (s > 0 ? d.left[k] : d.right[k])) continue;
+                if (fabsf(a.y + (b.y - a.y) * u - w.y) < .6f) return true;
+            }
+        }
+        return false;
+    }
     // Decks go down first, so that the floor knows about them. Low stretches stand on walls, high ones on columns.
     void decks(Mesh &out) const {
         const V stone{.74f, .73f, .70f};
@@ -35,13 +52,40 @@ struct Furniture {
                 V a = d.line[i ? i - 1 : 0], b = d.line[std::min(n - 1, i + 1)];
                 right[i] = -leftOf(simd_normalize(P{b.x - a.x, b.z - a.z} + P{1e-5f, 0}));
             }
+            // Both edges. On the inside of a tight bend an edge waits for the deck to come round, so that the surface
+            // does not fold over itself.
+            std::vector<V> rim[2];
+            for (int side : {0, 1})
+                for (size_t k = 0; k < n; ++k) {
+                    V p = d.line[k];
+                    float s = side ? d.right[k] : -d.left[k];
+                    V e{p.x + right[k].x * s, p.y + (side ? d.rightUp[k] : d.leftUp[k]), p.z + right[k].y * s};
+                    if (k && !stairs) {
+                        V b = rim[side].back(), q = d.line[k - 1];
+                        if (simd_dot(P{e.x - b.x, e.z - b.z}, P{p.x - q.x, p.z - q.z}) <= 0) e = b;
+                    }
+                    rim[side].push_back(e);
+                }
             auto at = [&](size_t k, float s, float up) {
-                V p = d.line[k];
-                float edge = s > 0 ? d.rightUp[k] * s / d.right[k] : -d.leftUp[k] * s / d.left[k];
-                return V{p.x + right[k].x * s, p.y + up + edge, p.z + right[k].y * s};
+                V p = d.line[k], e = rim[s > 0][k];
+                return p + (e - p) * (fabsf(s) / (s > 0 ? d.right[k] : d.left[k])) + V{0, up, 0};
             };
             auto foundation = [&](V p) { return V{p.x, std::min(p.y - .1f, ground.base(p.x, p.z) - .3f), p.z}; };
             auto over = [&](size_t k) { V p = d.line[k]; return p.y + lift - ground.paving(p.x, p.z); };
+            // Where road meets road, a short ramp of asphalt evens out what is left between their levels. It needs
+            // another surface close below its foot.
+            auto seam = [&](V p, V q, P away) {
+                if (simd_distance(p, q) < .05f) return;
+                P square = leftOf(simd_normalize(P{q.x - p.x, q.z - p.z}));
+                if (simd_dot(square, away) < 0) square = -square;
+                V o{square.x * 1.5f, -.30f, square.y * 1.5f};
+                for (V w : {p + o, (p + q) / 2 + o, q + o})
+                    if (!landing(w, &d)) return;
+                V up = simd_normalize(simd_cross(q - p, o));
+                if (up.y < 0) { up = -up; std::swap(p, q); }
+                for (V v : {p, q, q + o, p, q + o, p + o})
+                    out.push_back({v.x, v.y, v.z, float(Earth), up.x, up.y, up.z, 1, v.x, v.z});
+            };
             std::vector<uint8_t> solid(n, 0);
             for (size_t i = 0; i + 1 < n; ++i) solid[i] = std::max(over(i), over(i + 1)) < solidBelow;
             float since = 0;
@@ -84,6 +128,7 @@ struct Furniture {
                     V p = at(k, d.right[k], lift), q = at(k, -d.left[k], lift);
                     V u = wall ? foundation(p) : at(k, d.right[k], -thick), v = wall ? foundation(q) : at(k, -d.left[k], -thick);
                     if (forward) m.quad(u, v, q, p); else m.quad(v, u, p, q);
+                    if (road) seam(p, q, forward ? leftOf(right[k]) : -leftOf(right[k]));
                     if (wall && over(k) > .7f) things.walls.push_back({{p.x, p.z}, {q.x, q.z}, u.y - .5f, p.y - .4f});
                 };
                 if (i == 0) face(0, false, solid[0]);
@@ -91,11 +136,13 @@ struct Furniture {
                 if (i + 2 == n) face(i + 1, true, solid[i]);
                 else if (solid[i] && !solid[i + 1]) face(i + 1, true, true);
                 for (float s : {1.f, -1.f}) {
+                    if (simd_distance(rim[s > 0][i], rim[s > 0][i + 1]) < .05f) continue; // the inside of a bend
                     float w0 = s > 0 ? r0 : l0, w1 = s > 0 ? r1 : l1;
                     V o0 = at(i, s * w0, lift), o1 = at(i + 1, s * w1, lift), i0 = at(i, s * (w0 - .28f), lift), i1 = at(i + 1, s * (w1 - .28f), lift), up{0, rail, 0};
                     bool open = (d.open[i] & (s > 0 ? 2 : 1)) || (foot && clearance < .55f);
                     float low = solid[i] ? foundation(o0).y - .5f : o0.y - .3f;
                     if (!open || (solid[i] && clearance > .5f)) things.walls.push_back({{o0.x, o0.z}, {o1.x, o1.z}, low, open ? std::min(o0.y, o1.y) - .4f : std::max(o0.y, o1.y) + rail});
+                    if (open && road) seam(o0, o1, right[i] * s);
                     if (open) continue;
                     if (!foot) {
                         m.paint({.80f, .79f, .76f}, Matte, Precast);

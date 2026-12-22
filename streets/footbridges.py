@@ -24,6 +24,7 @@ from osm import WALK, X0, X1, Z0, Z1  # noqa: E402
 
 FLUSH = .06            # a path this close to the ground is on it
 NEAR, EASE = .3, 12.   # a street this close bends down to the ground, over this many metres
+SINK = .08             # and ends this far under it, so that it comes up without an edge
 EDGE, CLOSE = .55, 4.  # metres of deck beyond the carriageway, and the widest gap that a split may leave
 WIDEST = 6.            # the widest gap between decks side by side that is closed
 STEP = 2.5             # metres between the points of a footbridge
@@ -74,7 +75,7 @@ def raised(lines, ground):
         arms[l["ids"][0]].append((k, 0))
         arms[l["ids"][-1]].append((k, len(u) - 1))
         for i in (0, len(u) - 1):
-            if l["ids"][0 if i == 0 else -1] in ends and gap[i] > .08:
+            if l["ids"][0 if i == 0 else -1] in ends and gap[i] > .03:
                 view[k]["high"][i] = True
                 todo.append((k, i))
         todo += [(k, int(i)) for i in np.flatnonzero(gap > APART)]
@@ -126,7 +127,7 @@ def raised(lines, ground):
             for is_free, d in ((free[0], p - p[0]), (free[1], p[-1] - p)):
                 if is_free:
                     down = np.maximum(down, 1 - smoothstep(np.clip(d / min(EASE, max(2., p[-1] - p[0])), 0, 1)))
-            y = y + (floor - y) * down
+            y = y + (floor - y) * down - SINK * down ** 2
             out.append(dict(kind=l["kind"], ids=[], q=np.c_[x[1], z[1]], y=y[1].copy(), tilt=np.c_[y[2] - y[1], y[0] - y[1]], w=l["w"], bridge=True,
                             tunnel=False, rank=l["rank"], cls=l["cls"], approach=True))
             l.setdefault("raised", []).append((float(p[0]), float(p[-1])))

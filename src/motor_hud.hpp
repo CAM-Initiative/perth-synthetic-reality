@@ -166,7 +166,7 @@ static const Place places[] = {{-1218, -1528, @"West Perth"}, {335, -1516, @"Nor
                                {-1775, 473, @"DNA Tower"}};
 // Beyond the older map.
 static const Place farPlaces[] = {{-2760, -1330, @"Subiaco"}, {-2960, 1330, @"Crawley"}, {520, 2560, @"Como"},
-                                  {2720, 1480, @"Victoria Park"}, {2790, -1250, @"Burswood"}};
+                                  {2720, 1480, @"Victoria Park"}};
 template <class F> void eachPlace(bool live, F f) {
     for (const auto &p : places)
         f(p);
