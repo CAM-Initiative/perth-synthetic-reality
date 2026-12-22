@@ -1,11 +1,13 @@
-"""Heights for every street, railway and footbridge, then a terrain that meets them.
+"""Heights for every street and railway, then a terrain that meets them.
 
 The 30 m surface model has no bridges or cuttings. This step keeps streets near the terrain,
 gives each mapped bridge room above whatever passes beneath it, spreads the difference along the
-approaches, and finally carves the ground to the at-grade carriageways.
+approaches, and finally carves the ground to the carriageways that lie on it.
 Output: build/streets/levels.pkl (heights per edge point) and build/streets/ground.npy (2 m grid).
+Usage: python streets/levels.py build/streets geo/height.npy geo/river.wkb data/geo.bin, then footbridges.py
 """
 
+import json
 import pickle
 import sys
 from collections import defaultdict
@@ -23,6 +25,9 @@ sys.path.insert(0, str(Path(__file__).parent))
 from osm import X0, X1, Z0, Z1  # noqa: E402
 
 STEP, CELL, PAD = 8.0, 2.0, 240
+ROAD = .175  # a carriageway lies this far above the terrain grid
+RIM = .092   # the road of the hand-made foreshore strip lies this much lower
+APART = 1.5  # metres between streets on different levels; less than that is a slope or a junction on a hill
 GX0, GZ0 = X0 - PAD, Z0 - PAD
 COLS, ROWS = int((X1 - X0 + 2 * PAD) / CELL), int((Z1 - Z0 + 2 * PAD) / CELL)
 
@@ -97,13 +102,39 @@ def smoothstep(t):
     return t * t * (3 - 2 * t)
 
 
-def narrows(z):
-    u = np.clip((z - 189) / 359, 0, 1)
-    return 3.8 + 4.6 * 4 * u * (1 - u)
+def foreshore():
+    rows = json.loads((Path(__file__).parent / "corridor.json").read_text())
+    return shapely.union_all([shapely.Polygon(r[0], r[1:]) for r in rows])
+
+
+def nearby(strip, x, z):
+    """1 inside the foreshore strip and at its rim, falling to 0 over ten metres."""
+    d = np.full(x.shape, 99.)
+    close = shapely.dwithin(strip, shapely.points(x, z), 14)
+    d[close] = shapely.distance(strip, shapely.points(x[close], z[close]))
+    return 1 - smoothstep(np.clip((d - 1.5) / 10, 0, 1))
+
+
+class Baked:
+    """Tops of the bridge decks that keep their models from the original scene: Narrows, Causeway and Windan."""
+
+    def __init__(self, path):
+        t = np.memmap(path, "f4", "r").reshape(-1, 3, 16)
+        self.face = np.array(t[t[:, 0, 3] == 8][:, :, :3])
+        self.tree = cKDTree(self.face.mean(1)[:, [0, 2]])
+
+    def __call__(self, p):
+        """Height of the road base under each point, and whether a deck is there."""
+        p = np.asarray(p)
+        d, i = self.tree.query(p)
+        a = self.face[i]
+        n = np.cross(a[:, 1] - a[:, 0], a[:, 2] - a[:, 0])
+        n[np.abs(n[:, 1]) < 1e-6, 1] = 1
+        return a[:, 0, 1] - ((p[:, 0] - a[:, 0, 0]) * n[:, 0] + (p[:, 1] - a[:, 0, 2]) * n[:, 2]) / n[:, 1] - ROAD, d < 9
 
 
 @nb.njit(cache=True)
-def relax(y, dem, wd, start, neighbour, up, low, gap, ease, fixed, rounds):
+def relax(y, dem, wd, start, neighbour, up, low, gap, ease, fixed, tied, share, rounds):
     n = len(y)
     for r in range(rounds):
         for i in range(n):
@@ -122,7 +153,85 @@ def relax(y, dem, wd, start, neighbour, up, low, gap, ease, fixed, rounds):
             if short > 0:
                 y[up[c]] += short * ease[c]
                 y[low[c]] -= short * (1 - ease[c])
+        for c in range(len(tied)):  # side by side on one carriageway
+            i, a, b = tied[c]
+            u = share[c]
+            d = .5 * (y[i] - (1 - u) * y[a] - u * y[b])
+            if not fixed[i]:
+                y[i] -= d
+            if not fixed[a]:
+                y[a] += d * (1 - u)
+            if not fixed[b]:
+                y[b] += d * u
     return y
+
+
+def siblings(lines, xy):
+    """Where one street splits off another, the two stay level for as long as their carriageways overlap.
+
+    Returns the points of one, each with the two points of the other that it lies between, and the share of the second.
+    """
+    arms = defaultdict(list)
+    for k, l in enumerate(lines):
+        if l["kind"] == "road" and not l["tunnel"]:
+            arms[l["ids"][0]].append((k, False))
+            arms[l["ids"][-1]].append((k, True))
+
+    def outward(k, back):
+        q = lines[k]["nodes"][::-1] if back else lines[k]["nodes"]
+        return q
+
+    def ahead(nodes, far=14.):
+        p = xy[nodes]
+        s = np.r_[0, np.cumsum(np.hypot(*np.diff(p, axis=0).T))]
+        d = p[max(1, int(np.searchsorted(s, min(far, s[-1]))))] - p[0]
+        return d / max(np.hypot(*d), 1e-6)
+
+    def chain(k, back, most=240.):
+        """Follow a street straight on through the joints after this one."""
+        nodes, wide = list(outward(k, back)), [lines[k]["w"]] * len(lines[k]["nodes"])
+        gone, seen = length(lines[k]), {k}
+        while gone < most:
+            end = lines[k]["ids"][0 if back else -1]
+            t = -ahead(nodes[::-1])
+            best = None
+            for n, b in arms[end]:
+                if n not in seen and (c := float(ahead(outward(n, b)) @ t)) > .93 and (best is None or c > best[0]):
+                    best = (c, n, b)
+            if best is None:
+                break
+            _, k, back = best
+            seen.add(k)
+            more = outward(k, back)[1:]
+            nodes += list(more)
+            wide += [lines[k]["w"]] * len(more)
+            gone += length(lines[k])
+        return nodes, wide
+
+    tied, share, done = [], [], set()
+    for node, at in arms.items():
+        if len(at) < 3:
+            continue
+        for m, (a, ba) in enumerate(at):
+            for b, bb in at[m + 1:]:
+                if a == b or ahead(outward(a, ba)) @ ahead(outward(b, bb)) < .8:
+                    continue
+                na, wa = chain(a, ba)
+                nb_, wb = chain(b, bb)
+                line = LineString(xy[nb_])
+                s = np.r_[0, np.cumsum(np.hypot(*np.diff(xy[nb_], axis=0).T))]
+                for i, w in zip(na[1:], wa[1:]):
+                    p = shapely.Point(xy[i])
+                    j = min(max(1, int(np.searchsorted(s, line.project(p)))), len(s) - 1)
+                    if line.distance(p) > (w + wb[j]) / 2 - .3 or i in nb_:
+                        break
+                    if (i, nb_[j]) in done:
+                        continue
+                    done.add((i, nb_[j]))
+                    tied.append((i, nb_[j - 1], nb_[j]))
+                    share.append(float(np.clip((line.project(p) - s[j - 1]) / max(s[j] - s[j - 1], .01), 0, 1)))
+    print(len(tied), "points level with the street they leave")
+    return np.array(tied, np.int64).reshape(-1, 3), np.array(share)
 
 
 def polyline(p, step=STEP):
@@ -136,8 +245,8 @@ def polyline(p, step=STEP):
     return np.array(out), src
 
 
-def solve(net, osm, terrain, river):
-    lines = []  # roads, then railways, then footbridges
+def solve(net, osm, terrain, river, baked, strip):
+    lines = []  # roads, then railways
     for e in net["edges"]:
         lines.append(dict(kind="road", ids=e["ids"], p=e["p"], bridge=e["bridge"], tunnel=e["tunnel"], rank=e["rank"], w=e["w"], cls=e["cls"]))
     for wid, nodes, t in osm["rails"]:
@@ -145,10 +254,6 @@ def solve(net, osm, terrain, river):
             continue
         lines.append(dict(kind="rail", ids=[n for n, _, _ in nodes], p=np.array([(x, z) for _, x, z in nodes]),
                           bridge=t.get("bridge", "no") != "no", tunnel=t.get("tunnel", "no") != "no", rank=6, w=4.4, cls="rail"))
-    for wid, nodes, t in osm["ways"]:
-        if t["highway"] in ("footway", "cycleway", "path", "pedestrian", "steps") and t.get("bridge", "no") != "no":
-            lines.append(dict(kind="walk", ids=[n for n, _, _ in nodes], p=np.array([(x, z) for _, x, z in nodes]),
-                              bridge=True, tunnel=False, rank=1, w=3.0, cls=t["highway"], way=wid))
     index, xy, near = {}, [], defaultdict(set)
     flags = []
     segs, owner = [], []
@@ -206,11 +311,11 @@ def solve(net, osm, terrain, river):
         def score(l, k):
             s = 2 * l["bridge"] - 2 * l["tunnel"]
             if l["bridge"]:
-                s += {"walk": .9, "rail": -.2}.get(l["kind"], 0) + min(length[k], 400) / 1000 - .25 * (l["cls"] == "motorway")
+                s += -.2 * (l["kind"] == "rail") + min(length[k], 400) / 1000 - .25 * (l["cls"] == "motorway")
             return s
         sa, sb = score(la, ka), score(lb, kb)
         if not (la["bridge"] or lb["bridge"] or la["tunnel"] or lb["tunnel"]):
-            if "walk" in (la["kind"], lb["kind"]) or la["rank"] == 0 or lb["rank"] == 0:
+            if la["rank"] == 0 or lb["rank"] == 0:
                 continue
         if abs(sa - sb) < 1e-6:
             continue
@@ -227,8 +332,13 @@ def solve(net, osm, terrain, river):
                 low.append(j)
                 gap.append(g)
                 ease.append(e)
-    # Let the approaches of a crossing depart from the terrain.
-    seeds = set(up) | set(low)
+    fixed = np.zeros(len(y), bool)
+    top, on = baked(xy)
+    for i in np.flatnonzero(on & (flags[:, 0] > 0)):
+        y[i], fixed[i] = top[i], True
+    fixed |= shapely.dwithin(strip, shapely.points(xy), 3) & (flags[:, 0] + flags[:, 1] == 0)
+    # Let the approaches of a crossing, and of a bridge that is already there, depart from the terrain.
+    seeds = set(up) | set(low) | set(np.flatnonzero(fixed).tolist())
     dist = {i: 0.0 for i in seeds}
     todo = list(seeds)
     while todo:
@@ -243,20 +353,16 @@ def solve(net, osm, terrain, river):
     for i, d in dist.items():
         if wd[i] > 0:
             wd[i] = .0025 + .05 * (d / 170) ** 2
-    fixed = np.zeros(len(y), bool)
     wet = shapely.contains(river, shapely.points(xy))
-    for i in np.flatnonzero(wet & ~under):
-        x, z = xy[i]
-        if -880 < x < -640 and 170 < z < 570:
-            y[i], fixed[i] = narrows(z), True
-        else:
-            dem[i], wd[i] = 4.6, .01
+    for i in np.flatnonzero(wet & ~under & ~fixed):
+        dem[i], wd[i] = 4.6, .01
     start = np.zeros(len(y) + 1, np.int64)
     flat = []
     for i in range(len(y)):
         flat += sorted(near[i])
         start[i + 1] = len(flat)
-    args = (dem, wd, start, np.array(flat, np.int64), np.array(up, np.int64), np.array(low, np.int64), np.array(gap), np.array(ease), fixed)
+    tied, share = siblings(lines, xy)
+    args = (dem, wd, start, np.array(flat, np.int64), np.array(up, np.int64), np.array(low, np.int64), np.array(gap), np.array(ease), fixed, tied, share)
     y = relax(y, *args, 2500)
     y[~under] = np.maximum(y[~under], 1.2)
     print(len(y), "height points", len(up) // 4, "crossings; bridge span heights", np.percentile((y - terrain(*xy.T))[aloft], [5, 50, 95]).round(1))
@@ -265,34 +371,75 @@ def solve(net, osm, terrain, river):
     return lines
 
 
+def across(l, u, half, step=1.4):
+    """Points on a line at distances u, and at offsets across it: arrays of x, z, height and offset."""
+    q, y = np.asarray(l["q"]), np.asarray(l["y"])
+    s = np.r_[0, np.cumsum(np.hypot(*np.diff(q, axis=0).T))]
+    px, pz, py = np.interp(u, s, q[:, 0]), np.interp(u, s, q[:, 1]), np.interp(u, s, y)
+    t = np.gradient(np.c_[px, pz], axis=0) if len(u) > 1 else np.array([q[-1] - q[0]])
+    t /= np.maximum(np.linalg.norm(t, axis=1), 1e-6)[:, None]
+    off = np.arange(-half, half + .1, step)[:, None]
+    return px + t[:, 1] * off, pz - t[:, 0] * off, np.broadcast_to(py, (len(off), len(u))), np.broadcast_to(off, (len(off), len(u)))
+
+
+def cells(x, z):
+    i, j = ((x - GX0) / CELL).astype(int), ((z - GZ0) / CELL).astype(int)
+    ok = (i >= 0) & (j >= 0) & (i < COLS) & (j < ROWS)
+    return j, i, ok
+
+
+def length(l):
+    return np.hypot(*np.diff(np.asarray(l["q"]), axis=0).T).sum()
+
+
 def carve(lines, terrain, river):
-    """Meet the at-grade carriageways and railways, and ease back to the natural surface."""
+    """Meet the carriageways and railways on the ground, and ease back to the natural surface.
+
+    Where streets of different levels come close, the ground belongs to the lowest. The others are drawn as raised
+    pieces by footbridges.py, like the ends of bridges.
+    """
     xs = GX0 + (np.arange(COLS) + .5) * CELL
     zs = GZ0 + (np.arange(ROWS) + .5) * CELL
     base = terrain(*np.meshgrid(xs, zs)).astype("f4")
+    laid = [l for l in lines if not l["bridge"] and not l["tunnel"] and length(l) > .1]
+    low = np.full(base.shape, np.inf, "f4")
+    for l in laid:
+        x, z, y, _ = across(l, np.arange(0, length(l) + .7, 1.4), l["w"] / 2 + 4.5)
+        j, i, ok = cells(x, z)
+        np.minimum.at(low, (j[ok], i[ok]), y[ok].astype("f4"))
     total, weight = np.zeros_like(base), np.zeros_like(base)
-    for l in lines:
-        if l["kind"] == "walk" or l["bridge"] or l["tunnel"]:
-            continue
-        q, y = l["q"], l["y"]
-        seg = np.hypot(*np.diff(q, axis=0).T)
-        s = np.r_[0, np.cumsum(seg)]
-        if s[-1] < .1:
-            continue
-        u = np.arange(0, s[-1] + 1, 1.4)
-        px, pz, py = np.interp(u, s, q[:, 0]), np.interp(u, s, q[:, 1]), np.interp(u, s, y)
-        t = np.gradient(np.c_[px, pz], axis=0) if len(u) > 1 else np.array([[1., 0]])
-        t /= np.maximum(np.linalg.norm(t, axis=1), 1e-6)[:, None]
+    for l in laid:
         reach = l["w"] / 2 + 2.6
-        for off in np.arange(-reach, reach + .1, 1.4):
-            i = ((px + t[:, 1] * off - GX0) / CELL).astype(int)
-            j = ((pz - t[:, 0] * off - GZ0) / CELL).astype(int)
-            ok = (i >= 0) & (j >= 0) & (i < COLS) & (j < ROWS)
-            w = (1.5 if l["rank"] >= 3 else 1) * np.exp(-(off / reach) ** 2 * 2)
-            np.add.at(total, (j[ok], i[ok]), py[ok] * w)
-            np.add.at(weight, (j[ok], i[ok]), w)
+        x, z, y, off = across(l, np.arange(0, length(l) + 1, 1.4), reach)
+        j, i, ok = cells(x, z)
+        j, i, y, off = j[ok], i[ok], y[ok], off[ok]
+        w = (1.5 if l["rank"] >= 3 else 1) * np.exp(-(off / reach) ** 2 * 2) * (1 - smoothstep(np.clip((y - low[j, i] - APART) / 1.1, 0, 1)))
+        np.add.at(total, (j, i), y * w)
+        np.add.at(weight, (j, i), w)
+    weight[weight < 1e-3] = 0
+    # Carry each approach a little way under its deck, so that the ground does not fall away before the bridge begins.
+    ends = {n for l in laid for n in l["ids"]}
+    more, share = np.zeros_like(base), np.zeros_like(base)
+    for l in lines:
+        if not l["bridge"]:
+            continue
+        L = length(l)
+        for first in (True, False):
+            if l["ids"][0 if first else -1] not in ends:
+                continue
+            u = np.arange(.7, min(8, L * .4), 1.)
+            if not len(u):
+                continue
+            x, z, y, _ = across(l, u if first else L - u, l["w"] / 2 + 2)
+            j, i, ok = cells(x, z)
+            j, i, y = j[ok], i[ok], y[ok]
+            free = (weight[j, i] == 0) & ~(low[j, i] < y - APART)
+            np.add.at(more, (j[free], i[free]), y[free])
+            np.add.at(share, (j[free], i[free]), 1)
     on = weight > 0
     road = np.where(on, total / np.maximum(weight, 1e-6), 0)
+    under = share > 0
+    road[under], on = (more / np.maximum(share, 1e-6))[under], on | under
     dist, near = nd.distance_transform_edt(~on, return_indices=True)
     dist *= CELL
     hr = road[near[0], near[1]]
@@ -301,7 +448,13 @@ def carve(lines, terrain, river):
     out = base + delta * fall
     smooth = nd.gaussian_filter(np.where(on, road, out), 1.0)
     out = np.where(dist < 14, smooth, out)
-    return out.astype("f4")
+    # Smoothing must not bury a street that runs below another.
+    cap = np.full(base.shape, np.inf, "f4")
+    for l in laid:
+        x, z, y, _ = across(l, np.arange(0, length(l) + .7, 1.4), l["w"] / 2 + 2.4)
+        j, i, ok = cells(x, z)
+        np.minimum.at(cap, (j[ok], i[ok]), y[ok].astype("f4"))
+    return np.where(out > cap + APART, cap + .1, out).astype("f4")
 
 
 if __name__ == "__main__":
@@ -312,7 +465,12 @@ if __name__ == "__main__":
     river = shapely.from_wkb(Path(sys.argv[3]).read_bytes())
     shapely.prepare(river)
     sharpen(terrain, osm, net)
-    lines = solve(net, osm, terrain, river)
+    strip = foreshore()
+    shapely.prepare(strip)
+    a, b, c, d = (np.array(strip.bounds) + 7800 + np.array([-20, -20, 20, 20])).astype(int) // 4
+    x, z = np.meshgrid(np.arange(a, c) * 4. - 7800, np.arange(b, d) * 4. - 7800)
+    terrain.h[b:d, a:c] -= RIM * nearby(strip, x, z)
+    lines = solve(net, osm, terrain, river, Baked(sys.argv[4]), strip)
     ground = carve(lines, terrain, river)
     np.save(build / "ground.npy", ground)
     (build / "levels.pkl").write_bytes(pickle.dumps(lines, protocol=5))

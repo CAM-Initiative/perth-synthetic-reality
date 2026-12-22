@@ -11,9 +11,10 @@ from pathlib import Path
 
 import numpy as np
 import shapely
-from scipy.spatial import cKDTree
 
 sys.path.insert(0, str(Path(__file__).parent))
+from footbridges import Ground  # noqa: E402
+from levels import Baked  # noqa: E402
 from pack import text, write  # noqa: E402
 
 # Street: (x, z, vehicles a day both ways or along a one-way street).
@@ -42,19 +43,92 @@ TYPICAL = {"motorway": 60000, "motorway_link": 14000, "trunk": 36000, "trunk_lin
 KINDS = {"S": 0, "L": 1, "R": 2, "U": 3}
 
 
-def old_decks(path):
-    """Top of the bridge decks in the baked scene, which keeps its Narrows, Causeway and Windan bridges."""
-    t = np.memmap(path, "f4", "r").reshape(-1, 3, 16)
-    deck = np.array(t[t[:, 0, 3] == 8][:, :, :3])
-    return cKDTree(deck.mean(1)[:, [0, 2]]), deck
+def halves(l):
+    """Half widths of a deck, left and right at each point."""
+    return l["half"] if "half" in l else np.full((len(l["q"]), 2), l["w"] / 2 + {"rail": .55}.get(l["kind"], .2))
+
+
+def edge(l):
+    """Both edges of a deck, left then right: points, and how high they stand on the terrain."""
+    q, half = np.asarray(l["q"]), halves(l)
+    t = np.gradient(q, axis=0)
+    t /= np.maximum(np.hypot(*t.T), 1e-6)[:, None]
+    left = np.c_[t[:, 1], -t[:, 0]]
+    p = [q + left * half[:, :1], q - left * half[:, 1:]]
+    return p, [np.asarray(l["y"]) + l.get("tilt", np.zeros((len(q), 2)))[:, k] for k in (0, 1)]
+
+
+def barriers(rows, sides, levels):
+    """Walls across the mouth of the gap between two carriageways, from the end of one parapet to the next."""
+    streets = [shapely.LineString(l["q"]).buffer(l["w"] / 2 - .2, cap_style="flat") for l in levels if l["kind"] == "road" and not l["tunnel"]]
+    tree = shapely.STRtree(streets)
+    tips, at = [], 0
+    for (_, l), n in zip(rows, (len(l["q"]) for _, l in rows)):
+        if l["kind"] == "road":
+            p, h = edge(l)
+            for k in (0, 1):
+                shut = (sides[at:at + n - 1] >> k & 1) == 0
+                for i in np.flatnonzero(np.diff(np.r_[False, shut, False].astype(int))):
+                    tips.append((*p[k][i], h[k][i]))
+        at += n
+    tips = np.array(tips)
+    gap = np.hypot(*(tips[:, None, :2] - tips[None, :, :2]).transpose(2, 0, 1)) + np.eye(len(tips)) * 99
+    alone = gap.min(1) > .9  # the parapet does not carry on along the next piece
+    out, used = [], set()
+    for i, j in sorted(((i, j) for i in range(len(tips)) for j in range(i) if 1 < gap[i, j] < 9 and alone[i] and alone[j]), key=lambda q: gap[q]):
+        line = shapely.LineString([tips[i, :2], tips[j, :2]])
+        if i in used or j in used or abs(tips[i, 2] - tips[j, 2]) > 1.2 or any(streets[k].intersection(line).length > .5 for k in tree.query(line)):
+            continue
+        used |= {i, j}
+        out.append(dict(kind="barrier", q=tips[[i, j], :2], y=tips[[i, j], 2], w=.28))
+    return out
+
+
+def open_sides(rows, levels, ground):
+    """Where a bridge needs no parapet, because it is on the ground, or another deck or street carries on at its edge.
+    One value a point: 1 for the left side as far as the next point, 2 for the right."""
+    lines = [shapely.LineString(l["q"]) for l in levels]
+    tree = shapely.STRtree(lines)
+    out = []
+    for me, l in rows:
+        q, y, half = np.asarray(l["q"]), np.asarray(l["y"]), halves(l)
+        t = np.diff(q, axis=0)
+        t /= np.maximum(np.hypot(*t.T), 1e-6)[:, None]
+        left = np.c_[t[:, 1], -t[:, 0]]
+        flags = np.zeros(len(q), "u1")
+        foot = l["kind"] in ("walk", "stairs")
+        rim, level = edge(l)
+        for k, side in ((0, 1), (1, -1)):
+            if not foot:
+                high = level[k] - ground(*rim[k].T)
+                flags[:-1] |= (np.maximum(high[1:], high[:-1]) < .4).astype("u1") << k
+            if "met" in l:
+                flags[:-1] |= (l["met"][1:, k] & l["met"][:-1, k]).astype("u1") << k
+            for f in (.25, .75):
+                h = half[:-1, k] + (half[1:, k] - half[:-1, k]) * f
+                p = q[:-1] + (q[1:] - q[:-1]) * f + left * side * (h + .1)[:, None]
+                level = y[:-1] + (y[1:] - y[:-1]) * f
+                for i, n in zip(*tree.query(shapely.points(p), predicate="dwithin", distance=14)):
+                    m = levels[n]
+                    # A street keeps its parapet beside a footpath, but a footpath needs no rail inside a street.
+                    if n == me or m["tunnel"] or m["kind"] in ("walk", "stairs") and not foot or (m["kind"] == "rail") != (l["kind"] == "rail"):
+                        continue
+                    at, d = lines[n].project(shapely.Point(p[i])), lines[n].distance(shapely.Point(p[i]))
+                    if d > halves(m).max() or not 0 < at < lines[n].length:
+                        continue
+                    s = np.r_[0, np.cumsum(np.hypot(*np.diff(np.asarray(m["q"]), axis=0).T))]
+                    if d < np.interp(at, s, halves(m).min(1)) and abs(np.interp(at, s, m["y"]) - level[i]) < 1.3:
+                        flags[i] |= 1 << k
+        out.append(flags)
+    return np.concatenate(out)
 
 
 if __name__ == "__main__":
     build, out = Path(sys.argv[1]), Path(sys.argv[2])
     net, levels = (pickle.loads((build / f"{n}.pkl").read_bytes()) for n in ("network", "levels"))
-    tree, deck = old_decks(sys.argv[3])
+    baked = Baked(sys.argv[3])
     ids = {l["id"]: i for i, l in enumerate(net["links"])}
-    link, dims, pts, off, names = [], [], [], [], {}
+    link, dims, pts, off, names, aloft = [], [], [], [], {}, []
     for l in net["links"]:
         p = np.asarray(shapely.LineString(l["p"]).segmentize(8.0).coords)
         line = levels[l["edge"]]
@@ -62,15 +136,11 @@ if __name__ == "__main__":
         s = np.r_[0, np.cumsum(np.hypot(*np.diff(np.asarray(line["q"]), axis=0).T))]
         y = np.interp(shapely.line_locate_point(track, shapely.points(p)), s, line["y"])
         raised = l["bridge"]
-        if raised:
-            d, i = tree.query(p)
-            on = d < 9
-            if on.any():  # follow the deck that is drawn
-                a = deck[i]
-                n = np.cross(a[:, 1] - a[:, 0], a[:, 2] - a[:, 0])
-                n[np.abs(n[:, 1]) < 1e-6, 1] = 1
-                top = a[:, 0, 1] - ((p[:, 0] - a[:, 0, 0]) * n[:, 0] + (p[:, 1] - a[:, 0, 2]) * n[:, 2]) / n[:, 1] - .175
-                y = np.where(on, top, y)
+        if raised:  # follow the deck that is drawn
+            top, on = baked(p)
+            y = np.where(on, top, y)
+        where = shapely.line_locate_point(track, shapely.points(p))
+        aloft += [any(a - .1 <= v <= b + .1 for a, b in line.get("raised", ())) for v in where]
         name = l["name"] or ""
         spots = COUNTS.get(name)
         mid = p[len(p) // 2]
@@ -100,21 +170,28 @@ if __name__ == "__main__":
             where.append((c["x"], c["z"], s))
     mids = [(i, ids.get(k, -1)) for i, (_, on) in enumerate(net["midblock"]) for k, s in on]
     mids_s = [(s,) for _, on in net["midblock"] for k, s in on]
-    # Decks and embankments that need their own mesh: polylines with widths, except the baked bridges.
-    rows, line = [], []
-    for l in levels:
+    # Decks, ramps and stairs that need their own mesh: polylines with half widths, except the baked bridges.
+    rows, line, drawn = [], [], []
+    for k, l in enumerate(levels):
         if not l["bridge"]:
             continue
         q, y = np.asarray(l["q"]), np.asarray(l["y"])
-        d, _ = tree.query(q)
-        if (d < 9).mean() > .4:
+        if baked(q)[1].mean() > .4:
             continue
-        rows.append((len(line), len(q), {"road": 0, "rail": 1}.get(l["kind"], 2)))
-        line += [(x, h, z, l["w"]) for (x, z), h in zip(q, y)]
+        rows.append((len(line), len(q), {"road": 0, "rail": 1, "walk": 2, "stairs": 3}[l["kind"]]))
+        line += [(x, h, z, *w, *t) for (x, z), h, w, t in zip(q, y, halves(l), l.get("tilt", np.zeros((len(q), 2))))]
+        drawn.append((k, l))
+    sides = open_sides(drawn, levels, Ground(build))
+    for l in barriers(drawn, sides, levels):
+        rows.append((len(line), 2, 4))
+        line += [(x, h, z, .14, .14, 0, 0) for (x, z), h in zip(l["q"], l["y"])]
+        sides = np.r_[sides, 0, 0].astype("u1")
+    print(sum(r[2] == 4 for r in rows), "barriers between carriageways")
     blob, at = text(list(names))
     size = write(out / "network.gz", dict(
         link=np.array(link, "i4"), dims=np.array(dims, "f4"), point=np.array(pts, "f4"), offset=np.array(off, "f4"),
         turn=np.array(turns, "i4"), ends=np.array(ends, "f4"), joint=np.array(joints, "i4"),
         place=np.array([(j["x"], j["z"]) for j in net["junctions"]], "f4"), cross=np.array(cross, "i4"), crossat=np.array(where, "f4"),
-        mid=np.array(mids, "i4"), midat=np.array(mids_s, "f4"), deck=np.array(rows, "i4"), deckline=np.array(line, "f4"), name=blob, nameat=at))
+        mid=np.array(mids, "i4"), midat=np.array(mids_s, "f4"), deck=np.array(rows, "i4"), deckline=np.array(line, "f4"), deckside=sides,
+        aloft=np.array(aloft, "u1"), name=blob, nameat=at))
     print(len(link), "links", len(turns), "movements", len(joints), "junctions", kinds, len(rows), "decks", len(cross), "crossings", size)

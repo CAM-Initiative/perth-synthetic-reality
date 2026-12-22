@@ -504,11 +504,16 @@ class Traffic {
         P fp{front.at.x, front.at.z}, bp{back.at.x, back.at.z}, d = simd_normalize(fp - bp + P{1e-5f, 0});
         bool close = simd_distance_squared(fp, viewer) < 170 * 170;
         float yf = front.at.y, yb = back.at.y, tilt = 0;
+        // The drawn road, unless a turn cuts across a gap between two bridges.
+        auto road = [&](P at, float guide) {
+            auto h = floor.under(at.x, at.y, guide + .3f);
+            return h.found && h.y > guide - .8f ? h.y : guide;
+        };
         if (close) {
-            yf = floor.height(fp.x, fp.y, yf + .3f);
-            yb = floor.height(bp.x, bp.y, yb + .3f);
+            yf = road(fp, yf);
+            yb = road(bp, yb);
             P n = leftOf(d) * (m.width * .4f);
-            tilt = (floor.height(fp.x + n.x, fp.y + n.y, yf + .3f) - floor.height(fp.x - n.x, fp.y - n.y, yf + .3f)) / (m.width * .8f);
+            tilt = (road(fp + n, yf) - road(fp - n, yf)) / (m.width * .8f);
         }
         float base = f + b, yaw = yawOf(d), pitch = atanf((yf - yb) / base) + std::clamp(-a.a * .0045f, -.02f, .03f);
         P c = bp + d * b;
@@ -534,7 +539,7 @@ class Traffic {
             float joint = m.length / 2 + .15f, axle = joint + r.length / 2 + r.hubs.back().at.z;
             auto tail = ahead(a, -axle);
             P j = c - d * joint, e{tail.at.x, tail.at.z}, k = simd_normalize(j - e + P{1e-5f, 0});
-            float yt = close ? floor.height(e.x, e.y, tail.at.y + .3f) : tail.at.y, yj = ground.y - joint * (yf - yb) / base;
+            float yt = close ? road(e, tail.at.y) : tail.at.y, yj = ground.y - joint * (yf - yb) / base;
             float len = simd_distance(j, e);
             P mid = j - k * (r.length / 2);
             a.rear.q = Quat::pose(yawOf(k), atanf((yj - yt) / std::max(1.f, len)));

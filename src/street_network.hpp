@@ -38,7 +38,10 @@ struct Network {
     std::vector<V> points;
     std::vector<float> along, offset;
     std::vector<std::string> names;
-    struct Deck { std::vector<V> line; std::vector<float> width; int kind; };
+    // Bridges and what joins them to the ground. open: 1 no parapet on the left as far as the next point, 2 on the right.
+    enum DeckKind { RoadDeck, RailDeck, FootDeck, Stairs, Barrier };
+    // left and right: half widths, and how far each edge lies above the middle.
+    struct Deck { std::vector<V> line; std::vector<float> left, right, leftUp, rightUp; std::vector<uint8_t> open; int kind; };
     std::vector<Deck> decks;
 
     Network(const Pack &p, const Ground &ground) {
@@ -46,6 +49,7 @@ struct Network {
         auto d = p.get<float>("dims"), q = p.get<float>("point"), o = p.get<float>("offset"), e = p.get<float>("ends");
         auto t = p.get<int32_t>("turn"), j = p.get<int32_t>("joint"), c = p.get<int32_t>("cross"), k = p.get<int32_t>("deck");
         auto at = p.get<float>("place"), ca = p.get<float>("crossat"), dl = p.get<float>("deckline");
+        auto aloft = p.get<uint8_t>("aloft"), open = p.get<uint8_t>("deckside");
         offset.assign(o.data, o.data + o.size());
         points.resize(q.rows);
         along.resize(q.rows);
@@ -60,7 +64,7 @@ struct Network {
             float s = 0;
             for (int n = 0; n < r.count; ++n) {
                 V &a = points[size_t(r.first + n)];
-                if (!(r.flags & (Bridge | Tunnel)) && ground.inside(a.x, a.z, 1)) a.y = ground.road(a.x, a.z);
+                if (!(r.flags & (Bridge | Tunnel)) && !aloft.data[r.first + n] && ground.inside(a.x, a.z, 1)) a.y = ground.road(a.x, a.z);
                 if (n) s += simd_distance(P{a.x, a.z}, P{points[size_t(r.first + n - 1)].x, points[size_t(r.first + n - 1)].z});
                 along[size_t(r.first + n)] = s;
             }
@@ -86,7 +90,11 @@ struct Network {
             for (int n = 0; n < k[i][1]; ++n) {
                 const float *v = dl[size_t(k[i][0] + n)];
                 r.line.push_back(V{v[0], v[1] + Ground::roadLift, v[2]});
-                r.width.push_back(v[3]);
+                r.left.push_back(v[3]);
+                r.right.push_back(v[4]);
+                r.leftUp.push_back(v[5]);
+                r.rightUp.push_back(v[6]);
+                r.open.push_back(open.data[k[i][0] + n]);
             }
             decks.push_back(std::move(r));
         }

@@ -23,6 +23,7 @@ These files hold everything that the Mac app draws and simulates at street level
 - **Signals** stand where OpenStreetMap maps them: 174 junctions and 43 crossings between junctions. The phases and timing are designed for the shape of each junction. They are not Main Roads' own timings.
 - **People** follow mapped footpaths. How many there are is estimated from the street, the hour and the day.
 - **Terrain** comes from a 30 metre surface model, which turns the cliffs of Kings Park into a long slope. `levels.py` carries the level of the park out to the edge that OpenStreetMap maps and drops from there. Heights near that edge are therefore estimates.
+- **Bridges** are mapped without heights. `levels.py` gives each one room for whatever passes beneath it, and `footbridges.py` brings streets, ramps and stairs down to the ground from there. Their slopes are therefore estimates.
 - **Trees** in the City of Perth stand at their surveyed positions with their recorded species. Elsewhere they are placed by land use.
 
 After 15 March 2027 the app repeats the last matching week of the timetable. Run `transit.py` on a newer feed to update it.
@@ -35,7 +36,8 @@ The steps need Python 3.12 with `numpy scipy shapely osmium opencv-python-headle
 mkdir -p build/streets
 python streets/osm.py geo/raw/Perth.osm.pbf build/streets/osm.pkl
 python streets/network.py build/streets/osm.pkl build/streets/network.pkl
-python streets/levels.py build/streets geo/height.npy geo/river.wkb
+python streets/levels.py build/streets geo/height.npy geo/river.wkb data/geo.bin
+python streets/footbridges.py build/streets
 python streets/ground.py build/streets geo && python streets/pack_ground.py build/streets streets
 python streets/pack_network.py build/streets streets data/geo.bin
 python streets/buildings.py build/streets geo && python streets/pack_buildings.py build/streets streets

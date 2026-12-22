@@ -19,7 +19,7 @@ from shapely.geometry import LineString, MultiPolygon, box
 
 sys.path.insert(0, str(Path(__file__).parent))
 from ground import PARK, clean, parts  # noqa: E402
-from levels import CELL, GX0, GZ0  # noqa: E402
+from levels import CELL, GX0, GZ0, RIM, foreshore, nearby  # noqa: E402
 from osm import X0, X1, Z0, Z1  # noqa: E402
 from pack import delta, write  # noqa: E402
 
@@ -29,7 +29,7 @@ KINDS = ["land", "road", "steps", "mall", "paver", "red", "asphalt", "concrete",
 LAID = {"steps", "mall", "paver", "concrete", "road"}
 KERB, SOFT, WALL, BEACH, NONE = 0, 1, 2, 3, 4
 # Paving stands this far above the terrain grid, and less beside the hand-made foreshore strip.
-LIFT, LOW = .30, .19
+LIFT, LOW = .30, .19 + RIM
 
 
 def heights(build):
@@ -41,19 +41,10 @@ def heights(build):
     return np.clip(np.rint(grid * 128), 0, 65535).astype("<u2")
 
 
-def corridor():
-    rows = json.loads((Path(__file__).parent / "corridor.json").read_text())
-    return shapely.union_all([shapely.Polygon(r[0], r[1:]) for r in rows])
-
-
 def lifts(strip):
     cols, rows = int((X1 - X0) / 4) + 1, int((Z1 - Z0) / 4) + 1
     x, z = np.meshgrid(X0 + np.arange(cols) * 4., Z0 + np.arange(rows) * 4.)
-    near = shapely.dwithin(strip, shapely.points(x, z), 14)
-    d = np.full(x.shape, 99.)
-    d[near] = shapely.distance(strip, shapely.points(x[near], z[near]))
-    t = np.clip((d - 1.5) / 10, 0, 1)
-    return np.rint((LOW + (LIFT - LOW) * t * t * (3 - 2 * t)) * 500).astype("u1")
+    return np.rint((LIFT + (LOW - LIFT) * nearby(strip, x, z)) * 500).astype("u1")
 
 
 def rings(q):
@@ -121,7 +112,7 @@ def setup(build):
         x, z = e["p"][len(e["p"]) // 2]
         soft.append(e["cls"].startswith("motorway") or PARK.contains(shapely.Point(x, z)) and e["cls"] == "service")
     STATE.update(G=G, tree=shapely.STRtree(seen), soft=np.array(soft), height=heights(Path(build)))
-    strip = corridor()
+    strip = foreshore()
     for k in ("land", "road"):
         G[k] = clean(shapely.set_precision(G[k].difference(strip), .01), 1, .5)
     G["paths"] = {k: clean(shapely.set_precision(g.difference(strip), .01), .5, .5) for k, g in G["paths"].items()}
@@ -239,7 +230,7 @@ if __name__ == "__main__":
     cover = pickle.loads((build / "ground.pkl").read_bytes())["cover"]
     # Bit 7 marks the hand-made foreshore strip.
     mask = np.zeros_like(cover)
-    for q in parts(corridor()):
+    for q in parts(foreshore()):
         cv2.fillPoly(mask, [np.rint((np.asarray(r.coords) - [X0, Z0]) * 16).astype("i4") for r in (q.exterior, *q.interiors)], 1, shift=4)
     cover |= mask << 7
     # Open lawn that no tree may stand on, as circles along the grass avenues.
@@ -247,7 +238,7 @@ if __name__ == "__main__":
     clearing = [(p.x, p.y, half) for line, half in vistas for p in (line.interpolate(s) for s in np.arange(0, line.length + 6, 6))]
     raw, size = write(out / "ground.gz", dict(
         frame=np.array([X0, Z0, X1, Z1, TILE, 4, grid.shape[1], grid.shape[0]], "f4"),
-        height=delta(grid), lift=lifts(corridor()), cover=cover,
+        height=delta(grid), lift=lifts(foreshore()), cover=cover,
         mesh=np.array(table, "i4"), xz=np.vstack(xz), idx=np.vstack(idx), turn=np.concatenate(turn),
         run=np.array(runs, "i4"), line=np.vstack(line), clearing=np.array(clearing, "f4")))
     count = np.zeros(len(KINDS), int)

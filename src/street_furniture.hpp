@@ -12,39 +12,92 @@ struct Furniture {
     Obstacles &things;
     std::vector<simd_float4> lights;
 
-    // Decks go down first, so that the floor knows about them.
+    // Decks go down first, so that the floor knows about them. Low stretches stand on walls, high ones on columns.
     void decks(Mesh &out) const {
+        const V stone{.74f, .73f, .70f};
         for (auto &d : net.decks) {
             if (d.line.size() < 2) continue;
             Builder m(out);
-            float since = 0;
+            m.frame({0, 0, 0});
+            if (d.kind == Network::Barrier) {
+                V a = d.line[0], b = d.line[1];
+                float L = simd_distance(P{a.x, a.z}, P{b.x, b.z}), low = std::min(a.y, b.y) - 1, high = std::max(a.y, b.y) + .87f;
+                m.paint({.80f, .79f, .76f}, Matte, Precast).along({(a.x + b.x) / 2, 0, (a.z + b.z) / 2}, P{b.x - a.x, b.z - a.z} / std::max(L, .01f));
+                m.box(0, low, 0, L + .3f, high - low, .28f, "b");
+                things.walls.push_back({{a.x, a.z}, {b.x, b.z}, low, high});
+                continue;
+            }
+            const bool road = d.kind == Network::RoadDeck, foot = d.kind >= Network::FootDeck, stairs = d.kind == Network::Stairs;
+            const float thick = road ? .95f : foot ? .45f : 1.1f, lift = foot ? .10f : .02f, rail = foot ? 1.15f : .85f, solidBelow = foot ? 2.4f : 3.4f;
             size_t n = d.line.size();
-            std::vector<P> side(n);
+            std::vector<P> right(n);
             for (size_t i = 0; i < n; ++i) {
                 V a = d.line[i ? i - 1 : 0], b = d.line[std::min(n - 1, i + 1)];
-                P t = P{b.x - a.x, b.z - a.z};
-                side[i] = leftOf(simd_normalize(t + P{1e-5f, 0}));
+                right[i] = -leftOf(simd_normalize(P{b.x - a.x, b.z - a.z} + P{1e-5f, 0}));
             }
+            auto at = [&](size_t k, float s, float up) {
+                V p = d.line[k];
+                float edge = s > 0 ? d.rightUp[k] * s / d.right[k] : -d.leftUp[k] * s / d.left[k];
+                return V{p.x + right[k].x * s, p.y + up + edge, p.z + right[k].y * s};
+            };
+            auto foundation = [&](V p) { return V{p.x, std::min(p.y - .1f, ground.base(p.x, p.z) - .3f), p.z}; };
+            auto over = [&](size_t k) { V p = d.line[k]; return p.y + lift - ground.paving(p.x, p.z); };
+            std::vector<uint8_t> solid(n, 0);
+            for (size_t i = 0; i + 1 < n; ++i) solid[i] = std::max(over(i), over(i + 1)) < solidBelow;
+            float since = 0;
             for (size_t i = 0; i + 1 < n; ++i) {
-                float w = d.width[i] / 2 + (d.kind == 0 ? .55f : .2f), thick = d.kind == 0 ? .95f : d.kind == 1 ? 1.1f : .45f;
-                auto at = [&](size_t k, float s, float up) { V p = d.line[k]; return V{p.x + side[k].x * s, p.y + up, p.z + side[k].y * s}; };
-                float lift = d.kind == 0 ? .02f : .10f;
-                P mid{(d.line[i].x + d.line[i + 1].x) / 2, (d.line[i].z + d.line[i + 1].z) / 2};
-                float clearance = d.line[i].y - ground.base(mid.x, mid.y);
-                m.frame({0, 0, 0});
-                // Top, as earth so that tyres and markings treat it like any other street.
-                m.kind = Earth; m.param = d.kind == 0 ? 1 : d.kind == 1 ? 8 : 7; m.colour = {1, 1, 1};
-                V a = at(i, w, lift), b = at(i, -w, lift), c = at(i + 1, -w, lift), e = at(i + 1, w, lift);
-                m.quad(a, e, c, b);
-                if (clearance < .8f) continue;
-                m.paint({.74f, .73f, .70f}, Matte, Precast);
-                m.quad(at(i, w, -thick), at(i, -w, -thick), at(i + 1, -w, -thick), at(i + 1, w, -thick));
-                m.quad(at(i, w, -thick), at(i + 1, w, -thick), e, a);
-                m.quad(at(i + 1, -w, -thick), at(i, -w, -thick), b, c);
-                float rail = d.kind == 0 ? .85f : 1.15f;
+                const float clearance = std::max(over(i), over(i + 1)), r0 = d.right[i], l0 = d.left[i], r1 = d.right[i + 1], l1 = d.left[i + 1];
+                V a = at(i, r0, lift), b = at(i, -l0, lift), c = at(i + 1, -l1, lift), e = at(i + 1, r1, lift);
+                // The surface is earth, so that tyres and markings treat it like any other street.
+                auto surface = [&] { m.kind = Earth; m.param = road ? 1 : foot ? 7 : 8; m.colour = {1, 1, 1}; m.aux = 0; };
+                if (stairs) {
+                    int steps = std::max(1, int(roundf(fabsf(e.y - a.y) / .17f)));
+                    for (int k = 0; k < steps; ++k) {
+                        float u0 = float(k) / steps, u1 = float(k + 1) / steps, y0 = a.y + (e.y - a.y) * u0, y1 = a.y + (e.y - a.y) * u1, y = std::max(y0, y1);
+                        auto on = [&](V p, V q, float u, float h) { V r = p + (q - p) * u; r.y = h; return r; };
+                        surface();
+                        m.quad(on(a, e, u0, y), on(a, e, u1, y), on(b, c, u1, y), on(b, c, u0, y));
+                        m.paint(stone * .92f, Matte, Precast);
+                        float u = y1 > y0 ? u0 : u1, low = std::min(y0, y1);
+                        if (y1 > y0) m.quad(on(b, c, u, low), on(a, e, u, low), on(a, e, u, y), on(b, c, u, y));
+                        else m.quad(on(a, e, u, low), on(b, c, u, low), on(b, c, u, y), on(a, e, u, y));
+                    }
+                } else {
+                    surface();
+                    if (fabsf(d.leftUp[i]) + fabsf(d.rightUp[i]) + fabsf(d.leftUp[i + 1]) + fabsf(d.rightUp[i + 1]) > .01f) {
+                        V p = at(i, 0, lift), q = at(i + 1, 0, lift);
+                        m.quad(a, e, q, p);
+                        m.quad(p, q, c, b);
+                    } else m.quad(a, e, c, b);
+                }
+                m.paint(stone, Matte, Precast);
+                if (solid[i]) {
+                    m.quad(foundation(a), foundation(e), e, a);
+                    m.quad(foundation(c), foundation(b), b, c);
+                } else {
+                    m.quad(at(i, r0, -thick), at(i, -l0, -thick), at(i + 1, -l1, -thick), at(i + 1, r1, -thick));
+                    m.quad(at(i, r0, -thick), at(i + 1, r1, -thick), e, a);
+                    m.quad(at(i + 1, -l1, -thick), at(i, -l0, -thick), b, c);
+                }
+                // Faces across the deck: its two ends, and where walls give way to columns.
+                auto face = [&](size_t k, bool forward, bool wall) {
+                    V p = at(k, d.right[k], lift), q = at(k, -d.left[k], lift);
+                    V u = wall ? foundation(p) : at(k, d.right[k], -thick), v = wall ? foundation(q) : at(k, -d.left[k], -thick);
+                    if (forward) m.quad(u, v, q, p); else m.quad(v, u, p, q);
+                    if (wall && over(k) > .7f) things.walls.push_back({{p.x, p.z}, {q.x, q.z}, u.y - .5f, p.y - .4f});
+                };
+                if (i == 0) face(0, false, solid[0]);
+                else if (solid[i] && !solid[i - 1]) face(i, false, true);
+                if (i + 2 == n) face(i + 1, true, solid[i]);
+                else if (solid[i] && !solid[i + 1]) face(i + 1, true, true);
                 for (float s : {1.f, -1.f}) {
-                    V o0 = at(i, s * w, lift), o1 = at(i + 1, s * w, lift), i0 = at(i, s * (w - .28f), lift), i1 = at(i + 1, s * (w - .28f), lift), up{0, rail, 0};
-                    if (d.kind != 2) {
+                    float w0 = s > 0 ? r0 : l0, w1 = s > 0 ? r1 : l1;
+                    V o0 = at(i, s * w0, lift), o1 = at(i + 1, s * w1, lift), i0 = at(i, s * (w0 - .28f), lift), i1 = at(i + 1, s * (w1 - .28f), lift), up{0, rail, 0};
+                    bool open = (d.open[i] & (s > 0 ? 2 : 1)) || (foot && clearance < .55f);
+                    float low = solid[i] ? foundation(o0).y - .5f : o0.y - .3f;
+                    if (!open || (solid[i] && clearance > .5f)) things.walls.push_back({{o0.x, o0.z}, {o1.x, o1.z}, low, open ? std::min(o0.y, o1.y) - .4f : std::max(o0.y, o1.y) + rail});
+                    if (open) continue;
+                    if (!foot) {
                         m.paint({.80f, .79f, .76f}, Matte, Precast);
                         if (s > 0) { m.quad(o0, o1, o1 + up, o0 + up); m.quad(i1, i0, i0 + up, i1 + up); m.quad(o0 + up, o1 + up, i1 + up, i0 + up); }
                         else { m.quad(o1, o0, o0 + up, o1 + up); m.quad(i0, i1, i1 + up, i0 + up); m.quad(o1 + up, o0 + up, i0 + up, i1 + up); }
@@ -54,26 +107,26 @@ struct Furniture {
                         m.tube(o0 + up * .5f, o1 + up * .5f, .015f, .015f, 4);
                         m.tube(o0, o0 + up, .02f, .02f, 4);
                     }
-                    things.walls.push_back({{o0.x, o0.z}, {o1.x, o1.z}, o0.y - .3f, o0.y + rail});
                 }
                 since += simd_distance(P{a.x, a.z}, P{e.x, e.z});
+                P mid{(d.line[i].x + d.line[i + 1].x) / 2, (d.line[i].z + d.line[i + 1].z) / 2};
                 if (clearance > 3.6f && since > 22 && !ground.onRoad(mid.x, mid.y)) {
                     since = 0;
-                    float g = ground.paving(mid.x, mid.y) - .3f, y = d.line[i].y - thick;
+                    float g = ground.paving(mid.x, mid.y) - .3f, y = d.line[i].y - thick, w = std::min(r0, l0);
                     m.paint({.70f, .69f, .66f}, Matte, Precast);
-                    int columns = d.kind == 2 ? 1 : w > 6 ? 3 : 2;
+                    int columns = foot ? 1 : w > 6 ? 3 : 2;
                     for (int k = 0; k < columns; ++k) {
                         float s = columns == 1 ? 0 : (float(k) / (columns - 1) * 2 - 1) * w * .62f;
                         V p = at(i, s, 0);
                         if (ground.onRoad(p.x, p.z)) continue;
-                        float r = d.kind == 2 ? .25f : .48f;
+                        float r = foot ? .25f : .48f;
                         m.tube({p.x, g, p.z}, {p.x, y, p.z}, r, r, 12);
                         things.posts.push_back({{p.x, p.z}, r, g, y, 0});
                     }
                     if (columns > 1) {
-                        P t{-side[i].y, side[i].x};
-                        m.along({mid.x, 0, mid.y}, t);
+                        m.along({mid.x, 0, mid.y}, P{right[i].y, -right[i].x});
                         m.box(0, y - .7f, 0, 1.1f, .72f, w * 1.6f);
+                        m.frame({0, 0, 0});
                     }
                 }
             }

@@ -97,6 +97,58 @@ static void checkMesh(const char *name, const Mesh &m) {
     assert(!bad);
 }
 
+// Drive every lane and every movement over the drawn surfaces. Bridges must join the ground without a step.
+static void checkRoads(const Scene &s, const Mesh &solid) {
+    double down = 0;
+    for (size_t i = 0; i + 2 < solid.size(); i += 3)
+        if (Floor::walkable(int(solid[i].kind + .5f)) && solid[i].ny < -.5f) down += 1;
+    assert(down < 200 && "ground and decks face up");
+    const Network &net = s.network;
+    std::vector<P> steps;
+    double metres = 0, missing = 0;
+    auto drive = [&](auto pose, float length, float &y, P &last) {
+        for (float at = 0; at <= length; at += .5f) {
+            auto q = pose(at);
+            P p{q.at.x, q.at.z};
+            auto h = s.floor.under(p.x, p.y, std::max(y, q.at.y) + 1.2f, 0);
+            if (!s.ground.inside(p.x, p.y, 8) || s.corridor(p.x, p.y) || !h.found || h.y < q.at.y - 9) { y = -1e9f; missing += .5; continue; }
+            metres += .5;
+            if (y > -1e6f && simd_distance(p, last) < .9f && fabsf(h.y - y) > .35f) steps.push_back(p);
+            y = h.y;
+            last = p;
+        }
+    };
+    for (auto &l : net.links) {
+        if (l.flags & (Network::Tunnel | Network::Service)) continue;
+        for (int lane = 0; lane < l.lanes; ++lane) {
+            float y = -1e9f;
+            P last{0, 0};
+            drive([&](float at) { return net.on(l, at, net.laneOffset(l, lane)); }, l.length, y, last);
+            for (int t : l.out) {
+                const auto &m = net.turns[size_t(t)];
+                const auto &n = net.links[size_t(m.to)];
+                if (m.la != lane || n.flags & (Network::Tunnel | Network::Service)) continue;
+                float yy = y;
+                P at = last;
+                drive([&](float x) { return net.through(m, x); }, m.length, yy, at);
+                drive([&](float x) { return net.on(n, x, net.laneOffset(n, m.lb)); }, std::min(4.f, n.length), yy, at);
+            }
+        }
+    }
+    std::vector<P> places;
+    for (P p : steps)
+        if (std::none_of(places.begin(), places.end(), [&](P q) { return simd_distance(p, q) < 14; })) places.push_back(p);
+    printf("%.0f km of lanes, %zu places with a step of more than 35 cm\n", metres / 1000, places.size());
+    for (P p : places) printf("  step near %.0f, %.0f\n", p.x, p.y);
+    assert(metres > 700e3 && places.size() < 16);
+    // Footbridges stand a storey or two above the ground, never like a tower.
+    float highest = 0;
+    for (auto &d : net.decks)
+        if (d.kind >= Network::FootDeck)
+            for (V v : d.line) highest = std::max(highest, v.y - s.ground.base(v.x, v.z));
+    assert(highest > 5 && highest < 12);
+}
+
 static void checkSignals(Scene &s) {
     size_t junctions = 0, midblock = 0;
     for (auto &q : s.signals.list) (q.midblock ? midblock : junctions)++;
@@ -349,6 +401,7 @@ int main() {
     checkMesh("solid", solid);
     checkMesh("marks", marks);
     checkMesh("fine", fine);
+    checkRoads(s, solid);
     checkSignals(s);
     checkTraffic(s);
     checkBlockage(s);

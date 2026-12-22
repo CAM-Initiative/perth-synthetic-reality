@@ -15,6 +15,8 @@ from shapely.geometry import LineString, MultiPolygon, Point, Polygon, box
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(Path(__file__).parent))
+from footbridges import Ground  # noqa: E402
+from levels import across, length  # noqa: E402
 from network import PARK  # noqa: E402
 from osm import X0, X1, Z0, Z1  # noqa: E402
 
@@ -65,6 +67,21 @@ def carriageways(net, river):
     road = shapely.union_all([road, *fill])
     road = road.buffer(-.35, quad_segs=3).buffer(.35, quad_segs=3)
     return edges, road
+
+
+def flush(lines, build):
+    """The ends of bridges and raised approaches. The ground there is as high as they are, so it is carriageway too."""
+    ground, out = Ground(build), []
+    for l in lines:
+        if not l["bridge"] or l["kind"] != "road":
+            continue
+        u = np.linspace(0, length(l), max(2, int(length(l) // 1.5) + 1))
+        x, z, y, _ = across(l, u, l["w"] / 2 + .5, l["w"] / 4)
+        near = (y - ground(x, z)).min(0) < .7
+        mid = len(x) // 2
+        for k in np.flatnonzero(near[:-1] | near[1:]):
+            out.append(LineString([(x[mid, k], z[mid, k]), (x[mid, k + 1], z[mid, k + 1])]).buffer(l["w"] / 2 + .5, cap_style="square"))
+    return shapely.union_all(out)
 
 
 def fill_raster(img, g, value):
@@ -215,6 +232,7 @@ if __name__ == "__main__":
     lakes = [g for g, t in feat["water"] if t.get("natural") == "water" and g.area < 110000 and g.intersects(REGION) and g.area > 30]
     water = shapely.union_all([river, *[g for g in lakes if not river.contains(g.representative_point())]])
     edges, road = carriageways(net, river)
+    road = shapely.union_all([road, flush(lines, build)])
     islands = [g for g, t in feat["other"] if t.get("area:highway") == "traffic_island"]
     road = road.difference(shapely.union_all(islands)).difference(water.buffer(-.2)).intersection(REGION)
     road = clean(shapely.set_precision(road.simplify(.07), .01), 3, 1.2)
