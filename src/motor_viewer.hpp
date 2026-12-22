@@ -98,6 +98,7 @@ struct Ride {
                 play->life.addParked(street::P{c.x, c.z}, c.yaw, seed++);
         world.traffic.clear();
         hud.play = play.get();
+        hud.land = [this](float x, float z, float facing) { return land(x, z, facing); };
         play->life.setClock(streetTime());
         settle();
         if (aerial) {
@@ -114,6 +115,16 @@ struct Ride {
         auto &p = world.player;
         play->begin(V{p.x, world.carHeight(p, p.x, p.z), p.z}, p.yaw);
         mirror();
+    }
+    // Or from the free lane nearest to a point. False when no street is near.
+    bool land(float x, float z, float facing) {
+        V at;
+        float way;
+        if (!play->life.spot(street::P{x, z}, facing, at, way))
+            return false;
+        play->begin(at, way);
+        mirror();
+        return true;
     }
     // The map, gauges and sound read the older world's car.
     void mirror() {
@@ -157,8 +168,7 @@ struct Ride {
                 s.comeDown();
             else { // set the car down on the street below the camera
                 float a = s.drone.yaw * rad;
-                if (world.teleport(s.drone.position.x + 40 * sin(a), s.drone.position.z - 40 * cos(a), a))
-                    settle();
+                land(s.drone.position.x + 40 * sin(a), s.drone.position.z - 40 * cos(a), a);
             }
             break;
         case SDLK_r:
@@ -338,8 +348,6 @@ struct Ride {
                 }
                 hud.mapOpen = NO;
                 hud.paused = NO;
-                if (play)
-                    settle();
             }
         }
         if (e.type == SDL_MOUSEMOTION && (e.motion.state & SDL_BUTTON_LMASK) && !hud.mapOpen && !hud.help &&

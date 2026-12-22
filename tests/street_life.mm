@@ -285,6 +285,24 @@ static void checkPlay(Scene &s) {
     Play p(s);
     p.life.setClock(day + 10.5 * 3600);
     auto &n = s.network;
+    // A click anywhere on the map finds a free lane close by, on the road and facing along it.
+    int asked = 0, far = 0;
+    float worst = 0;
+    for (size_t i = 0; i < n.links.size(); i += 7) {
+        auto &l = n.links[i];
+        auto at = n.on(l, l.length / 2, 3);
+        if (l.flags & Network::Tunnel || !s.ground.inside(at.at.x, at.at.z, 60)) continue;
+        V spot;
+        float way = 0;
+        ++asked;
+        assert(p.life.spot(P{at.at.x, at.at.z}, yawOf(at.dir), spot, way));
+        float gap = simd_distance(P{spot.x, spot.z}, P{at.at.x, at.at.z});
+        worst = std::max(worst, gap);
+        far += gap > 25;
+        assert(fabsf(s.floor.height(spot.x, spot.z, spot.y + 1) - spot.y) < .6f);
+    }
+    printf("%d places asked for a free lane, %d found one more than 25 m away, the farthest at %.0f m\n", asked, far, worst);
+    assert(asked > 900 && far < asked / 25);
     size_t best = 0;
     for (size_t i = 0; i < n.links.size(); ++i)
         if (n.names[size_t(n.links[i].name)] == "St Georges Terrace" && n.links[i].length > n.links[best].length * (best ? 1 : 0)) best = i;

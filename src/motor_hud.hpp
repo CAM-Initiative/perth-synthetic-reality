@@ -5,6 +5,7 @@
 #include "street_play.hpp"
 #include <algorithm>
 #include <cmath>
+#include <functional>
 
 namespace motorhud {
 inline NSColor *ink(unsigned rgb, CGFloat a = 1) {
@@ -42,9 +43,9 @@ inline void text(NSString *s, CGFloat x, CGFloat y, CGFloat size, NSColor *color
     [s drawAtPoint:NSMakePoint(x - extent.width * anchor, y - extent.height * .5) withAttributes:attrs];
 }
 
-// Atlas bounds in scene metres from portable/collision.py. Map coordinates
-// share the flipped view's positive-down axis, so clockwise angles are positive.
-constexpr CGFloat west = -2400, north = -2600, span = 4800;
+// Map bounds in scene metres: those of portable/collision.py for the filmed drives, a wider square for the
+// live streets. Map coordinates share the flipped view's positive-down axis, so clockwise angles are positive.
+inline CGFloat west = -2400, north = -2600, span = 4800;
 
 // Suppress the white markings in the map base, then burn in only
 // the drivable segments, using the same widths as the simulation. Both views
@@ -93,6 +94,67 @@ inline CGImageRef atlas(const motor::World &world) {
     return result;
 }
 
+// The map of the live streets, drawn from their own land cover, houses and carriageways.
+inline CGImageRef liveAtlas(const street::Scene &s) {
+    using street::Ground;
+    const auto &g = s.ground;
+    west = g.x0;
+    span = std::max(g.x1 - g.x0, g.z1 - g.z0);
+    north = (g.z0 + g.z1 - span) / 2;
+    constexpr int side = 3100;
+    auto cs = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+    auto ctx = CGBitmapContextCreate(nullptr, side, side, 8, 4 * side, cs, kCGImageAlphaNoneSkipLast);
+    CGColorSpaceRelease(cs);
+    if (!ctx)
+        return nullptr;
+    const unsigned river = 0x0a2432, plain = 0x222e34, park = 0x1c4137, bush = 0x17362e;
+    auto p = (unsigned char *)CGBitmapContextGetData(ctx);
+    for (int j = 0; j < side; ++j)
+        for (int i = 0; i < side; ++i) {
+            float x = west + (i + .5f) * span / side, z = north + (j + .5f) * span / side;
+            unsigned c = 0x14222b;
+            if (g.inside(x, z)) {
+                int cover = g.coverAt(x, z), kind = cover & 31;
+                c = kind == Ground::Void || kind == Ground::Pool ? river : kind == Ground::Grass || kind == Ground::Court ? park
+                    : kind == Ground::Bush || kind == Ground::Bed ? bush : kind == Ground::Beach ? 0x4a4c44 : kind == Ground::Rail ? 0x2b3039 : plain;
+                if (s.cell(x, z))
+                    c = 0x3a474f;
+                else if (cover & Ground::OnPath)
+                    c = kind == Ground::Bush || kind == Ground::Grass ? 0x3c5a50 : 0x35434a;
+            }
+            auto q = p + 4 * (size_t(j) * side + i);
+            q[0] = c >> 16;
+            q[1] = c >> 8 & 255;
+            q[2] = c & 255;
+            q[3] = 255;
+        }
+    CGContextTranslateCTM(ctx, 0, side);
+    CGContextScaleCTM(ctx, side / span, -side / span);
+    CGContextTranslateCTM(ctx, -west, -north);
+    CGContextClipToRect(ctx, CGRectMake(g.x0, g.z0, g.x1 - g.x0, g.z1 - g.z0));
+    CGContextSetLineCap(ctx, kCGLineCapRound);
+    CGContextSetLineJoin(ctx, kCGLineJoinRound);
+    // Lanes and drives first, so that the main roads lie on top.
+    const auto &net = s.network;
+    for (int rank = 0; rank < 6; ++rank)
+        for (const auto &l : net.links) {
+            if (std::clamp(l.rank, 0, 5) != rank || (l.twin >= 0 && l.twin < int(&l - net.links.data())))
+                continue;
+            CGFloat v = l.flags & street::Network::Tunnel ? .30 : rank < 1 ? .42 : rank < 2 ? .62 : rank < 3 ? .74 : .86;
+            CGContextSetRGBStrokeColor(ctx, v * .93, v, v, 1);
+            CGContextSetLineWidth(ctx, std::max<CGFloat>(l.width, rank < 1 ? 3 : 6));
+            CGContextBeginPath(ctx);
+            for (int k = 0; k < l.count; ++k) {
+                auto q = net.points[size_t(l.first + k)];
+                k ? CGContextAddLineToPoint(ctx, q.x, q.z) : CGContextMoveToPoint(ctx, q.x, q.z);
+            }
+            CGContextStrokePath(ctx);
+        }
+    auto result = CGBitmapContextCreateImage(ctx);
+    CGContextRelease(ctx);
+    return result;
+}
+
 struct Place {
     CGFloat x, z;
     NSString *name;
@@ -102,6 +164,16 @@ static const Place places[] = {{-1218, -1528, @"West Perth"}, {335, -1516, @"Nor
                                {-1034, -210, @"Kings Park"},  {145, -319, @"Elizabeth Quay"},
                                {1325, 90, @"Riverside Dr"},   {-360, 1585, @"South Perth"},
                                {-1775, 473, @"DNA Tower"}};
+// Beyond the older map.
+static const Place farPlaces[] = {{-2760, -1330, @"Subiaco"}, {-2960, 1330, @"Crawley"}, {520, 2560, @"Como"},
+                                  {2720, 1480, @"Victoria Park"}, {2790, -1250, @"Burswood"}};
+template <class F> void eachPlace(bool live, F f) {
+    for (const auto &p : places)
+        f(p);
+    if (live)
+        for (const auto &p : farPlaces)
+            f(p);
+}
 // Logical points at a 720-point window height. One shared layout for drawing
 // and hit testing, independent of the screen's backing scale.
 inline NSRect cityRect(NSSize size) {
@@ -136,7 +208,7 @@ inline NSPoint marker(NSRect r, const Place &p) {
     return NSMakePoint(r.origin.x + (p.x - west) * r.size.width / span,
                        r.origin.y + (p.z - north) * r.size.height / span);
 }
-inline NSRect caption(NSPoint p, NSString *name, NSPoint driver, CGFloat scale, NSPoint selected) {
+inline NSRect caption(NSRect map, NSPoint p, NSString *name, NSPoint driver, CGFloat scale, NSPoint selected) {
     CGFloat width = [name sizeWithAttributes:@{
                         NSFontAttributeName : [NSFont systemFontOfSize:12 weight:NSFontWeightSemibold]
                     }]
@@ -145,9 +217,10 @@ inline NSRect caption(NSPoint p, NSString *name, NSPoint driver, CGFloat scale, 
     // The labels and their hit areas move together, away from the photo
     // marker and the car. Try the two sides when north and south are busy.
     CGFloat w = width * scale, h = 21 * scale, gap = 16 * scale;
-    auto above = NSMakeRect(p.x - w / 2, p.y - gap - h, w, h);
+    CGFloat x = std::clamp(p.x - w / 2, NSMinX(map) + 5 * scale, NSMaxX(map) - 5 * scale - w);
+    auto above = NSMakeRect(x, p.y - gap - h, w, h);
     for (auto rect :
-         {above, NSMakeRect(p.x - w / 2, p.y + gap, w, h), NSMakeRect(p.x - gap - w, p.y - h / 2, w, h),
+         {above, NSMakeRect(x, p.y + gap, w, h), NSMakeRect(p.x - gap - w, p.y - h / 2, w, h),
           NSMakeRect(p.x + gap, p.y - h / 2, w, h)}) {
         auto bounds = NSInsetRect(rect, -13 * scale, -13 * scale);
         if (!NSPointInRect(driver, bounds) && !NSPointInRect(selected, bounds))
@@ -179,6 +252,7 @@ inline void arrow(CGContextRef ctx, CGFloat x, CGFloat y, CGFloat yaw) {
 @property(nonatomic, assign) motor::World *world;
 @property(nonatomic, assign) const motor::Foreshore *route;
 @property(nonatomic, assign) const street::Play *play; // the live streets, or null
+@property(nonatomic) std::function<bool(float, float, float)> land; // puts the car on a live street: x, z, yaw
 @property(nonatomic) BOOL mapOpen, minimal, cockpit, quality, paused, help, routeFinished;
 @property(nonatomic) float fps, night;
 @property(nonatomic, readonly) NSInteger photoIndex;
@@ -221,6 +295,17 @@ inline void arrow(CGContextRef ctx, CGFloat x, CGFloat y, CGFloat yaw) {
     if (_atlas)
         CGImageRelease(_atlas);
     _atlas = world ? motorhud::atlas(*world) : nullptr;
+}
+- (void)setPlay:(const street::Play *)play {
+    _play = play;
+    if (!play)
+        return;
+    if (_atlas)
+        CGImageRelease(_atlas);
+    _atlas = motorhud::liveAtlas(play->life.scene);
+}
+- (BOOL)placeAtX:(float)x z:(float)z yaw:(float)yaw {
+    return _play && _land ? _land(x, z, yaw) : _world->teleport(x, z, yaw);
 }
 - (void)dealloc {
     if (_atlas)
@@ -278,18 +363,18 @@ inline void arrow(CGContextRef ctx, CGFloat x, CGFloat y, CGFloat yaw) {
         // points apart. Give the closer of the two targets priority.
         bool hit = distance < 10 * g.scale;
         if (hit)
-            for (auto &site : places) {
+            eachPlace(_play, [&](const Place &site) {
                 auto pt = marker(r, site);
                 if (std::hypot(x - pt.x, y - pt.y) < distance)
                     hit = false;
-            }
+            });
         if (NSPointInRect(mouse, g.jump) || hit) {
             // The visible facade and the nearby lane are separate. For
             // example, the Quay footbridge has no vehicle access.
             NSArray *road = photo[@"approach"], *view = photo[@"view"];
             BOOL ok =
                 road.count == 3 && view.count == 6 &&
-                _world->teleport([road[0] floatValue], [road[1] floatValue], [road[2] floatValue] * rad);
+                [self placeAtX:[road[0] floatValue] z:[road[1] floatValue] yaw:[road[2] floatValue] * rad];
             if (ok) {
                 _visitedSite = YES;
                 self.landmark = photo[@"name"];
@@ -309,10 +394,12 @@ inline void arrow(CGContextRef ctx, CGFloat x, CGFloat y, CGFloat yaw) {
     float pz = north + (y - r.origin.y) * span / r.size.height;
     float yaw = _world->player.yaw;
     auto driver = marker(r, {_world->player.x, _world->player.z, nil});
-    for (const auto &p : places) {
+    bool found = false;
+    eachPlace(_play, [&](const Place &p) {
         auto pt = marker(r, p);
-        if (std::hypot(x - pt.x, y - pt.y) < 10 * g.scale ||
-            NSPointInRect(mouse, caption(pt, p.name, driver, g.scale, selected))) {
+        if (!found && (std::hypot(x - pt.x, y - pt.y) < 10 * g.scale ||
+                       NSPointInRect(mouse, caption(r, pt, p.name, driver, g.scale, selected)))) {
+            found = true;
             px = p.x;
             pz = p.z;
             // Face up the street into the CBD, away from the quay promenade.
@@ -320,10 +407,9 @@ inline void arrow(CGContextRef ctx, CGFloat x, CGFloat y, CGFloat yaw) {
                 yaw = -69 * rad;
             if ([p.name isEqualToString:@"Elizabeth Quay"])
                 yaw = 0;
-            break;
         }
-    }
-    BOOL ok = _world->teleport(px, pz, yaw);
+    });
+    BOOL ok = [self placeAtX:px z:pz yaw:yaw];
     _missUntil = ok ? 0 : NSDate.timeIntervalSinceReferenceDate + 2;
     return ok;
 }
@@ -411,14 +497,14 @@ inline void arrow(CGContextRef ctx, CGFloat x, CGFloat y, CGFloat yaw) {
         auto selected =
             _photos.count ? marker(frame, subject(_photos[_photoIndex])) : NSMakePoint(-100, -100);
         CGFloat s = frame.size.width / 604;
-        for (const auto &p : places) {
+        eachPlace(_play, [&](const Place &p) {
             auto pt = marker(frame, p);
             dot(pt.x, pt.y, 5.5 * s, ink(ocean));
             dot(pt.x, pt.y, 3.5 * s, ink(amber));
-            auto label = caption(pt, p.name, driver, s, selected);
+            auto label = caption(frame, pt, p.name, driver, s, selected);
             box(label, 5 * s, ink(ocean, .9));
             text(p.name, NSMidX(label), NSMidY(label), 12 * s, ink(snow), .5, NSFontWeightSemibold);
-        }
+        });
         arrow(ctx, driver.x, driver.y, car.yaw);
         if (_photos.count) {
             dot(selected.x, selected.y, 17 * s, ink(aqua, .29));

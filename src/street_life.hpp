@@ -72,6 +72,51 @@ class Life {
         crowd.clear();
         crowd.populate();
     }
+    // The free place on a lane nearest to a point, going the way of yaw where the street allows it. at gets the
+    // middle of the car on the road and way its heading. Returns false when no street is near.
+    bool spot(P want, float yaw, V &at, float &way) const {
+        const Network &net = scene.network;
+        const P face = heading(yaw);
+        float best = 250;
+        for (auto &l : net.links) {
+            if (l.flags & Network::Tunnel || l.length < 9) continue;
+            V mid = net.points[size_t(l.first + l.count / 2)];
+            if (fabsf(mid.x - want.x) > l.length + best || fabsf(mid.z - want.y) > l.length + best) continue;
+            // The nearest point of the link, then a car's length or two to either side in case that one is taken.
+            float near = 0, gap = 1e9f;
+            for (int k = l.first; k + 1 < l.first + l.count; ++k) {
+                P a{net.points[size_t(k)].x, net.points[size_t(k)].z}, e = P{net.points[size_t(k + 1)].x, net.points[size_t(k + 1)].z} - a;
+                float u = std::clamp(simd_dot(want - a, e) / std::max(1e-4f, simd_length_squared(e)), 0.f, 1.f), d = simd_distance(a + e * u, want);
+                if (d < gap) { gap = d; near = net.along[size_t(k)] + u * (net.along[size_t(k + 1)] - net.along[size_t(k)]); }
+            }
+            float ends = std::min(7.f, l.length * .35f), extra = l.flags & (Network::BusOnly | Network::Motorway) ? 14 : l.flags & (Network::Service | Network::Bridge) ? 6 : 0;
+            for (float shift : {0.f, 7.f, -7.f, 14.f, -14.f})
+                for (int lane = 0; lane < std::max(1, l.lanes); ++lane) {
+                    auto pose = net.on(l, std::clamp(near + shift, ends, l.length - ends), net.laneOffset(l, lane));
+                    float score = simd_distance(P{pose.at.x, pose.at.z}, want) + (1 - simd_dot(pose.dir, face)) * 5 + extra;
+                    if (score >= best || !scene.ground.inside(pose.at.x, pose.at.z, 12) || !clear(pose)) continue;
+                    best = score;
+                    at = pose.at;
+                    way = yawOf(pose.dir);
+                }
+        }
+        return best < 250;
+    }
+    // True where a car fits on the road: no wall, post or drop within its outline.
+    bool clear(const Network::Pose &pose) const {
+        P c{pose.at.x, pose.at.z}, f = pose.dir, l = leftOf(f);
+        for (float along : {-2.2f, 0.f, 2.2f}) {
+            auto h = scene.floor.under(c.x + f.x * along, c.y + f.y * along, pose.at.y + 1, 0);
+            if (!h.found || fabsf(h.y - pose.at.y - along * pose.grade) > .5f) return false;
+        }
+        bool free = true;
+        auto inside = [&](P p, float more) { p -= c; return fabsf(simd_dot(p, f)) < 2.6f + more && fabsf(simd_dot(p, l)) < 1.15f + more; };
+        scene.obstacles.near(c, 4, [&](const Obstacles::Wall &w, int) {
+            if (w.low > pose.at.y + 1.6f || w.high < pose.at.y + .1f) return;
+            for (float u = 0; u <= 1.001f; u += .5f / std::max(.5f, simd_distance(w.a, w.b))) free &= !inside(w.a + (w.b - w.a) * u, .1f);
+        }, [&](const Obstacles::Post &p, int) { free &= p.high < pose.at.y || !inside(p.at, p.radius); });
+        return free;
+    }
     void placeCar(V at, float yaw) {
         auto h = scene.floor.under(at.x, at.z, at.y + 1.2f, .5f);
         V n = h.found ? h.normal : V{0, 1, 0};
