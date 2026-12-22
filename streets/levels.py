@@ -150,11 +150,47 @@ class Baked:
 
 
 @nb.njit(cache=True)
-def relax(y, dem, wd, start, neighbour, up, low, gap, ease, fixed, tied, share, rounds):
+def flat(y, at, first, member, fixed, much):
+    """Move the points of each junction towards the plane that fits them best, tilted by 7% at most."""
+    for c in range(len(first) - 1):
+        a, b = first[c], first[c + 1]
+        n = b - a
+        mx = mz = my = 0.0
+        for k in range(a, b):
+            i = member[k]
+            mx += at[i, 0]
+            mz += at[i, 1]
+            my += y[i]
+        mx, mz, my = mx / n, mz / n, my / n
+        xx = zz = xz = xy = zy = 0.0
+        for k in range(a, b):
+            i = member[k]
+            u, w, h = at[i, 0] - mx, at[i, 1] - mz, y[i] - my
+            xx += u * u
+            zz += w * w
+            xz += u * w
+            xy += u * h
+            zy += w * h
+        xx += 20.0  # points in a line leave the tilt across it open
+        zz += 20.0
+        d = xx * zz - xz * xz
+        gx, gz = (xy * zz - zy * xz) / d, (zy * xx - xy * xz) / d
+        tilt = np.sqrt(gx * gx + gz * gz)
+        if tilt > .07:
+            gx, gz = gx * .07 / tilt, gz * .07 / tilt
+        for k in range(a, b):
+            i = member[k]
+            if not fixed[i]:
+                y[i] += much * (my + gx * (at[i, 0] - mx) + gz * (at[i, 1] - mz) - y[i])
+
+
+@nb.njit(cache=True)
+def relax(y, dem, wd, start, neighbour, up, low, along, gap, ease, fixed, tied, share, at, first, member, rounds):
     n = len(y)
-    for r in range(rounds):
+    for r in range(rounds + 60):
+        last = r >= rounds  # the street stays as it is while bridges, forks and junctions settle
         for i in range(n):
-            if fixed[i]:
+            if last or fixed[i]:
                 continue
             a, b = start[i], start[i + 1]
             if a == b:
@@ -164,11 +200,15 @@ def relax(y, dem, wd, start, neighbour, up, low, gap, ease, fixed, tied, share, 
                 m += y[neighbour[k]]
             m /= b - a
             y[i] += 1.55 * ((wd[i] * dem[i] + m) / (wd[i] + 1) - y[i]) if r % 4 else ((wd[i] * dem[i] + m) / (wd[i] + 1) - y[i])
-        for c in range(len(up)):
-            short = gap[c] - (y[up[c]] - y[low[c]])
+        for c in range(len(up)):  # room where two streets cross, between the points of either on both sides
+            (a, b), (i, j), (u, v) = up[c], low[c], along[c]
+            short = gap[c] - (y[a] * (1 - u) + y[b] * u - y[i] * (1 - v) - y[j] * v)
             if short > 0:
-                y[up[c]] += short * ease[c]
-                y[low[c]] -= short * (1 - ease[c])
+                rise, drop = short * ease[c] / ((1 - u) ** 2 + u * u), short * (1 - ease[c]) / ((1 - v) ** 2 + v * v)
+                y[a] += rise * (1 - u)
+                y[b] += rise * u
+                y[i] -= drop * (1 - v)
+                y[j] -= drop * v
         for c in range(len(tied)):  # side by side on one carriageway
             i, a, b = tied[c]
             u = share[c]
@@ -179,6 +219,7 @@ def relax(y, dem, wd, start, neighbour, up, low, gap, ease, fixed, tied, share, 
                 y[a] += d * (1 - u)
             if not fixed[b]:
                 y[b] += d * u
+        flat(y, at, first, member, fixed, .9 if last else .5)
     return y
 
 
@@ -250,6 +291,65 @@ def siblings(lines, xy):
     return np.array(tied, np.int64).reshape(-1, 3), np.array(share)
 
 
+def junctions(lines, xy, near):
+    """The points of each junction: where three or more arms meet, the short links between such places, and the first
+    metres of every arm. Returns where each junction starts in the list of points, and the list."""
+    arms = defaultdict(list)
+    for l in lines:
+        if l["kind"] == "road" and not l["tunnel"]:
+            arms[l["nodes"][0]].append((l["nodes"], length(l)))
+            arms[l["nodes"][-1]].append((l["nodes"][::-1], length(l)))
+    meet = {i for i, a in arms.items() if len(a) != 2}
+    links = []
+    for i in meet:  # a link may be made of several pieces, such as a bridge and what follows it
+        for nodes, size in arms[i]:
+            path, end = list(nodes), nodes[-1]
+            while end not in meet and size < 46:
+                more = [a for a in arms[end] if a[0][1] != path[-2]]
+                if len(more) != 1:
+                    break
+                path += more[0][0][1:]
+                size += more[0][1]
+                end = path[-1]
+            if end in meet and end > i and size < 46:
+                links.append((size, i, end, path))
+    group = {i: [i] for i in meet if len(arms[i]) > 2}
+    for _, i, j, _ in sorted(links):
+        a, b = group.get(i), group.get(j)
+        if a is None or b is None or a is b:
+            continue
+        p = xy[a + b]
+        if np.hypot(*(p.max(0) - p.min(0))) > 95:
+            continue
+        a += b
+        for k in b:
+            group[k] = a
+    inner = defaultdict(set)
+    for _, i, j, path in links:
+        if group.get(i) is not None and group.get(i) is group.get(j):
+            inner[id(group[i])] |= set(path)
+    first, member, seen = [0], [], set()
+    for a in group.values():
+        if id(a) in seen:
+            continue
+        seen.add(id(a))
+        points = set(a) | inner[id(a)]
+        for i in a:  # the mouth of every arm
+            todo = [(i, 0.)]
+            while todo:
+                p, d = todo.pop()
+                for q in near[p]:
+                    e = d + np.hypot(*(xy[p] - xy[q]))
+                    if e < 13 and q not in points:
+                        points.add(q)
+                        todo.append((q, e))
+        if len(points) > 3:
+            member += sorted(points)
+            first.append(len(member))
+    print(len(first) - 1, "junctions laid flat")
+    return np.array(first, np.int64), np.array(member, np.int64)
+
+
 def polyline(p, step=STEP):
     seg = np.hypot(*np.diff(p, axis=0).T)
     out, src = [p[0]], [0]
@@ -312,7 +412,7 @@ def solve(net, osm, terrain, river, baked, strip):
     # Crossings without a shared node.
     tree = shapely.STRtree(segs)
     ia, ib = tree.query(np.array(segs), predicate="crosses")
-    up, low, gap, ease = [], [], [], []
+    up, low, along, gap, ease = [], [], [], [], []
     level = {}
     length = [np.hypot(*np.diff(l["p"], axis=0).T).sum() for l in lines]
     for a, b in zip(ia, ib):
@@ -338,23 +438,28 @@ def solve(net, osm, terrain, river, baked, strip):
         hi, lo = ((a0, a1), (b0, b1)) if sa > sb else ((b0, b1), (a0, a1))
         lh, ll = (la, lb) if sa > sb else (lb, la)
         g = 6.4 if ll["kind"] == "rail" else 6.0
-        if ll["tunnel"]:
-            g = 7.0
         # A street bridge stays near its own ground level and the road below drops.
-        e = .35 if lh["cls"] in ("primary", "secondary", "tertiary", "residential", "unclassified") and ll["cls"].startswith(("motorway", "rail")) else .8
-        for i in hi:
-            for j in lo:
-                up.append(i)
-                low.append(j)
-                gap.append(g)
-                ease.append(e)
+        # The freeways run in cuttings through the city.
+        e = .8
+        if lh["cls"] in ("primary", "secondary", "tertiary", "residential", "unclassified"):
+            e = .12 if ll["cls"] == "motorway" else .35 if ll["cls"].startswith(("motorway", "rail")) else .8
+        if ll["tunnel"]:  # the street above stays on the ground. Cars get into a car park with less room than a truck needs.
+            g, e = 3.4 if ll["cls"] == "service" else 7.0, .06
+        (p0, p1), (q0, q1) = xy[list(hi)], xy[list(lo)]
+        d, f = p1 - p0, q1 - q0
+        k = d[0] * f[1] - d[1] * f[0]
+        up.append(hi)
+        low.append(lo)
+        along.append((((q0 - p0)[0] * f[1] - (q0 - p0)[1] * f[0]) / k, ((q0 - p0)[0] * d[1] - (q0 - p0)[1] * d[0]) / k))
+        gap.append(g)
+        ease.append(e)
     fixed = np.zeros(len(y), bool)
     top, on = baked(xy)
     for i in np.flatnonzero(on & (flags[:, 0] > 0)):
         y[i], fixed[i] = top[i], True
     fixed |= shapely.dwithin(strip, shapely.points(xy), 3) & (flags[:, 0] + flags[:, 1] == 0)
     # Let the approaches of a crossing, and of a bridge that is already there, depart from the terrain.
-    seeds = set(up) | set(low) | set(np.flatnonzero(fixed).tolist())
+    seeds = {i for pair in up + low for i in pair} | set(np.flatnonzero(fixed).tolist())
     dist = {i: 0.0 for i in seeds}
     todo = list(seeds)
     while todo:
@@ -373,18 +478,43 @@ def solve(net, osm, terrain, river, baked, strip):
     for i in np.flatnonzero(wet & ~under & ~fixed):
         dem[i], wd[i] = 4.6, .01
     start = np.zeros(len(y) + 1, np.int64)
-    flat = []
+    ring = []
     for i in range(len(y)):
-        flat += sorted(near[i])
-        start[i + 1] = len(flat)
+        ring += sorted(near[i])
+        start[i + 1] = len(ring)
     tied, share = siblings(lines, xy)
-    args = (dem, wd, start, np.array(flat, np.int64), np.array(up, np.int64), np.array(low, np.int64), np.array(gap), np.array(ease), fixed, tied, share)
+    first, member = junctions(lines, xy, near)
+    args = (dem, wd, start, np.array(ring, np.int64), np.array(up, np.int64), np.array(low, np.int64), np.array(along), np.array(gap), np.array(ease), fixed, tied, share, xy, first, member)
     y = relax(y, *args, 2500)
     y[~under] = np.maximum(y[~under], 1.2)
-    print(len(y), "height points", len(up) // 4, "crossings; bridge span heights", np.percentile((y - terrain(*xy.T))[aloft], [5, 50, 95]).round(1))
+    lean(lines, xy, y, first, member)
+    print(len(y), "height points", len(up), "crossings; bridge span heights", np.percentile((y - terrain(*xy.T))[aloft], [5, 50, 95]).round(1))
     for l in lines:
         l["y"] = y[l["nodes"]]
     return lines
+
+
+def lean(lines, xy, y, first, member):
+    """How far every street falls across its width, to lie in the plane of each junction: metres a metre to the left."""
+    slope = np.zeros((len(xy), 2))
+    inside = np.zeros(len(xy), bool)
+    for a, b in zip(first, first[1:]):
+        i = member[a:b]
+        p, h = xy[i] - xy[i].mean(0), y[i] - y[i].mean()
+        g = np.linalg.solve(p.T @ p + 20 * np.eye(2), p.T @ h)
+        slope[i], inside[i] = g * min(1, .07 / max(np.hypot(*g), 1e-9)), True
+    for l in lines:
+        if l["kind"] != "road" or l["tunnel"]:
+            continue
+        i = np.asarray(l["nodes"])
+        t = np.gradient(xy[i], axis=0)
+        t /= np.maximum(np.hypot(*t.T), 1e-6)[:, None]
+        l["lean"] = slope[i, 0] * t[:, 1] - slope[i, 1] * t[:, 0]
+        if inside[i].any() and not inside[i].all():  # and back to level beyond it
+            s = np.r_[0, np.cumsum(np.hypot(*np.diff(xy[i], axis=0).T))]
+            at = np.flatnonzero(inside[i])
+            near = at[np.abs(s[:, None] - s[at]).argmin(1)]
+            l["lean"] = l["lean"][near] * np.clip(1 - np.abs(s - s[near]) / 14, 0, 1)
 
 
 def across(l, u, half, step=1.4):
@@ -395,7 +525,8 @@ def across(l, u, half, step=1.4):
     t = np.gradient(np.c_[px, pz], axis=0) if len(u) > 1 else np.array([q[-1] - q[0]])
     t /= np.maximum(np.linalg.norm(t, axis=1), 1e-6)[:, None]
     off = np.arange(-half, half + .1, step)[:, None]
-    return px + t[:, 1] * off, pz - t[:, 0] * off, np.broadcast_to(py, (len(off), len(u))), np.broadcast_to(off, (len(off), len(u)))
+    fall = np.interp(u, s, l["lean"]) if "lean" in l else 0
+    return px + t[:, 1] * off, pz - t[:, 0] * off, np.broadcast_to(py + fall * off, (len(off), len(u))), np.broadcast_to(off, (len(off), len(u)))
 
 
 def cells(x, z):

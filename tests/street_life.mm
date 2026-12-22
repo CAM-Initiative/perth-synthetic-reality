@@ -104,8 +104,10 @@ static void checkRoads(const Scene &s, const Mesh &solid) {
         if (Floor::walkable(int(solid[i].kind + .5f)) && solid[i].ny < -.5f) down += 1;
     assert(down < 200 && "ground and decks face up");
     const Network &net = s.network;
-    std::vector<P> steps;
+    struct Step { P at; float high; int street; };
+    std::vector<Step> steps;
     double metres = 0, missing = 0;
+    int street = 0;
     auto drive = [&](auto pose, float length, float &y, P &last) {
         for (float at = 0; at <= length; at += .5f) {
             auto q = pose(at);
@@ -113,13 +115,14 @@ static void checkRoads(const Scene &s, const Mesh &solid) {
             auto h = s.floor.under(p.x, p.y, std::max(y, q.at.y) + 1.2f, 0);
             if (!s.ground.inside(p.x, p.y, 8) || s.corridor(p.x, p.y) || !h.found || h.y < q.at.y - 9) { y = -1e9f; missing += .5; continue; }
             metres += .5;
-            if (y > -1e6f && simd_distance(p, last) < .9f && fabsf(h.y - y) > .35f) steps.push_back(p);
+            if (y > -1e6f && simd_distance(p, last) < .9f && fabsf(h.y - y) > .35f) steps.push_back({p, h.y - y, street});
             y = h.y;
             last = p;
         }
     };
     for (auto &l : net.links) {
         if (l.flags & (Network::Tunnel | Network::Service)) continue;
+        street = l.name;
         for (int lane = 0; lane < l.lanes; ++lane) {
             float y = -1e9f;
             P last{0, 0};
@@ -135,12 +138,12 @@ static void checkRoads(const Scene &s, const Mesh &solid) {
             }
         }
     }
-    std::vector<P> places;
-    for (P p : steps)
-        if (std::none_of(places.begin(), places.end(), [&](P q) { return simd_distance(p, q) < 14; })) places.push_back(p);
+    std::vector<Step> places;
+    for (auto &p : steps)
+        if (std::none_of(places.begin(), places.end(), [&](Step &q) { return simd_distance(p.at, q.at) < 14; })) places.push_back(p);
     printf("%.0f km of lanes, %zu places with a step of more than 35 cm\n", metres / 1000, places.size());
-    for (P p : places) printf("  step near %.0f, %.0f\n", p.x, p.y);
-    assert(metres > 700e3 && places.size() < 16);
+    for (auto &p : places) printf("  %+.2f m in %s near %.0f, %.0f\n", p.high, net.names[size_t(p.street)].empty() ? "a ramp" : net.names[size_t(p.street)].c_str(), p.at.x, p.at.y);
+    assert(metres > 700e3 && places.size() < 4);
     // Footbridges stand a storey or two above the ground, never like a tower.
     float highest = 0;
     for (auto &d : net.decks)

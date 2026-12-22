@@ -25,6 +25,7 @@ from osm import WALK, X0, X1, Z0, Z1  # noqa: E402
 FLUSH = .06            # a path this close to the ground is on it
 NEAR, EASE = .3, 12.   # a street this close bends down to the ground, over this many metres
 EDGE, CLOSE = .55, 4.  # metres of deck beyond the carriageway, and the widest gap that a split may leave
+WIDEST = 6.            # the widest gap between decks side by side that is closed
 STEP = 2.5             # metres between the points of a footbridge
 SLAB = .1              # the deck of a footbridge stands this far above its line, and paving .125 above a street
 CLEAR = {"rail": 6.3, "motorway": 5.7, "motorway_link": 5.7}  # from a street to the deck above it
@@ -190,6 +191,31 @@ class Walkways:
                     self.near[ids[-1]].append((ids[-2], d / n, slope))
         self.ways.append(dict(id=wid, ids=ids, over=t.get("bridge", "no") != "no", cls=t["highway"], level=t.get("level"), line=LineString([(x, z) for _, x, z in nodes])))
 
+    def level_crossings(self):
+        """Paths that share a point with a raised street or a road bridge cross it on its surface."""
+        self.on = np.zeros(len(self.p), bool)
+        for l in self.lines:
+            if not l["bridge"] or l["kind"] != "road":
+                continue
+            q = np.asarray(l["q"])
+            line = LineString(q)
+            s = np.r_[0, np.cumsum(np.hypot(*np.diff(q, axis=0).T))]
+            box = line.buffer(l["w"] / 2 + EDGE)
+            for w in self.ways:
+                if not w["line"].intersects(box):
+                    continue
+                ids = np.asarray(w["ids"])
+                d = shapely.distance(line, shapely.points(self.p[ids]))
+                for k in np.flatnonzero(d < .05):
+                    a = b = k
+                    while a and d[a - 1] < l["w"] / 2 + .4:
+                        a -= 1
+                    while b + 1 < len(ids) and d[b + 1] < l["w"] / 2 + .4:
+                        b += 1
+                    i = ids[a:b + 1]
+                    h = np.interp(shapely.line_locate_point(line, shapely.points(self.p[i])), s, l["y"])
+                    self.on[i], self.need[i], self.cap[i] = True, h, h
+
     def crossings(self):
         """How high each footbridge must be, from the streets and railways under or beside it."""
         odd = []
@@ -271,8 +297,13 @@ class Walkways:
         most = np.full(len(self.p), np.inf)
         for i in path - deck:
             stops = len({j for j, _, _ in self.near[i]}) < 2
-            if stops or len(tree.query(Point(*self.p[i]), predicate="within")):
+            crosses = len(tree.query(Point(*self.p[i]), predicate="within")) > 0
+            if stops or crosses:
                 most[i] = self.land[i]
+            if crosses:  # a stair or ramp ends at the kerb, not in the lane
+                for j, _, _ in self.near[i]:
+                    if j not in deck and len(tree.query(Point(*self.p[j]), predicate="dwithin", distance=1.6)):
+                        most[j] = self.land[j]
         heap = [(most[i], i) for i in np.flatnonzero(np.isfinite(most))]
         heapq.heapify(heap)
         while heap:
@@ -288,6 +319,7 @@ class Walkways:
 
     def solve(self):
         self.crossings()
+        self.level_crossings()
         joined = set()  # nodes that a path on the ground, or a street, reaches
         for w in self.ways:
             if not w["over"]:
@@ -342,12 +374,29 @@ class Walkways:
                 top = np.interp(s, *np.array(hull).T)
                 self.need[ids] = np.maximum(self.need[ids], top)
             y = self.settle()
-        self.y = np.minimum(y, self.landings())
+        self.y = np.where(self.on, y, np.minimum(y, self.landings()))
         return self.y
+
+    def streets(self):
+        """True for each point where a street, on the ground or raised, is the floor."""
+        on = self.on.copy()
+        for l in self.lines:
+            if l["kind"] != "road" or l["tunnel"]:
+                continue
+            q = np.asarray(l["q"])
+            line = LineString(q)
+            i = np.asarray(self.points.query(line, predicate="dwithin", distance=l["w"] / 2 + .4))
+            if len(i):
+                s = np.r_[0, np.cumsum(np.hypot(*np.diff(q, axis=0).T))]
+                at = shapely.line_locate_point(line, shapely.points(self.p[i]))
+                on[i] |= np.abs(self.y[i] - np.interp(at, s, l["y"])) < .5
+        return on
 
     def pieces(self):
         """Cut the ways into decks, ramps and stairs, leaving out what lies on the ground."""
         out, count = [], Counter()
+        self.points = shapely.STRtree(shapely.points(self.p))
+        street = self.streets()
         for w in self.ways:
             ids = np.asarray(w["ids"])
             p, y = self.p[ids], self.y[ids]
@@ -356,7 +405,8 @@ class Walkways:
                 continue
             s = np.r_[0, np.cumsum(np.hypot(*np.diff(p, axis=0).T))]
             slope = np.abs(np.diff(y)) / np.maximum(np.diff(s), .01)
-            kind = np.where((up[1:] < FLUSH) & (up[:-1] < FLUSH), 0, np.where(slope > STEEP, 2, 1))
+            on = street[ids]
+            kind = np.where((up[1:] < FLUSH) & (up[:-1] < FLUSH) | on[1:] & on[:-1], 0, np.where(slope > STEEP, 2, 1))
             i = 0
             while i < len(kind):
                 j = i
@@ -380,8 +430,10 @@ def resample(l, step):
     u = np.unique(np.r_[s, np.arange(0, s[-1], step)].round(3))
     u = u[np.r_[True, np.diff(u) > .4]]
     u[-1] = s[-1]
-    tilt = l.get("tilt", np.zeros((len(keep), 2)))[keep]
-    l["tilt"] = np.c_[np.interp(u, s, tilt[:, 0]), np.interp(u, s, tilt[:, 1])]
+    tilt = l["tilt"] if "tilt" in l else np.outer(l.get("lean", np.zeros(len(keep))), [1, -1]) * (l["w"] / 2 + EDGE)
+    l["tilt"] = np.c_[np.interp(u, s, tilt[keep, 0]), np.interp(u, s, tilt[keep, 1])]
+    if "lean" in l:
+        l["lean"] = np.interp(u, s, np.asarray(l["lean"])[keep])
     l["q"], l["y"] = np.c_[np.interp(u, s, q[:, 0]), np.interp(u, s, q[:, 1])], np.interp(u, s, y)
     return u
 
@@ -394,6 +446,8 @@ def lengthen(l, back, by, level):
     p = (l["q"][-1 if back else 0] + d / max(np.hypot(*d), 1e-6) * by)[None]
     for name, v in (("q", p), ("y", [level]), ("half", l["half"][-1 if back else 0][None]), ("met", l["met"][-1 if back else 0][None]), ("tilt", l["tilt"][-1 if back else 0][None])):
         l[name] = np.concatenate([l[name], v] if back else [v, l[name]])
+    if "lean" in l:
+        l["lean"] = np.pad(l["lean"], (0, 1) if back else (1, 0), mode="edge")
 
 
 def edges(lines):
@@ -401,7 +455,7 @@ def edges(lines):
     decks = [l for l in lines if l["bridge"] and l["kind"] == "road"]
     joints = defaultdict(list)
     for l in decks:
-        l["raw"] = l["q"], l["y"]  # so that this step can run again
+        l["raw"] = {k: l[k] for k in ("q", "y", "lean") if k in l}  # so that this step can run again
         l["s"] = resample(l, 4)
         l["half"] = np.full((len(l["q"]), 2), l["w"] / 2 + EDGE)
         l["met"] = np.zeros((len(l["q"]), 2), bool)
@@ -470,14 +524,49 @@ def edges(lines):
     for l, *end in longer:
         lengthen(l, *end)
     for l in decks:
+        l["tilt"] = l["tilt"] * l["half"] / (l["w"] / 2 + EDGE)
+    beside(decks, count)
+    for l in decks:
         del l["s"], l["line"]
     print("deck edges:", dict(count))
+
+
+def beside(decks, count):
+    """Close the narrow gaps between decks that run side by side at about one level, such as an island in a junction
+    on a bridge. Both edges move to the middle of the gap, and to the height half way between the two."""
+    tree = shapely.STRtree([l["line"] for l in decks])
+    for m, l in enumerate(decks):
+        q, y = l["q"], l["y"]
+        t = np.gradient(q, axis=0)
+        t /= np.maximum(np.hypot(*t.T), 1e-6)[:, None]
+        for n in tree.query(l["line"], predicate="dwithin", distance=l["w"] / 2 + 16):
+            o = decks[n]
+            if n == m:
+                continue
+            at = shapely.line_locate_point(o["line"], shapely.points(q))
+            d = shapely.distance(o["line"], shapely.points(q))
+            gap = d - (l["w"] + o["w"]) / 2 - 2 * EDGE
+            s = np.r_[0, np.cumsum(np.hypot(*np.diff(o["q"], axis=0).T))]
+            level = np.interp(at, s, o["y"])
+            off = shapely.get_coordinates(shapely.line_interpolate_point(o["line"], at)) - q
+            across = t[:, 1] * off[:, 0] - t[:, 0] * off[:, 1]  # positive to the left
+            good = (at > .3) & (at < s[-1] - .3) & (gap > -1) & (gap < WIDEST) & (np.abs(level - y) < 1.2) & (np.abs(across) > .8 * d)
+            for k, side in ((0, across > 0), (1, across < 0)):
+                i = np.flatnonzero(good & side)
+                if not len(i):
+                    continue
+                # Decks on one level overlap, so that no wedge stays open where both of them bend.
+                wide = d[i] * l["w"] / (l["w"] + o["w"]) + np.where(np.abs(level[i] - y[i]) < .7, 1.4, .1)
+                l["half"][i, k] = np.maximum(l["w"] / 2 + .1, wide)
+                l["tilt"][i, k] = (level[i] - y[i]) * wide / np.maximum(d[i], .1)
+                l["met"][i, k] = True
+                count["side by side"] += len(i)
 
 
 def main(build):
     lines = [l for l in pickle.loads((build / "levels.pkl").read_bytes()) if l["kind"] in ("road", "rail") and not l.get("approach")]
     for l in lines:
-        l["q"], l["y"] = l.pop("raw", (l["q"], l["y"]))
+        l.update(l.pop("raw", {}))
         for name in ("tilt", "half", "met"):
             l.pop(name, None)
     osm = pickle.loads((build / "osm.pkl").read_bytes())

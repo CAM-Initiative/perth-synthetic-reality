@@ -23,7 +23,7 @@ These files hold everything that the Mac app draws and simulates at street level
 - **Signals** stand where OpenStreetMap maps them: 174 junctions and 43 crossings between junctions. The phases and timing are designed for the shape of each junction. They are not Main Roads' own timings.
 - **People** follow mapped footpaths. How many there are is estimated from the street, the hour and the day.
 - **Terrain** comes from a 30 metre surface model, which turns the cliffs of Kings Park into a long slope. `levels.py` carries the level of the park out to the edge that OpenStreetMap maps and drops from there. Heights near that edge are therefore estimates.
-- **Bridges** are mapped without heights. `levels.py` gives each one room for whatever passes beneath it, and `footbridges.py` brings streets, ramps and stairs down to the ground from there. Their slopes are therefore estimates.
+- **Bridges** are mapped without heights. `levels.py` gives each one room for whatever passes beneath it and lays every junction in one plane, and `footbridges.py` brings streets, ramps and stairs down to the ground from there. Their slopes are therefore estimates.
 - **New buildings.** The photographs of the WACA Ground and of ECU City show them before they were finished in 2026. The WACA's northern pavilion and ECU City's glass follow written descriptions, so their details are estimates.
 - **Trees** in the City of Perth stand at their surveyed positions with their recorded species. Elsewhere they are placed by land use.
 

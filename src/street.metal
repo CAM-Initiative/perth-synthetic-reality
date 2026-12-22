@@ -367,6 +367,20 @@ int coverAt(float2 cell,texture2d<float> cover){
     float2 size=float2(cover.get_width(),cover.get_height());
     return int(cover.read(uint2(clamp(cell,float2(0.),size-1.))).r*255.+.5)%32;
 }
+// The commonest of the four nearest cells.
+int coverNear(float2 g,texture2d<float> cover){
+    float2 c=floor(g),t=g-c;
+    float4 w=float4((1.-t.x)*(1.-t.y),t.x*(1.-t.y),(1.-t.x)*t.y,t.x*t.y);
+    int c0=coverAt(c,cover),c1=coverAt(c+float2(1.,0.),cover),c2=coverAt(c+float2(0.,1.),cover),c3=coverAt(c+1.,cover);
+    int best=c0;float bw=w.x+(c1==c0?w.y:0.)+(c2==c0?w.z:0.)+(c3==c0?w.w:0.);
+    float b1=w.y+(c2==c1?w.z:0.)+(c3==c1?w.w:0.);
+    if(b1>bw){best=c1;bw=b1;}
+    float b2=w.z+(c3==c2?w.w:0.);
+    if(b2>bw){best=c2;bw=b2;}
+    if(w.w>bw)best=c3;
+    return best!=0?best:c0!=0?c0:c1!=0?c1:c2!=0?c2:c3!=0?c3:1;
+}
+bool laid(int c){return c==1||c==8||c==10||c==11;}
 Skin earth(float3 P,float3 N,int data,constant Frame &f,texture2d_array<float> colour,texture2d_array<float> detail,
            texture2d<float> noises,texture2d<float> cover){
     float2 p=P.xz;
@@ -386,19 +400,11 @@ Skin earth(float3 P,float3 N,int data,constant Frame &f,texture2d_array<float> c
         mul*=mix(.72,1.,smoothstep(0.,.006,seam)*.6+.4);
         mul*=.92+.16*noises.sample(tiled,float2(q.x*.006,q.y*.41)).b;
     }else if(k==0){
-        float2 g=p+(noises.sample(tiled,p*.13).rg-.5)*1.7-.5-f.region.xy;
-        float2 c=floor(g),t=g-c;
+        float2 g=p-.5-f.region.xy;
         float n=saturate((noises.sample(tiled,p*.019).r*.62+noises.sample(tiled,p*.083).g*.38-.5)*1.9+.5);
-        // The commonest of the four nearest cells, softened by noise.
-        float4 w=float4((1.-t.x)*(1.-t.y),t.x*(1.-t.y),(1.-t.x)*t.y,t.x*t.y);
-        int c0=coverAt(c,cover),c1=coverAt(c+float2(1.,0.),cover),c2=coverAt(c+float2(0.,1.),cover),c3=coverAt(c+1.,cover);
-        int best=c0;float bw=w.x+(c1==c0?w.y:0.)+(c2==c0?w.z:0.)+(c3==c0?w.w:0.);
-        float b1=w.y+(c2==c1?w.z:0.)+(c3==c1?w.w:0.);
-        if(b1>bw){best=c1;bw=b1;}
-        float b2=w.z+(c3==c2?w.w:0.);
-        if(b2>bw){best=c2;bw=b2;}
-        if(w.w>bw)best=c3;
-        if(best==0)best=c0!=0?c0:c1!=0?c1:c2!=0?c2:c3!=0?c3:1;
+        // Lawn, bush and garden beds run into each other. Paving, car parks, decks and courts keep straight edges.
+        int best=coverNear(g,cover),loose=coverNear(g+(noises.sample(tiled,p*.13).rg-.5)*1.7,cover);
+        if(!laid(best)&&!laid(loose))best=loose;
         int l=coverLayer(best,n),other=l;
         float share=0.;
         if(best==3||best==5||best==12){
