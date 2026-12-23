@@ -53,6 +53,14 @@ def turn(a, b):
     return (b - a + math.pi) % (2 * math.pi) - math.pi
 
 
+# The hand-made part of Riverside Drive (src/drive.hpp) runs dead straight. Near Victoria Avenue it lies up to a lane's width beside
+# the mapped road, and it has two lanes each way where the map has a third for turning. Start and end of a stretch, its lanes and
+# width, and how far left of the map the middle of the drawn road is after so many metres.
+DRAWN = [((941, 103), (867, 67), 2, 7.6, [(0, 0), (14, 0), (40, -.25), (66, -.35), (72, -.05), (78, .3), (82, .45)]),
+         ((866, 55), (1673, 377), 2, 7.6, [(0, -1.3), (10, -1.15), (17, -.75), (40, -.2), (62, 0)]),
+         ((804, 29), (857, 51), 2, 7.6, [(0, -.6), (57, -.7)])]
+
+
 class Network:
     def __init__(self, osm):
         self.osm = osm
@@ -314,11 +322,28 @@ class Network:
         self.ends, self.inside, self.xy = ends, inside, xy
         return groups, find
 
+    def follow(self, edges):
+        """Lay the lanes along the hand-made road where it strays from the map."""
+        for start, end, lanes, wide, shift in DRAWN:
+            e = next(e for e in edges if e["oneway"] and np.hypot(*(e["p"][0] - start)) < 3 and np.hypot(*(e["p"][-1] - end)) < 3)
+            s = np.r_[0, np.cumsum(np.hypot(*np.diff(e["p"], axis=0).T))]
+            at, left = np.array(shift, float).T
+            extra = [u for u in np.arange(4, min(at[-1] + 4, s[-1] - 2), 4.) if abs(s - u).min() > 1]
+            u = np.sort(np.r_[s, extra])
+            known = dict(zip(s, e["ids"]))
+            p = np.c_[np.interp(u, s, e["p"][:, 0]), np.interp(u, s, e["p"][:, 1])]
+            way = np.gradient(p, axis=0)
+            way /= np.hypot(*way.T)[:, None]
+            e["p"] = p + np.c_[way[:, 1], -way[:, 0]] * np.interp(u, at, left)[:, None]
+            e["ids"] = [known.get(v, -(e["way"] * 1000000 + int(v * 10) + int(start[0]) * 10000)) for v in u]
+            e["fwd"], e["w"] = lanes, wide
+
     def build(self):
         edges, xy = self.edges()
         self.measure(edges)
         self.ease(edges)
         self.align(edges)
+        self.follow(edges)
         groups, find = self.cluster(edges, xy)
         self.edges_ = edges
         order = {g: i for i, g in enumerate(groups)}

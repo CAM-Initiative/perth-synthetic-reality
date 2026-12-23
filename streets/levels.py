@@ -28,6 +28,7 @@ from tunnel import bored, mouths  # noqa: E402
 STEP, CELL, PAD = 8.0, 2.0, 240
 ROAD = .175  # a carriageway lies this far above the terrain grid
 RIM = .092   # the road of the hand-made foreshore strip lies this much lower
+FILM = (866, 886, 2.46)  # x and height of the last metres of the level road on Riverside Drive (surface in src/drive.hpp)
 TILT = .12   # the steepest that a junction lies on a hill
 BORE = 7.6   # from the road of the Northbridge Tunnel to the streets above: 5.2 m of room, then the roof
 APART = 1.5  # metres between streets on different levels; less than that is a slope or a junction on a hill
@@ -121,8 +122,9 @@ def smoothstep(t):
     return t * t * (3 - 2 * t)
 
 
-def foreshore():
-    rows = json.loads((Path(__file__).parent / "corridor.json").read_text())
+def foreshore(part="strip"):
+    """The strip that keeps its hand-made ground, or only the older roads in it."""
+    rows = json.loads((Path(__file__).parent / "corridor.json").read_text())[part]
     return shapely.union_all([shapely.Polygon(r[0], r[1:]) for r in rows])
 
 
@@ -302,7 +304,8 @@ def climbs(lines, xy):
 
 
 def siblings(lines, xy):
-    """Where one street splits off another, the two stay level for as long as their carriageways overlap.
+    """Where one street splits off another, the two stay level for as long as their carriageways overlap, and again where
+    they touch after a narrow gap.
 
     Returns the points of one, each with the two points of the other that it lies between, and the share of the second.
     """
@@ -358,9 +361,10 @@ def siblings(lines, xy):
                 for i, w in zip(na[1:], wa[1:]):
                     p = shapely.Point(xy[i])
                     j = min(max(1, int(np.searchsorted(s, line.project(p)))), len(s) - 1)
-                    if line.distance(p) > (w + wb[j]) / 2 - .3 or i in nb_:
+                    gap = line.distance(p) - (w + wb[j]) / 2
+                    if gap > 3 or i in nb_:
                         break
-                    if (i, nb_[j]) in done:
+                    if gap > -.3 or (i, nb_[j]) in done:
                         continue
                     done.add((i, nb_[j]))
                     tied.append((i, nb_[j - 1], nb_[j]))
@@ -578,7 +582,11 @@ def solve(net, osm, terrain, river, baked, strip):
     top, on = baked(xy)
     for i in np.flatnonzero(on & (flags[:, 0] > 0)):
         y[i], fixed[i] = top[i], True
-    fixed |= shapely.dwithin(strip, shapely.points(xy), 3) & (flags[:, 0] + flags[:, 1] == 0)
+    near_strip = shapely.dwithin(strip, shapely.points(xy), 3) & (flags[:, 0] + flags[:, 1] == 0)
+    fixed |= near_strip
+    # Streets that carry the road of the film set on begin at its height.
+    film = near_strip & (xy[:, 0] > FILM[0]) & (xy[:, 0] < FILM[1]) & (xy[:, 1] > 48) & (xy[:, 1] < 92)
+    y[film] = dem[film] = FILM[2] - ROAD
     # Let the approaches of a crossing, and of a bridge that is already there, depart from the terrain.
     seeds = {i for pair in up + low for i in pair} | set(np.flatnonzero(fixed).tolist())
     dist = {i: 0.0 for i in seeds}

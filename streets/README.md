@@ -21,7 +21,7 @@ These files hold everything that the Mac app draws and simulates at street level
 
 - **Buses** run the published trips for the date and time shown in the app. They keep to the mapped streets of their route and wait at the lights, so they can run late as real ones do. The feed has no passenger numbers, so the number of people on board is a guess from the hour.
 - **Traffic** starts from the weekday counts in Main Roads' Metropolitan Traffic Digest and a daily pattern. Streets without a count use a typical figure for their class. Each driver then follows lanes, gives way and obeys the signals. Bus stations, bus ramps and bus lanes that the map closes to cars carry buses alone.
-- **Junctions.** The map draws each street to the middle of a junction. `pack_network.py` works out where its lanes really end, and the stop lines, arrows and signals stand there. Where two roads merge or part, `network.py` gives each its own lanes. Where the map draws the two directions of a street closer together than their lanes are wide, the app moves both over and paints a double line between them.
+- **Junctions.** The map draws each street to the middle of a junction. `pack_network.py` works out where its lanes really end, and the stop lines, arrows and signals stand there. Where two roads merge or part, `network.py` gives each its own lanes. `ground.py` follows every lane and turn with the wheels of a car, or of a bus on bus roads, and keeps the kerbs out of their way. The islands between carriageways and slip roads fill what is left, so their shapes are estimates unless the map has them. Where the map draws the two directions of a street closer together than their lanes are wide, the app moves both over and paints a double line between them.
 - **Signals** stand where OpenStreetMap maps them: 171 junctions and 39 crossings between junctions. The phases and timing are designed for the shape of each junction. They are not Main Roads' own timings.
 - **People** follow mapped footpaths. How many there are is estimated from the street, the hour and the day. Building workers are out on workdays, and jackets and jumpers in the cooler months.
 - **The Northbridge Tunnel** lies where the map draws it, with three lanes each way and an exit every 60 metres. How deep it runs, how steeply it dips at the mouths and the widths of its walls are estimates. `network.py` rounds the corners of the mapped line, and `levels.py` keeps the tunnel at least 7 metres below the streets above. The leaf pattern on the terracotta portals is drawn for this project and does not copy the artwork there. The unnamed slip roads share the traffic count of the tunnel.
@@ -43,8 +43,9 @@ python streets/osm.py geo/raw/Perth.osm.pbf build/streets/osm.pkl
 python streets/network.py build/streets/osm.pkl build/streets/network.pkl
 python streets/levels.py build/streets geo/height.npy geo/river.wkb data/geo.bin
 python streets/footbridges.py build/streets
-python streets/ground.py build/streets geo && python streets/pack_ground.py build/streets streets
 python streets/pack_network.py build/streets streets data/geo.bin
+clang++ -std=c++20 -O2 streets/paths.cpp -lz -o build/paths && build/paths build/streets/paths.f32
+python streets/ground.py build/streets geo && python streets/pack_ground.py build/streets streets
 python streets/tunnel.py build/streets streets
 python streets/buildings.py build/streets geo && python streets/pack_buildings.py build/streets streets
 python streets/openness.py build/streets streets
@@ -52,6 +53,8 @@ python streets/footways.py build/streets streets
 python streets/transit.py GTFS_FOLDER build/streets streets
 python streets/textures.py streets && python streets/trees.py streets
 ```
+
+`paths.cpp` needs a Mac, because it reads the packed streets through the app's own headers. `corridor.py` finds the outline of the strip that keeps its hand-made roads. It needs a dump of the triangles of those roads, so run it only after you change them.
 
 `people.py` also needs Blender's Python module, `embreex`, `trimesh`, `pillow` and files from Microsoft Rocketbox. The usage line at the top of each script lists its arguments.
 

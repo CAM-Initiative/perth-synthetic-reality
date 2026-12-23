@@ -68,6 +68,8 @@ struct Scene {
         for (int pass = 0; pass < 2; ++pass)
             for (auto &b : buildings)
                 if (b.kept == bool(pass)) fill(b, pass ? 2 : 1);
+        auto edge = groundPack.get<float>("cut");
+        for (size_t i = 0; i < edge.rows; ++i) cuts.push_back({P{edge[i][0], edge[i][1]}, P{edge[i][2], edge[i][3]}});
         auto open = groundPack.get<float>("clearing");
         for (size_t i = 0; i < open.rows; ++i) clearings.push_back(V{open[i][0], open[i][1], open[i][2]});
         for (auto &b : buildings) Landmarks::lawns(b, clearings);
@@ -115,24 +117,146 @@ struct Scene {
         size_t out = 0;
         for (size_t i = 0; i + 2 < count; i += 3)
             if (fencing(v + i) ? trim(v + i) : !replaces(v + i)) {
-                if (v[i].kind == 5 && hem(v[i], v[i + 1], v[i + 2], more)) continue;
+                if (v[i].kind == 5) {
+                    // Every place in the strip has a surface of its own. The old terrain only closes cracks from below.
+                    for (int k = 0; k < 3; ++k)
+                        if (ground.inside(v[i + k].x, v[i + k].z, 2) && nearStrip(v[i + k].x, v[i + k].z)) v[i + k].y -= .3f;
+                    if (hem(v[i], v[i + 1], v[i + 2], more)) continue;
+                }
                 if (out != i) std::copy_n(v + i, 3, v + out);
                 out += 3;
             }
         verge = {};
         return out;
     }
+    // Where a road crosses the edge of the strip, from one side of it to the other (cuts in streets/pack_ground.py).
+    struct Cut {
+        P a, b;
+        float side(P p) const { return ((b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x)) / simd_distance(a, b); } // metres into the strip
+    };
+    std::vector<Cut> cuts;
+    // End the hand-made roads exactly at the edge of the strip. set: this is the detailed street, which stays inside it but
+    // for two places: the piece of Riverside Drive that JOIN in streets/corridor.py gives to the general streets, and
+    // Mounts Bay Road, which ran on past the edge of the old map.
+    void trimRoads(std::vector<float> &mesh, bool set) const {
+        const auto rim = groundPack.get<float>("rim"), inner = groundPack.get<float>("inner");
+        constexpr float size = 24;
+        struct Box { P low, high; bool meets(const Box &o) const { return low.x <= o.high.x && o.low.x <= high.x && low.y <= o.high.y && o.low.y <= high.y; } };
+        auto around = [](std::initializer_list<P> all) { Box b{P{1e9f, 1e9f}, P{-1e9f, -1e9f}}; for (P p : all) { b.low = simd_min(b.low, p); b.high = simd_max(b.high, p); } return b; };
+        std::unordered_map<int64_t, std::array<std::vector<int>, 2>> cells;
+        auto visit = [&](const Box &b, auto &&use) {
+            for (int j = int(floorf(b.low.y / size)); j <= int(floorf(b.high.y / size)); ++j)
+                for (int i = int(floorf(b.low.x / size)); i <= int(floorf(b.high.x / size)); ++i) use(int64_t(j) * 100000 + i);
+        };
+        std::vector<Box> edges, parts;
+        for (size_t i = 0; i < rim.rows; ++i) edges.push_back(around({P{rim[i][0], rim[i][1]}, P{rim[i][2], rim[i][3]}}));
+        for (size_t i = 0; i < inner.rows; ++i) parts.push_back(around({P{inner[i][0], inner[i][1]}, P{inner[i][2], inner[i][3]}, P{inner[i][4], inner[i][5]}}));
+        for (size_t i = 0; i < edges.size(); ++i) visit(edges[i], [&](int64_t c) { cells[c][0].push_back(int(i)); });
+        for (size_t i = 0; i < parts.size(); ++i) visit(parts[i], [&](int64_t c) { cells[c][1].push_back(int(i)); });
+        std::vector<float> out;
+        out.reserve(mesh.size());
+        std::vector<int> found;
+        for (size_t i = 0; i + 48 <= mesh.size(); i += 48) {
+            const float *t = &mesh[i];
+            const P c = P{t[0] + t[16] + t[32], t[2] + t[18] + t[34]} / 3;
+            const bool join = c.x > 860 && c.x < 955 && c.y > 30 && c.y < 132 && std::max({t[1], t[17], t[33]}) < 2.81f, end = c.x < -1960 && c.y > 1150;
+            if (set && !join && !end) {
+                out.insert(out.end(), t, t + 48);
+                continue;
+            }
+            const Box own = around({P{t[0], t[2]}, P{t[16], t[18]}, P{t[32], t[34]}});
+            bool crossed = false;
+            found.clear();
+            visit(own, [&](int64_t q) {
+                auto it = cells.find(q);
+                if (it == cells.end()) return;
+                for (int e : it->second[0]) crossed |= edges[size_t(e)].meets(own);
+                found.insert(found.end(), it->second[1].begin(), it->second[1].end());
+            });
+            if (!crossed) {
+                if (corridor(c.x, c.y)) out.insert(out.end(), t, t + 48);
+                continue;
+            }
+            std::sort(found.begin(), found.end());
+            found.erase(std::unique(found.begin(), found.end()), found.end());
+            for (int q : found) {
+                if (!parts[size_t(q)].meets(own)) continue;
+                // What the triangle and this part of the strip have in common: up to six corners.
+                std::array<std::array<float, 16>, 8> now, next;
+                int n = 3;
+                for (int k = 0; k < 3; ++k) std::copy_n(t + k * 16, 16, now[size_t(k)].data());
+                for (int side = 0; side < 3 && n; ++side) {
+                    const P a{inner[size_t(q)][side * 2], inner[size_t(q)][side * 2 + 1]}, b{inner[size_t(q)][(side * 2 + 2) % 6], inner[size_t(q)][(side * 2 + 3) % 6]};
+                    auto far = [&](const std::array<float, 16> &v) { return (b.x - a.x) * (v[2] - a.y) - (b.y - a.y) * (v[0] - a.x); };
+                    int m = 0;
+                    for (int k = 0; k < n; ++k) {
+                        const auto &v = now[size_t(k)], &w = now[size_t((k + 1) % n)];
+                        const float s = far(v), e = far(w);
+                        if (s >= 0) next[size_t(m++)] = v;
+                        if ((s >= 0) != (e >= 0)) {
+                            for (size_t f = 0; f < 16; ++f) next[size_t(m)][f] = v[f] + (w[f] - v[f]) * s / (s - e);
+                            ++m;
+                        }
+                    }
+                    std::swap(now, next);
+                    n = m;
+                }
+                for (int k = 1; k + 1 < n; ++k)
+                    for (int j : {0, k, k + 1}) out.insert(out.end(), now[size_t(j)].begin(), now[size_t(j)].end());
+            }
+        }
+        // The older asphalt is darker and bluer. It takes the tone of the general streets towards the line.
+        constexpr float reach = 60, lift[] = {.74f, .67f, .57f};
+        for (size_t i = 0; i < out.size(); i += 16) {
+            if (out[i + 3] != 15 && out[i + 3] != 17) continue;
+            const P p{out[i], out[i + 2]};
+            float much = 0;
+            for (auto &q : cuts) {
+                const float far = simd_distance(q.a, q.b), e = simd_dot(p - q.a, q.b - q.a) / far, s = q.side(p);
+                const float aside = 3 + .12f * std::max(s, 0.f); // roads bend
+                if (s > -far && s < reach && e > -aside && e < far + aside) much = std::max(much, 1 - smooth01(std::clamp(s / reach, 0.f, 1.f)));
+            }
+            for (int k = 0; k < 3; ++k) out[i + size_t(12 + k)] *= 1 + lift[k] * much;
+        }
+        mesh.swap(out);
+    }
+    // Close the edge of the strip with a low face wherever the ground on one side of it is higher. Needs the floor.
+    void closeRim(Mesh &out) const {
+        const auto rim = groundPack.get<float>("rim");
+        for (size_t i = 0; i < rim.rows; ++i) {
+            const P a{rim[i][0], rim[i][1]}, b{rim[i][2], rim[i][3]};
+            const float length = simd_distance(a, b);
+            if (length < .05f || !ground.inside(a.x, a.y, 2) || !ground.inside(b.x, b.y, 2)) continue;
+            const P along = (b - a) / length, left = leftOf(along);
+            const int steps = std::max(1, int(std::ceil(length / 1.2f)));
+            struct Pair { float high, low; bool rising; } last{0, 0, false};
+            P from = a;
+            for (int k = 0; k <= steps; ++k) {
+                const P p = a + along * (length * std::clamp(float(k) / float(steps), .02f / length, 1 - .02f / length));
+                const P l = p + left * .10f, r = p - left * .10f;
+                const float guess = ground.surface(p.x, p.y);
+                const Floor::Hit h = floor.about(l.x, l.y, guess, 1.2f), g = floor.about(r.x, r.y, guess, 1.2f);
+                const Pair now{std::max(h.found ? h.y : guess, g.found ? g.y : guess), std::min(h.found ? h.y : guess, g.found ? g.y : guess), (h.found ? h.y : guess) > (g.found ? g.y : guess)};
+                if (k && std::max(last.high - last.low, now.high - now.low) > .02f) {
+                    const P n = (now.high - now.low > last.high - last.low ? now.rising : last.rising) ? -left : left;
+                    const V A{from.x, last.low - .3f, from.y}, B{p.x, now.low - .3f, p.y}, C{p.x, now.high - .004f, p.y}, D{from.x, last.high - .004f, from.y};
+                    for (V v : {A, B, C, A, C, D}) out.push_back({v.x, v.y, v.z, float(Solid), n.x, 0, n.y, code(Precast, Matte), simd_dot(P{v.x, v.z} - a, along), v.y, 0, 0, .56f, .53f, .48f, 0});
+                }
+                last = now;
+                from = p;
+            }
+        }
+    }
     // Three meshes by how far they stay useful: solid always, marks for a few blocks, fine close up.
     // known: posts placed by the older street layer, and the lamps among them.
     void build(Mesh &solid, Mesh &marks, Mesh &fine, const std::vector<P> &known, const std::vector<P> &lit = {}) {
-        auto outside = [&](float x, float z) { return !corridor(x, z); };
         struct Skip {
             const Scene &s;
             bool operator()(float x, float z) const { return s.corridor(x, z) || !s.ground.inside(x, z, 3); }
             // The strip has no bridges of its own.
             bool operator()(float x, float z, float y) const { return (*this)(x, z) && !(s.corridor(x, z) && y > s.ground.surface(x, z) + 2); }
         } skip{*this};
-        ground.build(groundPack, solid, outside);
+        ground.build(groundPack, solid);
         Furniture extras{ground, network, signals, font, floor, obstacles, ways, {}};
         extras.decks(solid);
         std::vector<simd_float4> cuttings;

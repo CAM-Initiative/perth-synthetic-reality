@@ -1001,10 +1001,10 @@ struct World {
         return h;
     }
     float roadHeight(float x, float z, bool deck) const {
-        if (riverside(x, z))
-            return drive::surface;
         if (!deck && general(x, z))
             return streets->ground.road(x, z);
+        if (riverside(x, z))
+            return drive::surface;
         float y = terrain(x, z);
         if (narrows(x, z)) {
             if (deck) {

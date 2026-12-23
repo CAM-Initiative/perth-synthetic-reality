@@ -175,7 +175,8 @@ def setup(build):
     for k in ("land", "road"):
         G[k] = clean(shapely.set_precision(G[k].difference(strip), .01), 1, .5)
     G["paths"] = {k: clean(shapely.set_precision(g.difference(strip), .01), .5, .5) for k, g in G["paths"].items()}
-    STATE["strip"] = strip
+    STATE["older"] = foreshore("roads")
+    shapely.prepare(STATE["older"])
     decks = [LineString(l["q"]).buffer(l["w"] / 2 + .8, cap_style="flat") for l in lines if l["bridge"] and l["kind"] == "road"]
     STATE["decks"] = shapely.union_all([*decks, G["cuttings"].buffer(.4)])
     shapely.prepare(STATE["decks"])
@@ -191,6 +192,42 @@ def setup(build):
     STATE["segs"], STATE["dirs"] = shapely.STRtree(segs), np.array(dirs)
     beach = STATE["G"]["cover"]
     STATE["cover"] = beach
+
+
+def outline(strip):
+    """The edges of the strip, and triangles that fill it. The hand-made roads end where these do, a hand's breadth past
+    the line so that no crack is left between them and the general streets."""
+    edges, inner = [], []
+    for q in parts(strip):
+        edges += [(*a, *b) for r in (q.exterior, *q.interiors) for a, b in zip(r.coords, r.coords[1:])]
+        for t in shapely.get_parts(shapely.constrained_delaunay_triangles(q.buffer(.07, join_style="mitre"))):
+            a, b, c = np.asarray(t.exterior.coords)[:3]
+            turn = np.sign((b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]))
+            inner.append((*a, *b, *c) if turn > 0 else (*a, *c, *b))
+    return np.array(edges, "f4"), np.array(inner, "f4")
+
+
+def cuts(net, strip):
+    """Where a road crosses the edge of the strip: the points at both sides of it, a then b, with the strip where
+    (b - a) x (p - a) is above zero. The two asphalts blend there."""
+    out = []
+    shapely.prepare(strip)
+    for l in net["links"]:
+        line = LineString(l["p"])
+        if l["tunnel"] or l["bridge"] or not line.intersects(strip.boundary):
+            continue
+        for at in shapely.get_parts(line.intersection(strip.boundary)):
+            if at.geom_type != "Point":
+                continue
+            s, c = line.project(at), np.asarray(at.coords[0])
+            t = np.subtract(line.interpolate(min(line.length, s + 1)).coords[0], line.interpolate(max(0, s - 1)).coords[0])
+            t /= np.hypot(*t)
+            ahead, behind = (strip.contains(shapely.Point(c + t * d)) for d in (2, -2))
+            if ahead != behind:
+                d = t if ahead else -t
+                n = np.array([d[1], -d[0]]) * l["w"] / 2
+                out.append([*(c - n), *(c + n)])
+    return np.array(out, "f4").reshape(-1, 4)
 
 
 def edge_lines(cell, road, water):
@@ -217,9 +254,13 @@ def edge_lines(cell, road, water):
                 kind = np.where(sand | wild, BEACH, WALL)
             else:
                 near = STATE["tree"].nearest(shapely.points(mid))
-                kind = np.where(STATE["soft"][near], SOFT, KERB)
+                t = np.diff(p, axis=0)
+                beside = mid + np.c_[t[:, 1], -t[:, 0]] / np.maximum(np.hypot(*t.T), 1e-6)[:, None] * .9
+                j, i = np.clip((beside[:, 1] - Z0).astype(int), 0, STATE["cover"].shape[0] - 1), np.clip((beside[:, 0] - X0).astype(int), 0, STATE["cover"].shape[1] - 1)
+                paved = (STATE["cover"][j, i] & 32 > 0) | (STATE["cover"][j, i] & 31 == 1)
+                kind = np.where(STATE["soft"][near] & ~paved, SOFT, KERB)
                 kind[shapely.contains(STATE["decks"], shapely.points(mid))] = NONE
-                kind[shapely.dwithin(STATE["strip"], shapely.points(mid), .35)] = NONE
+                kind[shapely.dwithin(STATE["older"], shapely.points(mid), .35)] = NONE  # one road carries on in the other
             start = 0
             for k in range(1, len(kind) + 1):
                 if k == len(kind) or kind[k] != kind[start]:
@@ -295,11 +336,13 @@ if __name__ == "__main__":
     # Open lawn that no tree may stand on, as circles along the grass avenues.
     vistas = pickle.loads((build / "ground.pkl").read_bytes())["vistas"]
     clearing = [(p.x, p.y, half) for line, half in vistas for p in (line.interpolate(s) for s in np.arange(0, line.length + 6, 6))]
+    rim, inner = outline(foreshore())
     raw, size = write(out / "ground.gz", dict(
         frame=np.array([X0, Z0, X1, Z1, TILE, 4, grid.shape[1], grid.shape[0]], "f4"),
         height=delta(grid), lift=lifts(foreshore()), cover=cover,
         mesh=np.array(table, "i4"), xz=np.vstack(xz), idx=np.vstack(idx), turn=np.concatenate(turn),
-        run=np.array(runs, "i4"), line=np.vstack(line), clearing=np.array(clearing, "f4")))
+        run=np.array(runs, "i4"), line=np.vstack(line), clearing=np.array(clearing, "f4"),
+        cut=cuts(pickle.loads((build / "network.pkl").read_bytes()), foreshore()), rim=rim, inner=inner))
     count = np.zeros(len(KINDS), int)
     for r in table:
         count[r[2]] += r[6]

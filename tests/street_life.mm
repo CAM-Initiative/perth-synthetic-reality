@@ -178,6 +178,31 @@ static void checkRoads(const Scene &s, const Mesh &solid) {
     printf("%.0f km of lanes, %zu places with a step of more than 35 cm\n", metres / 1000, places.size());
     for (auto &p : places) printf("  %+.2f m in %s near %.0f, %.0f\n", p.high, net.names[size_t(p.street)].empty() ? "a ramp" : net.names[size_t(p.street)].c_str(), p.at.x, p.at.y);
     assert(metres > 700e3 && places.size() < 4);
+    // In the middle of a lane, and on the way through a junction, all wheels of a car stay clear of the kerbs.
+    double rolled = 0, over = 0;
+    auto wheels = [&](auto pose, float from, float to) {
+        for (float at = from; at <= to; ++at) {
+            auto q = pose(at);
+            P p{q.at.x, q.at.z}, n = leftOf(q.dir) * .85f;
+            if (!s.ground.inside(p.x, p.y, 8) || s.corridor(p.x, p.y)) continue;
+            auto h = s.floor.about(p.x, p.y, q.at.y, .62f);
+            if (!h.found) continue;
+            for (float side : {-1.f, 1.f}) {
+                const P to = p + n * side;
+                if (s.corridor(to.x, to.y)) continue;
+                auto w = s.floor.about(to.x, to.y, h.y, .62f);
+                ++rolled;
+                over += !w.found || fabsf(w.y - h.y) > .09f;
+            }
+        }
+    };
+    for (auto &l : net.links)
+        if (!(l.flags & Network::Tunnel))
+            for (int lane = 0; lane < l.lanes; ++lane) wheels([&](float at) { return net.lane(l, at, lane); }, l.from, l.end);
+    for (auto &t : net.turns)
+        if (!(net.links[size_t(t.from)].flags & Network::Tunnel) && t.kind != Network::Around) wheels([&](float at) { return net.through(t, at); }, 0, t.length);
+    printf("a wheel on a kerb for %.0f of %.0f m\n", over, rolled);
+    assert(rolled > 1.5e6 && over < rolled * .001);
     // Footbridges stand a storey or two above the ground, never like a tower.
     float highest = 0;
     for (auto &d : net.decks)

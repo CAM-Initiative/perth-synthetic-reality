@@ -69,7 +69,7 @@ struct Ground {
     }
 
     // Triangles for the renderer, tile by tile so that culling blocks stay compact.
-    template <class Keep> void build(const Pack &pack, Mesh &out, Keep keep) const {
+    void build(const Pack &pack, Mesh &out) const {
         auto mesh = pack.get<int32_t>("mesh");
         auto xz = pack.get<uint16_t>("xz"), idx = pack.get<uint16_t>("idx"), line = pack.get<uint16_t>("line");
         auto turn = pack.get<uint8_t>("turn");
@@ -91,8 +91,6 @@ struct Ground {
             for (int t = 0; t < q[6]; ++t) {
                 const uint16_t *k = idx[q[5] + t];
                 Vert a[3] = {v[k[0]], v[k[1]], v[k[2]]};
-                if (!keep((a[0].x + a[1].x + a[2].x) / 3, (a[0].z + a[1].z + a[2].z) / 3))
-                    continue;
                 for (auto &p : a) {
                     p.param = float(kind + 16 * turn.data[q[5] + t]);
                     out.push_back(p);
@@ -101,14 +99,13 @@ struct Ground {
             bool last = m + 1 == mesh.rows || mesh[m + 1][0] != q[0] || mesh[m + 1][1] != q[1];
             if (last)
                 for (; r < run.rows && run[r][0] == q[0] && run[r][1] == q[1]; ++r)
-                    edge(out, line, run[r], ox, oz, keep);
+                    edge(out, line, run[r], ox, oz);
         }
     }
 
   private:
     // Kerbs, soft shoulders and beaches: a cross-section swept along the boundary of the road or river.
-    template <class Keep>
-    void edge(Mesh &out, const Pack::Array<uint16_t> &line, const int32_t *run, float ox, float oz, Keep keep) const {
+    void edge(Mesh &out, const Pack::Array<uint16_t> &line, const int32_t *run, float ox, float oz) const {
         struct Row { float across, up; bool atRoad; };
         static const std::vector<Row> profile[] = {
             {{0, -.06f, true}, {.006f, -.022f, false}, {.026f, 0, false}, {.15f, .017f, false}},
@@ -144,8 +141,6 @@ struct Ground {
             if (i) at[i] = at[i - 1] + simd_distance(p[i], p[i - 1]);
         }
         for (size_t i = 0; i + 1 < count; ++i) {
-            if (!keep((p[i].x + p[i + 1].x) / 2, (p[i].y + p[i + 1].y) / 2))
-                continue;
             for (size_t k = 0; k < last; ++k) {
                 auto corner = [&](size_t j, const Row &row, float w) -> Vert {
                     P q = p[j] + side[j] * row.across;

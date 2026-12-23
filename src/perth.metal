@@ -1097,7 +1097,9 @@ kernel void illuminate(uint2 xy [[thread_position_in_grid]],constant Frame &f [[
                                                                                      leaf?f.sun.xyz*8.7:n,f,shadow,closeSun)*encoded.w:0.;
             // People close by cast fine shadows on themselves. The wider map then only has to know what stands around them.
             if((m==60||m>=Flesh)&&nl>-.6&&encoded.w>0.){
-                float2 own=portraitSun(p,n,f,portraits);
+                float2 own=portraitSun(hair?p+f.sun.xyz*.034:p,n,f,portraits);
+                // A thin layer of hair above only dims the light.
+                if(hair&&own.x>0.)own.x*=.6+.4*portraitSun(p+f.sun.xyz*.010,n,f,portraits).x;
                 if(own.y>0.)vis=mix(vis,own.x*sunlight(p+f.sun.xyz*.30,n,f,shadow,closeSun)*encoded.w,own.y);
             }
             float3 f0=b.w<0.?b.rgb*(-b.w):float3(b.w),flat=b.w<0.?b.rgb*(1.+b.w):b.rgb;
@@ -1129,7 +1131,7 @@ kernel void illuminate(uint2 xy [[thread_position_in_grid]],constant Frame &f [[
             else if(within)color+=tubeShine(tube,n,-d,f,f0,rough)*shade;
             float nv=saturate(-dot(n,d));
             if(hair)nv=max(nv,.55f); // strands round the edge of a head do not mirror the sky as a smooth ball would
-            color+=env*envBRDF(f0,rough,nv)*mix(within?shade:shade*open,1.,rough<.24?.8:.35)*(hair?.4*shade*(1.-smoothstep(.42,.70,rough)):1.);
+            color+=env*envBRDF(f0,rough,nv)*mix(within?shade:shade*open,1.,rough<.24?.8:.35)*(hair?.24*shade*min(length(x.xyz),1.4f)*(1.-smoothstep(.42,.70,rough)):1.);
             float contact=dist<130.&&n.y>.4&&m!=51&&m!=55&&m!=58&&m<60?underCars(p,f):1.;
             color*=contact;
             color+=afterDark(p,n,d,flat,f0,rough,shade*contact,f,lampMap,noises,tube.within);

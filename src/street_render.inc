@@ -233,6 +233,19 @@ void loadPeople() {
             for (size_t i = 0; i < n; ++i) { px[i * 2] = grey[i]; px[i * 2 + 1] = grey[n + i]; }
             return px;
         };
+        // How light a kind of hair is, in the middle of its range. from: the first pixel of each row, low and high: its alpha.
+        auto tone = [](const vector<uint8_t> &px, int w, int from, int low, int high) {
+            std::array<int, 256> many{};
+            int all = 0;
+            for (size_t k = 0; k < px.size(); k += 4) {
+                const int light = (px[k] + 2 * px[k + 1] + px[k + 2]) / 4;
+                if (int(k / 4) % w >= from && px[k + 3] >= low && px[k + 3] <= high && light > 3) { ++many[size_t(light)]; ++all; }
+            }
+            int light = 0;
+            for (int sum = 0; light < 255 && (sum += many[size_t(light)]) * 2 < all;)
+                ++light;
+            return all > 3000 ? float(light) : 0.f;
+        };
         for (int i; (i = next++) < figures && !bad;) {
             // Clothes at half size on the left of the page, the head on the right, and what they are made of in alpha.
             auto cloth = undress(decoder, i, tall), head = open(i, 0, tall, tall, TJPF_RGBA), nature = open(i, 2, wide / 2, tall / 2, TJPF_GRAY);
@@ -245,7 +258,8 @@ void loadPeople() {
                 for (int x = 0; x < wide; ++x)
                     page[(size_t(y) * wide + x) * 4 + 3] = nature[size_t(y / 2) * (wide / 2) + x / 2];
             }
-            file(peoplePages, i, move(page), wide, tall, 4, false);
+            const float painted = tone(page, wide, tall, 45, 118);
+            file(peoplePages, i, std::move(page), wide, tall, 4, false);
             file(peopleRelief, i, pair(open(i, 1, wide, tall * 2, TJPF_GRAY)), wide, tall, 2, false);
             file(peopleStrands, i, pair(open(i, 5, 512, 512, TJPF_GRAY)), 512, 256, 2, false);
             auto hair = open(i, 3, tall, tall, TJPF_RGBA), cut = open(i, 4, tall, tall, TJPF_GRAY);
@@ -253,7 +267,14 @@ void loadPeople() {
                 continue;
             for (size_t k = 0; k < cut.size(); ++k)
                 hair[k * 4 + 3] = cut[k];
-            file(peopleHair, i, move(hair), tall, tall, 4, true);
+            // Loose hair was painted apart from the hair on the head. Bring the two closer. Scarves and helmets are lighter than any hair.
+            const float loose = tone(hair, tall, 0, 180, 255);
+            if (painted > 0 && loose > 0 && painted < 155 && loose < 175) {
+                const float gain = std::clamp(powf(painted / loose, .8f), .6f, 1.5f);
+                for (size_t k = 0; k < hair.size(); ++k)
+                    if (k % 4 != 3) hair[k] = uint8_t(min(255.f, hair[k] * gain + .5f));
+            }
+            file(peopleHair, i, std::move(hair), tall, tall, 4, true);
         }
         tjDestroy(decoder);
     };
@@ -375,10 +396,13 @@ void knitStrip(vector<float> &street) {
             away += c ? -d : d;
         }
         float level = g.surface(v[0], v[2]);
-        if (!in || !out || simd_length(away) < .3f || fabsf(v[1] - level) > .4f)
+        if (!in || !out || simd_length(away) < .3f || fabsf(v[1] - level) > (kind == 5 ? .4f : 1.8f))
+            continue;
+        away = simd_normalize(away) * .5f;
+        // Banks of the river keep their wall.
+        if (fabsf(v[1] - level) > .4f && !(g.coverAt(v[0] + away.x * 3, v[2] + away.y * 3) & 31))
             continue;
         // Tuck the edge half a metre under its neighbour.
-        away = simd_normalize(away) * .5f;
         v[0] += away.x;
         v[2] += away.y;
         v[1] = g.surface(v[0], v[2]) - .012f;

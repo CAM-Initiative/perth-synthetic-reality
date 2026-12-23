@@ -384,7 +384,8 @@ class Traffic {
                 float half = a.machine().width / 2, to = across + (a.round < 0 ? -1 : 1) * (wide + half + .4f);
                 const auto &way = net.links[size_t(street)];
                 float kerb = way.width / 2 - half - .1f, lane = net.laneAt(way, a.turn < 0 ? a.s : way.from, streetLane);
-                a.round = a.round < 0 ? std::min(a.round, std::max(to, -kerb - lane)) : std::max(a.round, std::min(to, kerb - lane));
+                to = a.round < 0 ? std::min(a.round, std::max(to, -kerb - lane)) : std::max(a.round, std::min(to, kerb - lane));
+                if (to != a.round && level(way, along, along + far + 2, lane, lane + to + std::copysign(half, to))) a.round = to;
             }
             see(still && a.round == 0 ? space - 6 : space, moving); // leave enough road to steer round it
             if (still && space < 15) { pass = true; block = {far, across, wide, deep, h.patience}; }
@@ -641,6 +642,20 @@ class Traffic {
         a.dwell = 5;
         a.hold = must && remain < 40 ? .3f : 1.1f;
     }
+    // Whether the road runs on without a kerb from a lane to a line beside it, both given as metres left of the middle.
+    bool level(const Network::Link &l, float from, float to, float lane, float side) const {
+        const int steps = std::max(1, int(std::ceil(fabsf(side - lane) / .3f)));
+        for (float s = std::max(from, 0.f); s <= std::min(to, l.length); s += 2) {
+            float y = 0;
+            for (int k = 0; k <= steps; ++k) {
+                auto q = net.on(l, s, lane + (side - lane) * float(k) / float(steps));
+                auto g = floor.about(q.at.x, q.at.z, k ? y : q.at.y, .62f);
+                if (!g.found || (k && fabsf(g.y - y) > .05f)) return false;
+                y = g.y;
+            }
+        }
+        return true;
+    }
     // Steer past something that stands in the lane, between the kerbs, once there is nobody to meet.
     void goRound(Agent &a, int link, int lane_, float at, float far, float across, float wide, float deep, float nose) {
         const auto &l = net.links[size_t(link)];
@@ -651,6 +666,7 @@ class Traffic {
         for (float way : {-1.f, 1.f}) { // on its right if possible
             float to = across + way * (wide + half + .5f), middle = lane + to;
             if (fabsf(middle) + half > l.width / 2 - .1f || middle - half < net.limit(l, at) - 1.2f) continue; // over the kerb or the middle of the road
+            if (!level(l, at, at + span, lane, middle + way * half)) continue;
             bool clear = true;
             for (auto *b : onLink[size_t(link)]) {
                 float d = b->s - at, r = reachOf(*b);

@@ -48,6 +48,8 @@ jobs:
           python3 -m venv build/venv
           build/venv/bin/pip install --quiet numpy pillow pytest shapely
           build/venv/bin/python -m pytest -q tests
+      - name: Follow every lane
+        run: clang++ -std=c++20 -O2 streets/paths.cpp -lz -o build/paths && build/paths build/paths.f32
       - name: Describe the GPU
         id: gpu
         run: |

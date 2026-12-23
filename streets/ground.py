@@ -9,6 +9,7 @@ import sys
 from pathlib import Path
 
 import cv2
+import numba as nb
 import numpy as np
 import shapely
 from shapely.geometry import LineString, MultiPolygon, Point, Polygon, box
@@ -54,7 +55,7 @@ def carriageways(net, river):
     edges = [e for e in net["edges"] if not e["bridge"] and not e["tunnel"]]
     shapes = [LineString(e["p"]).buffer(e["w"] / 2, quad_segs=5) for e in edges]
     road = shapely.union_all(shapes)
-    fill = []
+    fill, between = [], []
     for j in net["junctions"]:
         arms = [net["links"][k] for k in j["into"] + j["out"]]
         streets = {l["edge"] for l in arms}
@@ -64,10 +65,31 @@ def carriageways(net, river):
         r = 6.0 if j["signal"] else 4.6 if rank >= 2 else 3.2
         disc = Point(j["x"], j["z"]).buffer(max(l["w"] for l in arms) * .9 + r + 7)
         near = road.intersection(disc)
-        fill.append(near.buffer(r, quad_segs=6).buffer(-r, quad_segs=6).intersection(disc.buffer(-.5)))
+        round_ = near.buffer(r, quad_segs=6).buffer(-r, quad_segs=6).intersection(disc.buffer(-.5))
+        fill.append(round_)
+        if rank >= 2:
+            # What lies between two carriageways, or a street and its slip road, is an island. In the middle, where the
+            # streets cross, it is not.
+            middle = shapely.MultiPoint([net["links"][k]["p"][-1] for k in j["into"]] + [net["links"][k]["p"][0] for k in j["out"]]).convex_hull.buffer(1)
+            for g in parts(round_.difference(road)):
+                rest = g.boundary.difference(near.buffer(.05))  # where the verge or the median carries on
+                if g.area > 5 and rest.length < .2 * g.length and g.intersection(middle).area < .5 * g.area:
+                    between.append((g, rest.buffer(1.3)))
     road = shapely.union_all([road, *fill])
     road = road.buffer(-.35, quad_segs=3).buffer(.35, quad_segs=3)
-    return edges, road
+    return edges, road, between
+
+
+def noses(between, swept):
+    """The islands that are left at junctions once vehicles have room, with round ends."""
+    lanes = parts(swept.buffer(.25))
+    tree, out = shapely.STRtree(lanes), []
+    for g, rest in between:
+        b = g.envelope.buffer(1)
+        h = g.difference(shapely.union_all([lanes[k].intersection(b) for k in tree.query(g, predicate="intersects")]))
+        h = shapely.union_all([h.buffer(-.55, quad_segs=4).buffer(.55, quad_segs=4), h.intersection(rest)])
+        out += [q for q in parts(h) if q.area > max(3, .2 * g.area)]
+    return shapely.union_all(out)
 
 
 def flush(lines, build):
@@ -82,6 +104,43 @@ def flush(lines, build):
         mid = len(x) // 2
         for k in np.flatnonzero(near[:-1] | near[1:]):
             out.append(LineString([(x[mid, k], z[mid, k]), (x[mid, k + 1], z[mid, k + 1])]).buffer(l["w"] / 2 + .5, cap_style="square"))
+    return shapely.union_all(out)
+
+
+@nb.njit
+def trail(p, base, out):
+    """Where the back axle goes while the front one follows a path and then runs straight on for its own distance."""
+    t = p[1] - p[0]
+    r = p[0] - t / max(np.hypot(t[0], t[1]), 1e-6) * base
+    e = p[-1] - p[-2]
+    e = e / max(np.hypot(e[0], e[1]), 1e-6) * base / 5
+    most = 0.
+    for i in range(len(out)):
+        f = p[i] if i < len(p) else p[-1] + e * (i - len(p) + 1)
+        d = f - r
+        r = f - d / max(np.hypot(d[0], d[1]), 1e-6) * base
+        out[i] = r
+        if 0 < i < len(p):
+            t = p[i] - p[i - 1]
+            most = max(most, abs(t[0] * d[1] - t[1] * d[0]) / max(np.hypot(t[0], t[1]) * np.hypot(d[0], d[1]), 1e-6) * base / 2)
+    return most
+
+
+def driven(build):
+    """What the wheels of a car sweep along the lanes and turning paths of paths.cpp, where those are on the ground: those in
+    front along the path, those behind inside the bend. Buses are longer. Kerbs keep clear of it."""
+    x, y, z, line = np.fromfile(build / "paths.f32", "f4").reshape(-1, 4).astype(float).T
+    low = np.abs(y - Ground(build)(x, z)) < .7
+    first = np.flatnonzero(np.r_[True, (line[1:] != line[:-1]) | (low[1:] != low[:-1])])
+    out = []
+    for a, b in zip(first, np.r_[first[1:], len(x)]):
+        p = np.c_[x[a:b], z[a:b]]
+        if not low[a] or b - a < 2 or np.ptp(p, axis=0).max() < .3:
+            continue
+        out.append(LineString(p).simplify(.02).buffer(1.15, cap_style="flat"))
+        back = np.empty((b - a + 5, 2))
+        if trail(p, 6. if line[a] < 0 else 2.8, back) > .12:
+            out.append(LineString(back).simplify(.02).buffer(1.15 if line[a] < 0 else 1., cap_style="flat"))
     return shapely.union_all(out)
 
 
@@ -240,16 +299,19 @@ if __name__ == "__main__":
     river = shapely.from_wkb((geo / "river.wkb").read_bytes()).intersection(REGION.buffer(400))
     lakes = [g for g, t in feat["water"] if t.get("natural") == "water" and g.area < 110000 and g.intersects(REGION) and g.area > 30]
     water = shapely.union_all([river, *[g for g in lakes if not river.contains(g.representative_point())]])
-    edges, road = carriageways(net, river)
+    edges, road, between = carriageways(net, river)
+    swept = driven(build)
     road = shapely.union_all([road, flush(lines, build)])
     islands = [g for g, t in feat["other"] if t.get("area:highway") == "traffic_island"]
-    road = road.difference(shapely.union_all(islands)).difference(water.buffer(-.2)).intersection(REGION)
+    left = noses(between, swept)
+    print("islands at junctions", len(parts(left)), round(left.area), "m2")
+    road = shapely.union_all([road.difference(shapely.union_all([*islands, left])), swept]).difference(water.buffer(-.2)).intersection(REGION)
     road = road.buffer(.35, quad_segs=2).buffer(-.35, quad_segs=2)  # no strip of kerb is thinner than that
     # The cuttings at the mouths of the Northbridge Tunnel have walls and a road of their own (tunnel.py).
     cuttings = shapely.union_all([m.floor for m in mouths(net["edges"])])
     road = clean(shapely.set_precision(road.simplify(.07).difference(cuttings), .01), 3, 1.2)
     # A gap of a few square metres between two carriageways is an accident of their widths, unless an island is mapped there.
-    mapped = shapely.STRtree(islands)
+    mapped = shapely.STRtree([*islands, *parts(left)])
     road = MultiPolygon([Polygon(q.exterior, [r for r in q.interiors if Polygon(r).area > 5 or len(mapped.query(Polygon(r), predicate="intersects"))]) for q in road.geoms])
     print("road", len(road.geoms), round(road.area), "m2", shapely.get_num_coordinates(road), "points")
     closed = road.buffer(5.2, quad_segs=3).buffer(-5.2, quad_segs=3).difference(road.buffer(.05))

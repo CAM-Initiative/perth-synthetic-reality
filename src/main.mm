@@ -522,11 +522,9 @@ struct Engine {
                 lights = std::move(detail.lights);
                 // The general streets take over beyond the hand-made foreshore strip.
                 auto roads = world->roadMesh();
-                for (size_t i = 0; i + 48 <= roads.size(); i += 48) {
-                    const float *p = &roads[i];
-                    if (streets->corridor((p[0] + p[16] + p[32]) / 3, (p[2] + p[18] + p[34]) / 3))
-                        street.insert(street.end(), p, p + 48);
-                }
+                streets->trimRoads(street, true);
+                streets->trimRoads(roads, false);
+                street.insert(street.end(), roads.begin(), roads.end());
                 baseStreet = street.size();
                 motor::doubleTree(street, *world);
                 motor::ritzQuay(street, *world);
@@ -596,6 +594,7 @@ struct Engine {
             streets->survey(v, cursor / 64);
             // Ramps go between what is always drawn and what is drawn near by.
             street::Levelling levelling(streets->network, streets->ground, streets->ways, streets->floor);
+            streets->closeRim(levelling.wedges);
             const size_t ramps = min(levelling.wedges.size(), spare);
             memmove(v + marksFrom + ramps, v + marksFrom, cursor - marksFrom * 64);
             memcpy(v + marksFrom, levelling.wedges.data(), ramps * 64);

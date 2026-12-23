@@ -615,12 +615,20 @@ float3 fleshLobe(float3 L,float3 radiance,float3 n,float3 v,float3 flat_,float3 
 float3 hairLobe(float3 L,float3 radiance,float3 n,float3 strand,float3 v,float3 flat_,float rough){
     float bright=length(strand)*(1.-smoothstep(.42,.70,rough));
     float3 t=unit(strand);
-    float nl=dot(n,L),tl=dot(t,L),side=sqrt(saturate(1.-tl*tl));
-    float3 h=unit(L+v),body=flat_/pi*side*saturate((nl+.28)/1.28);
+    float nl=dot(n,L),tl=dot(t,L),tv=dot(t,v),side=sqrt(saturate(1.-tl*tl));
+    float3 h=unit(L+v),body=flat_/pi*mix(.9,side,.3)*saturate((nl+.28)/1.28);
     float a=dot(unit(t+n*.09),h),b=dot(unit(t-n*.14),h),facing=smoothstep(-.15,.35,nl);
-    float first=pow(saturate(1.-a*a),60.),second=pow(saturate(1.-b*b),14.);
+    float first=pow(saturate(1.-a*a),40.),second=pow(saturate(1.-b*b),14.);
+    // Seen from the side of the sun a strand is brighter than against it.
+    float round_=.5+.5*clamp((dot(L,v)-tl*tv)/max(side*sqrt(saturate(1.-tv*tv)),.05f),-1.f,1.f);
     float through=pow4(saturate(-dot(L,v)))*saturate(1.-abs(nl));
-    return radiance*(body+(float3(.020*first)+flat_*(.13*second))*facing*bright+flat_*.20*through);
+    return radiance*(body+(float3(.0075*first*sqrt(round_))+sqrt(flat_)*(.022*second*round_))*facing*bright+flat_*.20*through);
+}
+// Single strands: grain smeared along the way they run. q is in pixels of the picture, wide the reach of a screen pixel there.
+float strandGrain(texture2d<float> noises,float2 q,float2 run,float wide){
+    float l=max(0.f,log2(wide/1.5f)),sum=0.;
+    for(int i=-3;i<=3;i++)sum+=noises.sample(tiled,(q+run*(float(i)*4.2f))/384.,level(l)).b-.5;
+    return clamp(sum*1.5f,-1.6f,1.6f);
 }
 // The down on cloth catches light at its edges.
 float fuzz(float3 L,float3 n,float3 v){
@@ -1246,7 +1254,13 @@ fragment Surface figure(Body in [[stage_in]],texture2d<float> noises [[texture(1
         // The lighting pass needs to know which way the strands run. They never lie quite flat.
         float2 w=strands.sample(page,float2(part==2?.5+at.x*.5:at.x-.5,at.y),who).rg*2.-1.;
         float a=.5*atan2(w.y,w.x+1.e-4);
-        s.emit=unit(right*cos(a)+down*sin(a)+N*clamp(streak*.30,-.25,.25))*clamp(1.+streak*.9,.35,1.8);
+        float2 run=float2(cos(a),sin(a));
+        if(far<6.){
+            float fine=strandGrain(noises,at*float2(part==2?1024.:2048.,1024.),run,max(length(across),length(along))*(part==2?.5:1.))*(1.-smoothstep(4.,6.,far));
+            s.albedo*=1.+.16*fine;
+            streak+=.42*fine;
+        }
+        s.emit=unit(right*run.x+down*run.y+N*clamp(streak*.30,-.28,.28))*clamp(1.+streak*.9,.25,1.9)*(part==2?.7:1.);
         s.f0=.046;
     }else{
         // Keep the side that is looked at, and bend relief that would face away back towards the eye.

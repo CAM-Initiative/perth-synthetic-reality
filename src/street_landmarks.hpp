@@ -1442,14 +1442,18 @@ class Landmarks {
         const float G = land(-8, -16), L = G + 5.5f, eave = L + 4.3f, X = -8, W = 12.6f, Z0 = -57, Z1 = 30.4f, mid = (Z0 + Z1) / 2, len = Z1 - Z0;
         const V pale{1.15f, 1.15f, 1.12f}, concrete{1.f, .99f, .96f}, pane{.10f, .14f, .16f}, steel{.62f, .65f, .67f};
         static const V hues[] = {{.55f, .08f, .06f}, {.20f, .38f, .08f}, {.75f, .40f, .04f}, {.07f, .18f, .42f}, {.42f, .12f, .32f}};
-        static const float platforms[] = {-53, -24.5f, -9.5f, 6.3f, 21.7f};
+        // Each platform lies on the left of its bus road, where the doors open: its middle at x = 0, how far it leans to
+        // stay beside the road, and its ends. The way in from Mounts Bay Road passes the end of the first.
+        struct Platform { float z, lean, from, to; float at(float x) const { return z + lean * x; } };
+        static const Platform platforms[] = {{-53, -.022f, -75, 10}, {-28.65f, -.0317f, -56, 78}, {-8.5f, -.0223f, -58, 78}, {7.85f, -.0167f, -57, 78}, {23.2f, -.0187f, -56, 78}};
         // The deck that carries the hall, on painted columns.
         coat(m, concrete, Matte, Precast).box(X, L - .9f, mid, W * 2 + 5, .9f, len + 1.5f, "");
         for (float z = Z0 + 2; z < Z1; z += 2.1f) f.paint(V{.40f, .39f, .37f}, Matte, Precast).box(X, L - 1.15f, z, W * 2 + 4.6f, .26f, .3f, "t");
         for (int k = 0; k < 5; ++k)
             for (float x : {X - W - 1, X, X + W + 1}) {
-                m.paint(hues[k], Satin).tube({x, G - .6f, platforms[k]}, {x, L - .9f, platforms[k]}, .36f, .36f, 14);
-                V p = m.world({x, 0, platforms[k]});
+                const float z = platforms[k].at(x);
+                m.paint(hues[k], Satin).tube({x, G - .6f, z}, {x, L - .9f, z}, .36f, .36f, 14);
+                V p = m.world({x, 0, z});
                 posts.push_back({{p.x, p.z}, .36f, G - 1, L, 0});
             }
         coat(m, concrete, Matte, Precast).box(X, G - 3, Z1 + .9f, W * 2 + 5, L - G + 2.2f, .5f); // the south wall of the undercroft
@@ -1491,12 +1495,13 @@ class Landmarks {
         { V p = f.world({X, eave - .95f, Z1 + .1f}); font.write(small, "ELIZABETH QUAY BUS STATION", p, m.ex, {0, 1, 0}, .62f, {.12f, .14f, .15f}, 0, .5f, 17.f); }
         // Platforms with their canopies, and stairs down from the hall.
         for (int k = 0; k < 5; ++k) {
-            float z = platforms[k];
-            for (float x0 = -88; x0 < 78; x0 += 8.3f) {
-                float x1 = x0 + 8.3f, y0 = land(x0, z) + .04f, y1 = land(x1, z) + .04f;
-                tread(m, {x0, y0, z + 2.3f}, {x1, y1, z + 2.3f}, {x1, y1, z - 2.3f}, {x0, y0, z - 2.3f}, 7);
+            const Platform &q = platforms[k];
+            const int bays = int(roundf((q.to - q.from) / 8.3f));
+            for (int i = 0; i < bays; ++i) {
+                float x0 = q.from + 8.3f * i, x1 = x0 + 8.3f, z0 = q.at(x0), z1 = q.at(x1), z = (z0 + z1) / 2, y0 = land(x0, z0) + .04f, y1 = land(x1, z1) + .04f;
+                tread(m, {x0, y0, z0 + 2.3f}, {x1, y1, z1 + 2.3f}, {x1, y1, z1 - 2.3f}, {x0, y0, z0 - 2.3f}, 7);
                 f.paint(V{.78f, .58f, .08f}, Matte, Render);
-                for (float s : {-1.95f, 1.95f}) f.quad({x0, y0 + .012f, z + s + .15f}, {x1, y1 + .012f, z + s + .15f}, {x1, y1 + .012f, z + s - .15f}, {x0, y0 + .012f, z + s - .15f});
+                for (float s : {-1.95f, 1.95f}) f.quad({x0, y0 + .012f, z0 + s + .15f}, {x1, y1 + .012f, z1 + s + .15f}, {x1, y1 + .012f, z1 + s - .15f}, {x0, y0 + .012f, z0 + s - .15f});
                 if (x1 > -38 && x0 < 22) continue;
                 float y = std::max(y0, y1) + 3.5f;
                 coat(m, pale, Matte, Render).box((x0 + x1) / 2, y, z, 8.32f, .32f, 5.8f, "");
@@ -1506,7 +1511,8 @@ class Landmarks {
                 lights.push_back(simd_float4{p.x, p.y, p.z, .4f});
             }
             for (float s : {-1.f, 1.f}) {
-                float foot = X + s * (W + 15.5f);
+                float foot = X + s * (W + 15.5f), z = q.at(foot);
+                if (foot > q.to) continue;
                 flight(m, X + s * (W + 1.2f), L, foot, land(foot, z) + .05f, z, 2.6f, concrete);
             }
         }
