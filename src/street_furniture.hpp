@@ -15,10 +15,12 @@ struct Furniture {
     int across_ = 0;          // metres in a row of it
 
     // True where the ground, or a deck other than the one given, lies within half a metre of a point.
-    bool landing(V w, const Network::Deck *but) const {
+    bool landing(V w, const Network::Deck *but, const std::vector<simd_float4> &boxes) const {
         if (fabsf(ground.surface(w.x, w.z) - w.y) < .5f) return true;
-        for (auto &d : net.decks) {
-            if (&d == but || d.kind != Network::RoadDeck) continue;
+        for (size_t n = 0; n < boxes.size(); ++n) {
+            auto &d = net.decks[n];
+            auto &box = boxes[n];
+            if (&d == but || d.kind != Network::RoadDeck || w.x < box.x || w.z < box.y || w.x > box.z || w.z > box.w) continue;
             for (size_t k = 0; k + 1 < d.line.size(); ++k) {
                 V a = d.line[k], b = d.line[k + 1];
                 float reach = std::max(d.left[k], d.right[k]) + 6;
@@ -34,6 +36,15 @@ struct Furniture {
     // Decks go down first, so that the floor knows about them. Low stretches stand on walls, high ones on columns.
     void decks(Mesh &out) const {
         const V stone{.74f, .73f, .70f};
+        std::vector<simd_float4> boxes;
+        for (auto &d : net.decks) {
+            simd_float4 box{1e9f, 1e9f, -1e9f, -1e9f};
+            for (size_t k = 0; k < d.line.size(); ++k) {
+                float r = std::max(d.left[k], d.right[k]);
+                box = {std::min(box.x, d.line[k].x - r), std::min(box.y, d.line[k].z - r), std::max(box.z, d.line[k].x + r), std::max(box.w, d.line[k].z + r)};
+            }
+            boxes.push_back(box);
+        }
         for (auto &d : net.decks) {
             if (d.line.size() < 2) continue;
             Builder m(out);
@@ -41,7 +52,10 @@ struct Furniture {
             if (d.kind == Network::Barrier) {
                 V a = d.line[0], b = d.line[1];
                 float L = simd_distance(P{a.x, a.z}, P{b.x, b.z}), low = std::min(a.y, b.y) - 1, high = std::max(a.y, b.y) + .87f;
-                m.paint({.80f, .79f, .76f}, Matte, Precast).along({(a.x + b.x) / 2, 0, (a.z + b.z) / 2}, P{b.x - a.x, b.z - a.z} / std::max(L, .01f));
+                P way = P{b.x - a.x, b.z - a.z} / std::max(L, .01f), off = leftOf(way) * .8f;
+                V mid = (a + b) / 2, aside{off.x, 0, off.y};
+                if (landing(mid + aside, nullptr, boxes) && landing(mid - aside, nullptr, boxes)) continue; // no gap behind it
+                m.paint({.80f, .79f, .76f}, Matte, Precast).along({mid.x, 0, mid.z}, way);
                 m.box(0, low, 0, L + .3f, high - low, .28f, "b");
                 things.walls.push_back({{a.x, a.z}, {b.x, b.z}, low, high});
                 continue;
@@ -82,7 +96,7 @@ struct Furniture {
                 if (simd_dot(square, away) < 0) square = -square;
                 V o{square.x * 1.5f, -.30f, square.y * 1.5f};
                 for (V w : {p + o, (p + q) / 2 + o, q + o})
-                    if (!landing(w, &d)) return;
+                    if (!landing(w, &d, boxes)) return;
                 V up = simd_normalize(simd_cross(q - p, o));
                 if (up.y < 0) { up = -up; std::swap(p, q); }
                 for (V v : {p, q, q + o, p, q + o, p + o})
@@ -142,6 +156,10 @@ struct Furniture {
                     float w0 = s > 0 ? r0 : l0, w1 = s > 0 ? r1 : l1;
                     V o0 = at(i, s * w0, lift), o1 = at(i + 1, s * w1, lift), i0 = at(i, s * (w0 - .28f), lift), i1 = at(i + 1, s * (w1 - .28f), lift), up{0, rail, 0};
                     bool open = (d.open[i] & (s > 0 ? 2 : 1)) || (foot && clearance < .55f);
+                    if (road && !open) { // nor does a parapet stand where the road carries on beyond the edge
+                        V away{right[i].x * s * .4f, 0, right[i].y * s * .4f};
+                        open = landing(o0 + (o1 - o0) * .2f + away, &d, boxes) && landing(o0 + (o1 - o0) * .8f + away, &d, boxes);
+                    }
                     float low = solid[i] ? foundation(o0).y - .5f : o0.y - .3f;
                     if (!open || (solid[i] && clearance > .5f)) things.walls.push_back({{o0.x, o0.z}, {o1.x, o1.z}, low, open ? std::min(o0.y, o1.y) - .4f : std::max(o0.y, o1.y) + rail});
                     if (open && road) seam(o0, o1, right[i] * s);
@@ -210,6 +228,15 @@ struct Furniture {
                 if (net.links[size_t(k)].rank == top && std::find(seen.begin(), seen.end(), net.links[size_t(k)].edge) == seen.end()) { seen.push_back(net.links[size_t(k)].edge); ++alike; }
             return alike < 3;
         };
+        // Nor does any line run through the place where people cross at signals.
+        std::vector<std::vector<float>> cuts(net.links.size());
+        for (auto &c : net.crossings) {
+            if (c.signal < 0) continue;
+            const auto &l = net.links[size_t(c.link)];
+            cuts[size_t(c.link)].push_back(c.s);
+            if (l.twin >= 0 && net.links[size_t(l.twin)].edge == l.edge) cuts[size_t(l.twin)].push_back(l.length - c.s);
+        }
+        for (auto &c : cuts) std::sort(c.begin(), c.end());
         for (size_t id = 0; id < net.links.size(); ++id) {
             const auto &l = net.links[id];
             if ((l.flags & (Network::Tunnel | Network::Service)) || l.length < 6) continue;
@@ -217,12 +244,20 @@ struct Furniture {
             auto line = [&](float side, float from, float to, float wide, float on, float gap, float worn) {
                 from = std::max(from, begin);
                 to = std::min(to, finish);
-                for (float s = from; s < to; s += on + gap) {
-                    float end = std::min(to, s + on);
-                    if (gap <= 0) end = std::min(to, s + 6.f);
-                    for (float a = s; a < end - .02f; a += step) segment(out, l, side, a, std::min(end, a + step), wide, white, worn, skip);
-                    if (gap <= 0) s = end - on;
+                auto stretch = [&](float from, float to) {
+                    for (float s = from; s < to; s += on + gap) {
+                        float end = std::min(to, s + on);
+                        if (gap <= 0) end = std::min(to, s + 6.f);
+                        for (float a = s; a < end - .02f; a += step) segment(out, l, side, a, std::min(end, a + step), wide, white, worn, skip);
+                        if (gap <= 0) s = end - on;
+                    }
+                };
+                for (float c : cuts[id]) {
+                    if (c + 1.9f < from || c - 1.9f > to) continue;
+                    if (c - 1.9f - from > 4) stretch(from, c - 1.9f);
+                    from = c + 1.9f;
                 }
+                stretch(from, to);
             };
             float stop = l.signal < 0 && !l.yields ? finish : l.stop, left = net.laneOffset(l, 0) + l.lane / 2, right = net.laneOffset(l, l.lanes - 1) - l.lane / 2;
             bool major = l.rank >= 2, freeway = l.flags & Network::Motorway;
