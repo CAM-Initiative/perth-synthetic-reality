@@ -98,6 +98,7 @@ class Play {
         if (mode == Riding) stepOff();
         if (mode == Leaving || mode == Entering) finishIn();
         drone = c;
+        if (life.scene.tunnel.at(c.position).inside) drone.position.y = life.scene.ground.surface(c.position.x, c.position.z) + 2; // up through the roof
         drone.roll = 0;
         drone.fov = 70;
         rising = 1.6f;
@@ -235,10 +236,14 @@ class Play {
         const auto &net = life.scene.network;
         V at = mode == Driving ? life.car.p : mode == Flying ? drone.position : me.p;
         P p{at.x, at.z};
-        float along = life.car.q.yaw();
-        auto n = net.nearest(p, mode == Flying ? 60 : 34, mode == Driving ? &along : nullptr);
+        const float along = life.car.q.yaw(), high = at.y;
+        const bool under = life.scene.tunnel.at(at).inside;
+        auto n = net.nearest(p, mode == Flying ? 60 : 34, mode == Driving ? &along : nullptr, mode == Flying && !under ? nullptr : &high);
         if (n.link >= 0 && !net.names[size_t(net.links[size_t(n.link)].name)].empty()) street = net.names[size_t(net.links[size_t(n.link)].name)];
         else if (n.link < 0) street.clear();
+        const std::string deep = "Northbridge Tunnel";
+        if (under) street = deep;
+        else if (street == deep) street = "Graham Farmer Freeway";
         stop = -1;
         board_.clear();
         if (mode != Walking) return;
@@ -344,6 +349,7 @@ class Play {
         V eye{car.p.x - d.x * chaseBack, car.p.y + 1.95f, car.p.z - d.y * chaseBack};
         float ground = life.scene.floor.height(eye.x, eye.z, car.p.y + 2.2f);
         float y = std::max(eye.y - tilt * .02f, ground + 1.25f);
+        if (const auto in = life.scene.tunnel.at(eye); in.inside) y = std::min(y, eye.y - in.up + Tunnel::room - .45f);
         chaseY += (y - chaseY) * (1 - expf(-dt * 7));
         if (fabsf(chaseY - y) > 6) chaseY = y;
     }
@@ -357,7 +363,7 @@ class Play {
         safeClock = 0;
         bool good = car.q.turn(V{0, 1, 0}).y > .93f;
         for (auto &w : car.wheels) good &= w.grounded;
-        if (good && life.scene.ground.onRoad(car.p.x, car.p.z)) { safeAt = car.origin(); safeYaw = car.q.yaw(); }
+        if (good && (life.scene.ground.onRoad(car.p.x, car.p.z) || life.scene.tunnel.at(car.p).inside)) { safeAt = car.origin(); safeYaw = car.q.yaw(); }
     }
     // The player's own figure.
     void embody(float dt) {
@@ -513,7 +519,11 @@ class Play {
         }
         drone.roll *= 1 - std::min(1.f, dt * 3);
         // Free flight. Speed grows with height, so both alleys and suburbs are easy to cross.
-        float ground = life.scene.floor.height(drone.position.x, drone.position.z, 400), high = std::max(2.f, drone.position.y - std::max(0.f, ground < 399 ? ground : 0.f));
+        // In the tunnel the road below counts, not the city above it.
+        const auto &tunnel = life.scene.tunnel;
+        const V from = drone.position;
+        const bool under = tunnel.at(from).inside;
+        float ground = life.scene.floor.height(from.x, from.z, under ? from.y + .5f : 400), high = std::max(2.f, drone.position.y - std::max(0.f, ground < 399 ? ground : 0.f));
         float fast = (8 + std::min(110.f, high * .45f)) * (in.run ? 3.2f : 1.f);
         V want = drone.forward() * in.ahead + drone.right() * in.across + V{0, 1, 0} * in.rise;
         glide += (want * fast - glide) * (1 - expf(-dt * 4));
@@ -521,8 +531,9 @@ class Play {
         if (rising > 0) { rising -= dt; drone.position.y += dt * 26 * smooth01(rising); drone.position -= V{drone.forward().x, 0, drone.forward().z} * (dt * 10); pitch += (-24 - pitch) * dt * 1.4f; }
         drone.yaw = yaw;
         drone.pitch = pitch;
-        float floor_ = std::max(1.6f, ground < 399 ? ground + 1.4f : 1.6f);
-        drone.position.y = std::clamp(drone.position.y, floor_, 1500.f);
+        float floor_ = std::max(1.6f, ground < 399 ? ground + (under ? .6f : 1.4f) : 1.6f), roof = under ? from.y - tunnel.at(from).up + Tunnel::room - .5f : 1500;
+        drone.position.y = std::clamp(drone.position.y, floor_, roof);
+        if (const auto now = tunnel.at(drone.position), was = tunnel.at(from); under && !now.inside && std::min(was.from, was.to) > 2) { drone.position = from; glide = V{0, 0, 0}; }
         const auto &g = life.scene.ground;
         drone.position.x = std::clamp(drone.position.x, g.x0 - 900, g.x1 + 900);
         drone.position.z = std::clamp(drone.position.z, g.z0 - 900, g.z1 + 900);

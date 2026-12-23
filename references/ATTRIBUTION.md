@@ -33,6 +33,14 @@ The live street and aerial modes were modelled with 479 photographs from Wikimed
 | Kings Park war memorial, seen from Central Park, January 2021 01 | Calistemon | CC BY-SA 4.0 | [File page](https://commons.wikimedia.org/wiki/File:Kings_Park_war_memorial,_seen_from_Central_Park,_January_2021_01.jpg) |
 | Kings Park war memorial obelisk | Orderinchaos | CC BY-SA 3.0 | [File page](https://commons.wikimedia.org/wiki/File:Kings_Park_war_memorial_obelisk.jpg) |
 
+### Northbridge Tunnel
+
+These informed the shape, the lights and the signs of the tunnel. The project includes none of the images. The leaf pattern on its portals is an original drawing.
+
+- [Dashcam video, 4:03–5:16](https://www.youtube.com/watch?v=NcCfQI4qStA&t=243s): westbound by day, with the approach, the entrance lamps, the panels, exits and signs, and the way out.
+- [Northbridge Tunnel, Wikimedia Commons](https://commons.wikimedia.org/wiki/Category:Northbridge_Tunnel): the portals and the cuttings.
+- [Graham Farmer Freeway, Wikipedia](https://en.wikipedia.org/wiki/Graham_Farmer_Freeway): length, lanes, exits, speed limit and traffic.
+
 ## The Bell Tower
 
 Dietmar Rabich / Wikimedia Commons / [“Perth (AU), The Bell Tower -- 2019 -- 0320-4”](https://commons.wikimedia.org/wiki/File:Perth_%28AU%29,_The_Bell_Tower_--_2019_--_0320-4.jpg) / [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/)

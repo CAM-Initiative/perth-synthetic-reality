@@ -189,6 +189,7 @@ void present(Cmd cmd, Camera cam, float time, float night, float pitch, bool coc
     globals.nearC = vec(centre);
     draw(cmd, true);
     draw(cmd, true, true);
+    drawPortraits(cmd, cam);
     if (cockpit) {
         // Independent live rear and wing cameras. Skip a feed only when
         // the entire glass is outside the viewing frustum. All three draws

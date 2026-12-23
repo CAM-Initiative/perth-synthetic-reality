@@ -134,13 +134,14 @@ inline CGImageRef liveAtlas(const street::Scene &s) {
     CGContextClipToRect(ctx, CGRectMake(g.x0, g.z0, g.x1 - g.x0, g.z1 - g.z0));
     CGContextSetLineCap(ctx, kCGLineCapRound);
     CGContextSetLineJoin(ctx, kCGLineJoinRound);
-    // Lanes and drives first, so that the main roads lie on top.
+    // Tunnels first, then lanes and drives, so that the main roads lie on top.
     const auto &net = s.network;
-    for (int rank = 0; rank < 6; ++rank)
+    for (int rank = -1; rank < 6; ++rank)
         for (const auto &l : net.links) {
-            if (std::clamp(l.rank, 0, 5) != rank || (l.twin >= 0 && l.twin < int(&l - net.links.data())))
+            const bool bore = l.flags & street::Network::Bore;
+            if ((bore ? -1 : std::clamp(l.rank, 0, 5)) != rank || (l.twin >= 0 && l.twin < int(&l - net.links.data())))
                 continue;
-            CGFloat v = l.flags & street::Network::Tunnel ? .30 : rank < 1 ? .42 : rank < 2 ? .62 : rank < 3 ? .74 : .86;
+            CGFloat v = l.flags & street::Network::Tunnel ? .30 : bore ? .60 : rank < 1 ? .42 : rank < 2 ? .62 : rank < 3 ? .74 : .86;
             CGContextSetRGBStrokeColor(ctx, v * .93, v, v, 1);
             CGContextSetLineWidth(ctx, std::max<CGFloat>(l.width, rank < 1 ? 3 : 6));
             CGContextBeginPath(ctx);
@@ -148,6 +149,9 @@ inline CGImageRef liveAtlas(const street::Scene &s) {
                 auto q = net.points[size_t(l.first + k)];
                 k ? CGContextAddLineToPoint(ctx, q.x, q.z) : CGContextMoveToPoint(ctx, q.x, q.z);
             }
+            static const CGFloat dashes[] = {16, 11};
+            CGContextSetLineCap(ctx, bore ? kCGLineCapButt : kCGLineCapRound);
+            CGContextSetLineDash(ctx, 0, bore ? dashes : nullptr, bore ? 2 : 0);
             CGContextStrokePath(ctx);
         }
     auto result = CGBitmapContextCreateImage(ctx);

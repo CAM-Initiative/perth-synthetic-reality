@@ -2,6 +2,7 @@
 #include "street_scene.hpp"
 #include "street_people.hpp"
 #include "street_vehicles.hpp"
+#include <array>
 #include <map>
 
 namespace street {
@@ -53,6 +54,7 @@ class Life {
         // Counts are for an average weekday; the hour's share sets how busy it is now.
         traffic.density = Traffic::share(weekday, holiday, day / 3600);
         crowd.hour = day / 3600;
+        crowd.cold = .5f - .5f * cosf(2 * pi * (float(fmod(double(d), 365.2425) / 365.2425) - .05f));
         crowd.weekend = holiday || weekday == 0 || weekday == 6;
         scene.signals.update(fmod(local, 86400. * 7));
     }
@@ -211,8 +213,11 @@ class Life {
     // People: instances by figure and level of detail, and the joints they share.
     std::vector<Body2> bodies;
     std::vector<simd_float4> bones;
+    // Levels of detail 0 to 2, then 3 and 4: the finest with its triangles split in 2 and 3, for whoever stands close by.
     struct Group { int figure, lod; size_t first, count; };
     std::vector<Group> troupe;
+    std::array<float, 64> nearest{}; // distance to the nearest person of each figure
+    std::array<int, 64> wardrobe{};  // where the renderer keeps their clothes at full size, counted from 1
     Person self;                 // the player, when seen from outside
     // The driver and passengers of the bus being ridden. Other buses show theirs through the glass.
     struct Rider { Person who; V seat; bool back; };
@@ -265,8 +270,10 @@ class Life {
         auto add = [&](Person &q) {
             float d = simd_distance(q.p, eye);
             if (d > 330) return;
-            items.push_back({q.figure * 4 + (d < 11 ? 0 : d < 42 ? 1 : 2), &q});
+            items.push_back({q.figure * 8 + (d < 2.4f ? 4 : d < 5 ? 3 : d < 13 ? 0 : d < 45 ? 1 : 2), &q});
+            nearest[size_t(q.figure)] = std::min(nearest[size_t(q.figure)], d);
         };
+        nearest.fill(1e9f);
         for (auto &q : crowd.people) add(*q);
         if (showSelf) add(self);
         seat();
@@ -275,11 +282,11 @@ class Life {
         bones.resize(items.size() * Figures::joints * 3);
         for (size_t i = 0; i < items.size(); ++i) {
             Person &q = *items[i].q;
-            if (troupe.empty() || troupe.back().figure * 4 + troupe.back().lod != items[i].key) troupe.push_back({items[i].key / 4, items[i].key % 4, i, 0});
+            if (troupe.empty() || troupe.back().figure * 8 + troupe.back().lod != items[i].key) troupe.push_back({items[i].key / 8, items[i].key % 8, i, 0});
             ++troupe.back().count;
             int go = q.running > .5f ? int(Figures::Run) : q.walk;
             figures.pose(figures.figures[size_t(q.figure)], q.idle, q.idleAt, go, q.stride, q.moving, &bones[i * Figures::joints * 3]);
-            bodies.push_back({simd_float4{q.p.x, q.p.y, q.p.z, q.yaw}, simd_float4{float(q.figure), float(i * Figures::joints * 3), q.lean, floorf(q.seed * 999) + q.height * .5f}, {}});
+            bodies.push_back({simd_float4{q.p.x, q.p.y, q.p.z, q.yaw}, simd_float4{float(q.figure + 64 * wardrobe[size_t(q.figure)] + 1024 * figures.figures[size_t(q.figure)].uniform), float(i * Figures::joints * 3), q.lean, floorf(q.seed * 999) + q.height * .5f}, {}});
             auto &b = bodies.back();
             b.was = q.drawn.w > 100 || simd_distance(q.drawn.xyz, b.place.xyz) > 3 ? b.place : q.drawn;
             q.drawn = b.place;
@@ -320,21 +327,23 @@ class Life {
             if (blink) f |= way == 2 ? LeftOn | RightOn : way < 0 ? LeftOn : way > 0 ? RightOn : 0;
             return f;
         };
-        bool dark = night > .15f;
+        const bool dark = night > .15f;
+        auto dim = [&](const Vehicle &v) { return dark || scene.tunnel.at(v.p).inside; }; // lamps come on by themselves
         if (showCar) {
-            int f = lamps((dark || lights) && car.engineOn, braking && car.engineOn, 0, car.gear < 0 && car.engineOn && car.speed() < -.1f);
+            int f = lamps((lights || dim(car)) && car.engineOn, braking && car.engineOn, 0, car.gear < 0 && car.engineOn && car.speed() < -.1f);
             if (!occupied) f &= ~Occupied;
             add(car, carModel, carColour, V{1, 1, 1}, .271f, f, simd_float4{smooth01(doors[0]), smooth01(doors[1]), 0, 0}, -1, true);
         }
         for (auto &a : traffic.agents) {
             if (a->own) continue;
             float seed = float(mix32(uint32_t(a->id)) & 0xffff) / 65536;
-            int f = lamps(dark, a->braking, a->signalling, a->v < 0);
+            const bool lit = dim(a->body);
+            int f = lamps(lit, a->braking, a->signalling, a->v < 0);
             V paint = carPaint(a->paint), accent{1, 1, 1};
             simd_float4 open{0, 0, 0, 0};
             int board = -1;
             if (a->type >= BusClass) {
-                f |= dark ? CabinOn : 0;
+                f |= lit ? CabinOn : 0;
                 paint = V{.70f, .72f, .745f};
                 accent = V{.05f, .60f, .33f};
                 if (a->paint) { paint = V{float(a->paint >> 16 & 255), float(a->paint >> 8 & 255), float(a->paint & 255)} / 255; accent = V{.93f, .93f, .93f}; }
@@ -387,8 +396,8 @@ class Life {
 
     // Hand the player's car to the traffic model, which keeps lanes, signals and distance.
     bool engage() {
-        float yaw = car.q.yaw();
-        auto n = scene.network.nearest(P{car.p.x, car.p.z}, 12, &yaw);
+        const float yaw = car.q.yaw(), high = car.p.y;
+        auto n = scene.network.nearest(P{car.p.x, car.p.z}, 12, &yaw, &high);
         if (n.link < 0) return false;
         const auto &l = scene.network.links[size_t(n.link)];
         int lane = 0;
@@ -463,12 +472,12 @@ class Life {
         traffic.hazards.clear();
         auto put = [&](const Vehicle &v, int owner, float patience = 2) {
             V f = v.forward();
-            traffic.hazards.push_back({{v.p.x, v.p.z}, {v.v.x, v.v.z}, v.machine->width / 2, v.machine->length, yawOf(simd_normalize(P{f.x, f.z} + P{1e-6f, 0})), owner, patience});
+            traffic.hazards.push_back({{v.p.x, v.p.z}, {v.v.x, v.v.z}, v.machine->width / 2, v.machine->length, yawOf(simd_normalize(P{f.x, f.z} + P{1e-6f, 0})), owner, patience, v.p.y});
         };
         if (car.machine && !pilot) put(car, 0, driving ? 9 : 2);
         for (auto &a : traffic.agents) if (a->wrecked) put(a->body, a->id);
         for (auto &p : parked) if (p.body.travelled != 0 || p.body.dynamic) put(p.body, p.body.id);
-        if (person) traffic.hazards.push_back({{personAt.x, personAt.z}, {personV.x, personV.z}, .35f, .7f, 0, -1, 5});
+        if (person) traffic.hazards.push_back({{personAt.x, personAt.z}, {personV.x, personV.z}, .35f, .7f, 0, -1, 5, personAt.y});
     }
 };
 } // namespace street

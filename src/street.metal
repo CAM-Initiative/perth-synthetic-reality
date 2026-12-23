@@ -47,6 +47,47 @@ float openness(float3 p,float3 n,constant Frame &f,texture2d<float> open,texture
     float base=saturate(o.r+dot(n.xz,o.gb*2.-1.)*.55*(1.-o.r)*1.6);
     return mix(max(base,.04),1.,t*t*(3.-2.*t));
 }
+// The Northbridge Tunnel: where a point lies in it, from the map that src/street_tunnel.hpp makes. That holds metres
+// from the right-hand wall, the height of the road, the heading, and metres since the entrance up to 240, then 480 less
+// the metres to the exit.
+struct Tube {float within,right,up,from,to;float2 way;};
+Tube tubeAt(float3 p,constant Frame &f,texture2d<float> bores){
+    Tube t;t.within=0.;t.right=0.;t.up=0.;t.from=0.;t.to=0.;t.way=float2(1.,0.);
+    float2 uv=(p.xz-f.bore.xy)*f.bore.zw;
+    if(f.bore.z<=0.||any(uv<=0.)||any(uv>=1.))return t;
+    float4 b=bores.sample(smoothClamp,uv,level(0.));
+    t.right=b.r;t.up=p.y-b.g;t.from=b.a;t.to=480.-b.a;t.way=float2(sin(b.b),-cos(b.b));
+    t.within=t.up>-.7&&t.up<5.5&&b.r>-1.3&&min(t.from,t.to)>0.?1.:0.;
+    return t;
+}
+// The share of the view that is open sky and street, through the nearer portal.
+float tubeSky(Tube t,float3 n){
+    float ahead=dot(n.xz,t.way),a=t.from,b=t.to;
+    float round_=.5*max(1.-a/sqrt(a*a+27.),1.-b/sqrt(b*b+27.));
+    return round_*(1.-abs(ahead))+(ahead<0.?min(.5f,21./(a*a+42.)):min(.5f,21./(b*b+42.)))*abs(ahead);
+}
+// Rows of lamps under the ceiling: one all the way, one near the ends, and three double rows inside each portal, amber at
+// the entrance, that go out after dark. Light over pi, times the distance.
+struct Rows {float3 a,b,c;};
+Rows rowsOf(Tube t,constant Frame &f){
+    float k=f.boreLight.x,day=f.boreLight.y;
+    Rows r;r.a=float3(1.,.95,.87)*k;
+    r.b=r.a*.5*max(1.-smoothstep(196.,208.,t.from),1.-smoothstep(142.,156.,t.to));
+    float amber=.22*(1.-smoothstep(212.,226.,t.from))+.26*(1.-smoothstep(145.,157.,t.from))+.52*(1.-smoothstep(84.,96.,t.from));
+    r.c=(float3(1.,.47,.11)*1.2*amber+float3(1.,.95,.87)*.85*(1.-smoothstep(55.,66.,t.to)))*k*day;
+    return r;
+}
+float rowLight(Tube t,float2 n,float at){
+    float2 v=float2(at-t.right,5.08-t.up);
+    float r=max(length(v),.30);
+    return max(v.y,0.f)*max(dot(n,v),0.f)/(r*r*r);
+}
+float3 tubeLight(Tube t,float3 n,constant Frame &f){
+    Rows r=rowsOf(t,f);
+    float2 q=float2(dot(n.xz,float2(t.way.y,-t.way.x)),n.y);
+    float3 c=r.a*rowLight(t,q,4.2)+r.b*rowLight(t,q,8.8)+r.c*(rowLight(t,q,2.9)+rowLight(t,q,6.5)+rowLight(t,q,10.1));
+    return c+(r.a+r.b+3.*r.c)*float3(.026,.0235,.019); // and what the walls and the road pass on
+}
 // Close shadows from their own map around the viewer, then the wide one.
 float3 nearSun(float3 p,constant Frame &f){
     p-=f.nearC.xyz;
@@ -56,11 +97,13 @@ float sunlight(float3 p,float3 n,constant Frame &f,depth2d<float> wide,depth2d<f
     if(f.sun.w<=0.)return 0.;
     if(f.nearX.w>0.){
         constexpr sampler pc(coord::normalized,address::clamp_to_edge,filter::linear,compare_func::greater_equal);
-        float3 c=nearSun(p+n*.035,f);
+        // Lift the point off its own surface by as much as the texels of the map are wide, seen from the sun.
+        float nl=dot(n,f.sun.xyz),texel=2.*f.nearX.w/float(close.get_width());
+        float3 c=nearSun(p+n*(.012+2.1*texel*sqrt(max(0.f,1.-nl*nl))),f);
         float inside=max(abs(c.x),abs(c.y));
         if(inside<.97){
             float2 uv=c.xy*float2(.5,-.5)+.5,r=1.3/float2(close.get_width());
-            float z=c.z+.030/1600.,s=0.;
+            float z=c.z+(.012+.6*texel)/1600.,s=0.;
             s+=close.sample_compare(pc,uv+r*float2(.36,.93),z)+close.sample_compare(pc,uv+r*float2(-.93,.36),z);
             s+=close.sample_compare(pc,uv+r*float2(-.36,-.93),z)+close.sample_compare(pc,uv+r*float2(.93,-.36),z);
             s+=close.sample_compare(pc,uv,z);
@@ -68,6 +111,27 @@ float sunlight(float3 p,float3 n,constant Frame &f,depth2d<float> wide,depth2d<f
         }
     }
     return shadeAt(p,n,f,wide);
+}
+// The people close by have a shadow map of their own, with texels of a few millimetres. Returns the light that
+// reaches a point on one of them, and how much that counts: nothing outside the map.
+float3 portSun(float3 p,constant Frame &f){
+    p-=f.portC.xyz;
+    return float3(dot(p,f.portX.xyz)/f.portX.w,dot(p,f.portY.xyz)/f.portY.w,.5+dot(p,f.sun.xyz)/40.);
+}
+float2 portraitSun(float3 p,float3 n,constant Frame &f,depth2d<float> map){
+    if(f.portX.w<=0.||f.sun.w<=0.)return float2(0.);
+    constexpr sampler pc(coord::normalized,address::clamp_to_edge,filter::linear,compare_func::greater_equal);
+    float nl=dot(n,f.sun.xyz),texel=2.*f.portX.w/float(map.get_width());
+    float3 c=portSun(p+n*(.0012+2.6*texel*sqrt(max(0.f,1.-nl*nl))),f);
+    float inside=max(abs(c.x),abs(c.y));
+    if(inside>=.98)return float2(0.);
+    float2 uv=c.xy*float2(.5,-.5)+.5,r=2.1/float2(map.get_width());
+    float z=c.z+(.0015+texel)/40.,s=map.sample_compare(pc,uv,z);
+    for(int i=0;i<8;i++){
+        float a=2.39996*float(i)+.6;
+        s+=map.sample_compare(pc,uv+r*sqrt((float(i)+.6)/8.)*float2(cos(a),sin(a)),z);
+    }
+    return float2(s/9.*f.sun.w,1.-smoothstep(.90,.98,inside));
 }
 
 // Surfaces --------------------------------------------------------------------------------------
@@ -78,6 +142,19 @@ struct Skin {
 };
 Skin plainSkin(float3 c,float3 n,float rough){
     Skin s;s.albedo=c;s.f0=.04;s.normal=n;s.sun=1.;s.emit=float3(0.);s.ao=1.;s.rough=rough;return s;
+}
+// Whether a face is seen from behind: its smooth normal points away while the face itself looks at the eye. Round the
+// edge of a shape the smooth normal alone would often say so. place may be measured from anywhere.
+bool fromBehind(float3 place,float3 smooth_,float3 e){
+    float3 g=cross(dfdx(place),dfdy(place));
+    return dot(smooth_,e)>0.&&dot(g,smooth_)*dot(g,e)>0.;
+}
+Surface packSkin(Skin s,int m){
+    Surface o;float3 n=s.normal;
+    o.base=half4(half3(s.albedo),half(s.f0));
+    o.normal=half4(half2(n.xy),half((n.z<0.?-1.:1.)*(m+1)),half(s.sun));
+    o.extra=half4(half3(min(s.emit,float3(60.))),half(floor(saturate(s.ao)*15.+.5)+clamp(s.rough,.02,.98)));
+    return o;
 }
 Skin blendSkin(Skin a,Skin b,float t){
     Skin s;s.albedo=mix(a.albedo,b.albedo,t);s.f0=mix(a.f0,b.f0,t);s.normal=unit(mix(a.normal,b.normal,t));
@@ -494,6 +571,18 @@ Skin solid(float3 P,float3 N,float2 uv,int data,float3 tint,constant Frame &f,te
     else if(finish==5)s.emit=c*mix(.55,9.,night);
     else if(finish==6)s.rough=.7;
     else if(finish==8){s.emit=c*mix(1.3,1.,night);s.albedo=float3(.02);s.rough=.2;}
+    else if(finish==10||finish==12){s.emit=c*1.3*(finish==12?f.boreLight.y:1.);s.albedo=float3(.02);} // tubes of the tunnel
+    else if(finish==13){s.emit=c*.26;s.albedo=float3(.02);s.rough=.25;} // its signs
+    else if(finish==11){
+        // Its walls: ribbed enamel with a joint every 1.2 m, grimy towards the road. uv holds metres along and up.
+        float px=fwidth(uv.x),rib=sin(uv.x*62.83)*saturate(1.25-px*22.);
+        float joint=(1.-smoothstep(.005,.011+px,abs(fract(uv.x/1.2+.5)-.5)*1.2))*saturate(1.3-px*3.);
+        float wash=noises.sample(tiled,float2(uv.x*.31,uv.y*.021)).g,film=noises.sample(tiled,uv*float2(.043,.17)).r;
+        float grime=saturate(exp(-max(uv.y-.95,0.)*1.5)*.75+.22*exp((uv.y-4.05)*3.));
+        s.normal=unit(N+unit(cross(float3(0.,1.,.001),N))*rib*.38);
+        s.albedo=c*(.80+.26*wash)*(1.-.50*grime*(.55+.9*film))*(1.-.72*joint);
+        s.rough=.30+.22*film+.2*grime;s.f0=.05;s.ao=1.-.3*joint;
+    }
     else if(finish==9){
         // Clear-coated paint. uv holds the place along the body and the height above the road.
         float dust=exp(-max(uv.y-.25,0.)*4.5)*(.25+.5*noises.sample(tiled,uv*.31).r);
@@ -511,6 +600,46 @@ float3 beamLobe(float3 L,float3 radiance,float3 n,float3 v,float3 diffuseColour,
     float D=a2/(pi*d*d),G=.5/(nl*sqrt(nv*nv*(1.-a2)+a2)+nv*sqrt(nl*nl*(1.-a2)+a2));
     float3 F=f0+(1.-f0)*pow5(1.-vh);
     return (diffuseColour*(1.-F)/pi+min(D*G,260.f)*F)*radiance*nl;
+}
+// Kinds of surface on people that take light in their own way. Their clothes are kind 60.
+constant int Flesh=64,Hair=65,Eye=66;
+// Bare skin: light spreads under it before it leaves, red the farthest, which softens the edge of the shade.
+// A sheen of oil lies over a duller surface.
+float3 fleshLobe(float3 L,float3 radiance,float3 n,float3 v,float3 flat_,float3 f0,float rough){
+    float nl=dot(n,L);
+    float3 reach=float3(.17,.075,.045),soft=.5*(nl+sqrt(nl*nl+reach*reach));
+    return flat_/pi*(1.-f0)*radiance*soft+beamLobe(L,radiance,n,v,float3(0.),f0,rough)*.8+beamLobe(L,radiance,n,v,float3(0.),f0,rough*.72)*.2;
+}
+// Hair: cylinders side by side. Light glances off their skin, a second time through them with their own colour,
+// and shines through loose ends against the sun. strand runs along them, longer where they are brighter.
+float3 hairLobe(float3 L,float3 radiance,float3 n,float3 strand,float3 v,float3 flat_,float rough){
+    float bright=length(strand)*(1.-smoothstep(.42,.70,rough));
+    float3 t=unit(strand);
+    float nl=dot(n,L),tl=dot(t,L),side=sqrt(saturate(1.-tl*tl));
+    float3 h=unit(L+v),body=flat_/pi*side*saturate((nl+.28)/1.28);
+    float a=dot(unit(t+n*.09),h),b=dot(unit(t-n*.14),h),facing=smoothstep(-.15,.35,nl);
+    float first=pow(saturate(1.-a*a),60.),second=pow(saturate(1.-b*b),14.);
+    float through=pow4(saturate(-dot(L,v)))*saturate(1.-abs(nl));
+    return radiance*(body+(float3(.020*first)+flat_*(.13*second))*facing*bright+flat_*.20*through);
+}
+// The down on cloth catches light at its edges.
+float fuzz(float3 L,float3 n,float3 v){
+    return .16/pi*pow4(1.-saturate(dot(n,v)))*saturate(dot(n,L)+.35);
+}
+// The gleam of a row of lamps: the point of it that lies nearest to the mirror direction stands for all of it.
+float3 rowShine(Tube t,float3 n,float3 v,float3 light,float at,float back,float on,float3 f0,float rough){
+    float3 a=float3(t.way.y,0.,-t.way.x)*(at-t.right)+float3(0.,5.08-t.up,0.),w=float3(t.way.x,0.,t.way.y),r=reflect(-v,n);
+    float far=max(length(a),1.),towards=dot(r,a);
+    float x=clamp(dot(r,w)*far*far/max(towards,.05f*far),-back,on);
+    float3 l=unit(a+w*x);
+    return beamLobe(l,light*pi*max(l.y,0.f)/far,n,v,float3(0.),f0,rough)*saturate(2.2*rough*rough);
+}
+float3 tubeShine(Tube t,float3 n,float3 v,constant Frame &f,float3 f0,float rough){
+    Rows r=rowsOf(t,f);
+    float3 c=rowShine(t,n,v,r.a,4.2,90.,90.,f0,rough);
+    if(r.b.g>0.)c+=rowShine(t,n,v,r.b,8.8,60.,60.,f0,rough);
+    if(r.c.r>0.)c+=rowShine(t,n,v,r.c,2.9,40.,40.,f0,rough)+rowShine(t,n,v,r.c,6.5,40.,40.,f0,rough)+rowShine(t,n,v,r.c,10.1,40.,40.,f0,rough);
+    return c;
 }
 float3 envBRDF(float3 f0,float rough,float nv){
     float4 r=rough*float4(-1.,-.0275,-.572,.022)+float4(1.,.0425,1.04,-.04);
@@ -568,7 +697,7 @@ Skin lettering(float3 N,float2 uv,float glow,float3 tint,constant Frame &f,textu
     if(a<.5)pierce();
     float night=f.live.x<.5?f.forward.w:f.beam.w;
     Skin s=plainSkin(tint*tint,N,.5);
-    s.emit=tint*tint*(glow>=2.?mix(3.2,1.5,night)*(glow-1.):glow*night*1.2);
+    s.emit=tint*tint*(glow<0.?-glow:glow>=2.?mix(3.2,1.5,night)*(glow-1.):glow*night*1.2); // below zero: lit day and night
     return s;
 }
 // The dome seen directly: clear sky, thin summer cloud, the sun's disc, moon and stars.
@@ -623,12 +752,12 @@ float underCars(float3 p,constant Frame &f){
 }
 // Street lights from the map made at launch, the city's glow, and the beams of nearby vehicles.
 float3 afterDark(float3 p,float3 n,float3 d,float3 flat_,float3 f0,float rough,float shade,constant Frame &f,texture2d<float> lampMap,
-                 texture2d<float> noises){
+                 texture2d<float> noises,float within){
     float night=f.beam.w;
     if(night<=.01)return float3(0.);
     float3 light=float3(0.),sum=float3(0.);
     float2 uv=(p.xz+n.xz*1.2-f.region.xy)*f.region.zw;
-    if(all(uv>0.)&&all(uv<1.)){
+    if(all(uv>0.)&&all(uv<1.)&&within<.5){
         float e=lampMap.sample(smoothClamp,uv,level(0.)).r*2.;
         // Newer LED lamps in the centre, older sodium ones in the suburbs.
         float old=smoothstep(.42,.62,noises.sample(tiled,p.xz*.0011,level(0.)).r);
@@ -905,94 +1034,233 @@ float3 smokeOver(float3 c,float3 d,float dist,constant Frame &f){
         float edge=saturate(1.-miss/(r*r)*(.70+.62*curl));
         float a=.82*(1.-exp(-dense*3.6*(to-from)/(2.*r)*edge*edge*edge*(.25+1.5*curl)));
         float3 light=irradiance(float3(0.,1.,0.),f)*.8+sunWhite(f)*f.sun.w*.30+float3(.020,.016,.012)*f.beam.w;
+        if(f.boreLight.w>5.)light=float3(.14,.13,.11)*f.boreLight.x;
         c=mix(c,light*.60,a);
     }
     return c;
 }
 // People ------------------------------------------------------------------------------------------
 // Figures bend with four joints per vertex. rows holds three lines of a matrix for each joint.
-struct Someone {float4 place,look,was;}; // feet and heading; figure, first row, lean, random number and height; last frame's feet
-Posed bodyPose(Vertex a,Someone who,device const float4 *rows){
+// Someone: feet and heading; figure plus 64 times the place of their clothes at full size plus 1024 for uniforms, first
+// row, lean, random number and height; last frame's feet.
+struct Someone {float4 place,look,was;};
+struct Bent {float3 p,n,before,right;};
+Bent bodyPose(Vertex a,Someone who,device const float4 *rows){
     int first=int(who.look.y+.5);
     int pair0=int(a.uv.z+.5),pair1=int(a.uv.w+.5);
     int joints[4]={pair0%32,pair0/32,pair1%32,pair1/32};
     float weights[4]={a.c.x,a.c.y,a.c.z,a.c.w};
     float4 p=float4(a.p.xyz,1.);
-    float3 q=float3(0.),n=float3(0.);
+    float3 q=float3(0.),n=float3(0.),t=float3(0.);
+    // The direction in which the pictures run to the right.
+    float3 side=unit(cross(a.n.xyz,abs(a.n.y)<.9?float3(0.,1.,0.):float3(1.,0.,0.)));
+    float turn=(abs(a.p.w)-1.)*2.*pi;
+    float3 right=side*cos(turn)+cross(a.n.xyz,side)*sin(turn);
     for(int i=0;i<4;i++){
         if(weights[i]<=0.)continue;
         int k=first+joints[i]*3;
         float4 r0=rows[k],r1=rows[k+1],r2=rows[k+2];
         q+=weights[i]*float3(dot(r0,p),dot(r1,p),dot(r2,p));
         n+=weights[i]*float3(dot(r0.xyz,a.n.xyz),dot(r1.xyz,a.n.xyz),dot(r2.xyz,a.n.xyz));
+        t+=weights[i]*float3(dot(r0.xyz,right),dot(r1.xyz,right),dot(r2.xyz,right));
     }
     q*=fract(who.look.w)*2.;
     // Somebody who has fallen lies on their back.
-    float t=who.look.z*1.5,s=sin(t),c=cos(t);
-    q=float3(q.x,q.y*c-q.z*s+.14*who.look.z,q.y*s+q.z*c);n=float3(n.x,n.y*c-n.z*s,n.y*s+n.z*c);
+    float tilt=who.look.z*1.5,s=sin(tilt),c=cos(tilt);
+    q=float3(q.x,q.y*c-q.z*s+.14*who.look.z,q.y*s+q.z*c);n=float3(n.x,n.y*c-n.z*s,n.y*s+n.z*c);t=float3(t.x,t.y*c-t.z*s,t.y*s+t.z*c);
     s=sin(who.was.w);c=cos(who.was.w);
-    Posed r;
+    Bent r;
     r.before=who.was.xyz+float3(q.x*c-q.z*s,q.y,q.x*s+q.z*c);
     s=sin(who.place.w);c=cos(who.place.w);
     r.p=who.place.xyz+float3(q.x*c-q.z*s,q.y,q.x*s+q.z*c);
     r.n=unit(float3(n.x*c-n.z*s,n.y,n.x*s+n.z*c));
+    r.right=float3(t.x*c-t.z*s,t.y,t.x*s+t.z*c);
     return r;
 }
 vertex float4 personLight(uint i [[vertex_id]],uint k [[instance_id]],device const Vertex *v [[buffer(0)]],
                           device const Someone *people [[buffer(1)]],constant Frame &f [[buffer(2)]],device const float4 *rows [[buffer(3)]]){
+    if(int(v[i].n.w)==2)return float4(0.); // loose hair casts no shade of its own
     return float4(sunCoord(bodyPose(v[i],people[k],rows).p,f),1);
 }
 vertex float4 personNear(uint i [[vertex_id]],uint k [[instance_id]],device const Vertex *v [[buffer(0)]],
                          device const Someone *people [[buffer(1)]],constant Frame &f [[buffer(2)]],device const float4 *rows [[buffer(3)]]){
+    if(int(v[i].n.w)==2)return float4(0.);
     return float4(nearSun(bodyPose(v[i],people[k],rows).p,f),1);
 }
-vertex Interpolants personVertex(uint i [[vertex_id]],uint k [[instance_id]],device const Vertex *verts [[buffer(0)]],
-                                 device const Someone *people [[buffer(1)]],constant Frame &f [[buffer(2)]],device const float4 *rows [[buffer(3)]]){
-    Vertex a=verts[i];
-    Posed w=bodyPose(a,people[k],rows);
+struct Strand {float4 pos [[position]];float2 uv;float layer [[flat]];float part [[flat]];};
+vertex Strand personPort(uint i [[vertex_id]],uint k [[instance_id]],device const Vertex *v [[buffer(0)]],
+                         device const Someone *people [[buffer(1)]],constant Frame &f [[buffer(2)]],device const float4 *rows [[buffer(3)]]){
+    Strand o;
+    o.pos=float4(portSun(bodyPose(v[i],people[k],rows).p,f),1.);
+    o.uv=v[i].uv.xy;o.layer=fmod(people[k].look.x,64.);o.part=floor(v[i].n.w);
+    return o;
+}
+fragment void personCut(Strand in [[stage_in]],texture2d_array<float> locks [[texture(17)]]){
+    constexpr sampler card(coord::normalized,address::clamp_to_edge,filter::linear,mip_filter::linear);
+    int part=int(in.part+.5);
+    if((part==2||part==5)&&locks.sample(card,in.uv,uint(in.layer+.5)).a<.45)discard_fragment();
+}
+struct Body {
+    float4 pos [[position]];
+    float3 away;            // from the eye, which is finer than places in the city
+    float3 before;          // the same point one frame ago
+    float3 normal;
+    float4 right;           // the direction in which the pictures run to the right, and the height on the body
+    float3 uv;              // and the share of the sky that the rest of the body leaves free
+    float4 who [[flat]];    // figure, random number, place among the clothes at full size or -1, part of the figure
+    float eyes [[flat]];    // one plus a random number for the eyes; negative where the pictures are mirrored
+};
+// split: every triangle of the people close by is cut into split x split smaller ones, which bulge the way the
+// normals at its corners say, so that shoulders and noses have round outlines.
+vertex Body personVertex(uint i [[vertex_id]],uint k [[instance_id]],device const Vertex *verts [[buffer(0)]],
+                                 device const Someone *people [[buffer(1)]],constant Frame &f [[buffer(2)]],device const float4 *rows [[buffer(3)]],
+                                 constant int &split [[buffer(4)]]){
+    Vertex a=verts[split<2?i:0u];
+    Bent w;
+    float part,sky;
+    if(split<2){
+        w=bodyPose(a,people[k],rows);
+        part=floor(a.n.w);sky=fract(a.n.w);
+    }else{
+        int cut=split,many=3*cut*cut,whole_=int(i)/many,rest=int(i)-whole_*many,small=rest/3,corner=rest%3;
+        // Row and place of the small triangle, and of its corner. Every second one stands on its tip.
+        int row=0;
+        while((row+1)*(row+1)<=small)row++;
+        int place=small-row*row,down=place%2,c=place/2,r=row;
+        if(down==0){if(corner>0)r++;if(corner==2)c++;}
+        else if(corner==1){r++;c++;}
+        else if(corner==2)c++;
+        float3 b=float3(float(cut-r),float(r-c),float(c))/float(cut);
+        Vertex v0=verts[whole_*3],v1=verts[whole_*3+1],v2=verts[whole_*3+2];
+        Bent p0=bodyPose(v0,people[k],rows),p1=bodyPose(v1,people[k],rows),p2=bodyPose(v2,people[k],rows);
+        a.p=v0.p*b.x+v1.p*b.y+v2.p*b.z;a.uv=v0.uv*b.x+v1.uv*b.y+v2.uv*b.z;
+        part=floor(v0.n.w);sky=dot(b,fract(float3(v0.n.w,v1.n.w,v2.n.w)));
+        w.p=p0.p*b.x+p1.p*b.y+p2.p*b.z;w.before=p0.before*b.x+p1.before*b.y+p2.before*b.z;
+        w.n=p0.n*b.x+p1.n*b.y+p2.n*b.z;w.right=p0.right*b.x+p1.right*b.y+p2.right*b.z;
+        if(part!=2.&&part!=3.&&part!=5.){ // loose hair is flat, and eyes are round enough
+            float3 bulge=.6*(b.x*dot(p0.p-w.p,p0.n)*p0.n+b.y*dot(p1.p-w.p,p1.n)*p1.n+b.z*dot(p2.p-w.p,p2.n)*p2.n);
+            bulge*=smoothstep(.15,.45,sky); // not where cloth lies upon cloth
+            w.p+=bulge;w.before+=bulge;
+        }
+        w.n=unit(w.n);
+    }
     float3 d=w.p-f.eye.xyz;
     float z=dot(d,f.forward.xyz);
     float2 screen=float2(dot(d,f.right.xyz),dot(d,f.up.xyz)/f.up.w)/f.right.w;
     screen+=z*float2(2,-2)*f.viewport.zw/f.viewport.xy;
-    Interpolants o;
+    float code=people[k].look.x,plain=step(1024.,code),slot=floor((code-1024.*plain)/64.),random=floor(people[k].look.w)/999.;
+    Body o;
     o.pos=float4(screen,nearPlane(f),z);
-    o.world=w.p;o.before=w.before;o.normal=float4(w.n,a.n.w);
-    o.albedo=float4(a.p.xyz,0.);
-    o.uv=a.uv.xy;o.kind=60.;o.code=a.n.w;
-    o.wall=float4(people[k].look.x,floor(people[k].look.w)/999.,0.,0.);
+    o.away=d;o.before=w.before;o.normal=w.n;o.right=float4(w.right,a.p.y);o.uv=float3(a.uv.xy,sky/.98);
+    o.who=float4(code-1024.*plain-64.*slot,plain>.5?.5:random,slot-1.,part);o.eyes=(1.+random)*(a.p.w<0.?-1.:1.);
     return o;
 }
-// Skin, hair and cloth from the figure's page. Clothes shift in hue and tone from person to person.
-Skin person(float3 N,float2 uv,float part,float4 info,float height,texture2d_array<float> pages,texture2d_array<float> cuts){
-    constexpr sampler page(coord::normalized,address::clamp_to_edge,filter::linear,mip_filter::linear,max_anisotropy(4));
-    uint who=uint(info.x+.5);
-    float3 c=pages.sample(page,uv,who).rgb;
-    if(part>1.5){
-        float2 cut=float2((uv.x*1152.-768.)/384.,(uv.y*768.-384.)/384.);
-        if(cuts.sample(page,cut,who).r<.42)pierce();
+// Clothes differ in hue, strength and tone from person to person. Jeans stay blue.
+float3 dyed(float3 c,float seed){
+    float3 s=pow(max(c,1.e-5),float3(1./2.2));
+    float light=dot(s,float3(.3,.59,.11));
+    float denim=smoothstep(1.04,1.22,s.b/max(s.r,.02f));
+    float a=(seed-.5)*mix(1.3,.25,denim),ca=cos(a),sa=sin(a);
+    float3 k=float3(.57735),v=s-light;
+    v=v*ca+cross(k,v)*sa+k*dot(k,v)*(1.-ca);
+    v*=mix(mix(.35,1.,fract(seed*3.77)),mix(.65,1.,fract(seed*5.31)),denim);
+    return pow(max(light+v,0.)*mix(.74,1.12,fract(seed*7.31)),float3(2.2));
+}
+// Where somebody looks for a second or two, as a turn of the eye.
+float2 glance(float beat,float seed){return float2(hash21(float2(beat,seed*911.)),hash21(float2(beat+57.,seed*911.)))-.5;}
+// Skin, hair, eyes and cloth from the figure's pictures (streets/people_maps.py). The page has clothes on the left and
+// the head on the right. Its alpha is brighter than the middle on bare skin, and grows with the gloss on both sides of it.
+fragment Surface figure(Body in [[stage_in]],texture2d<float> noises [[texture(10)]],texture2d_array<float> pages [[texture(16)]],
+                        texture2d_array<float> locks [[texture(17)]],texture2d_array<float> relief [[texture(20)]],
+                        texture2d_array<float> strands [[texture(21)]],texture2d_array<float> closer [[texture(22)]],constant Frame &f [[buffer(2)]]){
+    constexpr sampler page(coord::normalized,address::clamp_to_edge,filter::linear,mip_filter::linear,max_anisotropy(8));
+    float3 N=unit(in.normal),smooth_=N,e=unit(in.away);
+    uint who=uint(in.who.x+.5);
+    int part=int(in.who.w+.5);
+    float open=saturate(in.uv.z),seed=in.who.y,far=length(in.away);
+    float2 at=in.uv.xy;
+    // The pictures run to the right along one of these and down along the other.
+    float3 right=unit(in.right.xyz-N*dot(in.right.xyz,N)),down=cross(N,right)*sign(in.eyes);
+    float2 whole_=float2(at.x*2.,at.y),across=dfdx(whole_)*2048.,along=dfdy(whole_)*2048.;
+    const bool behind=fromBehind(in.away,smooth_,e);
+    Skin s;int kind=60;
+    float streak=0.;
+    if(part==6){
+        s=plainSkin(locks.sample(page,at,who).rgb,N,.30); // a helmet
+        s.f0=.045;
+    }else if(part==2||part==5){
+        float4 c=locks.sample(page,at,who);
+        // Fine ends of the hair show in some frames only. The settled picture has them half clear.
+        float grain=fract(52.9829189*fract(dot(floor(in.pos.xy),float2(.06711056,.00583715)))+f.viewport.z*5.3+f.viewport.w*3.7);
+        if(c.a<mix(.22,.72,grain))discard_fragment();
+        if(part==2)c.rgb=mix(float3(dot(c.rgb,float3(.3,.6,.1))),c.rgb,.82);
+        s=plainSkin(c.rgb*mix(.72,1.12,fract(seed*5.1)),N,.42);
+        streak=c.g/max(locks.sample(page,at,who,level(4.)).g,.004f)-1.;
+        if(part==2)kind=Hair;
+        else s.rough=.85;
+    }else{
+        bool shut=false;
+        if(part==3&&far<12.){
+            // Eyes jump from one thing to the next, and the lids close over them every few seconds.
+            float own=abs(in.eyes)-1.,time=f.eye.w+own*97.,stay=mix(1.,2.4,fract(own*13.7)),beat=time/stay,b=floor(beat);
+            at+=mix(glance(b-1.,own),glance(b,own),saturate((beat-b)*stay/.05))*float2(.012,.007);
+            float pause=mix(2.6,5.8,fract(own*5.7)),since=fract(time/pause)*pause;
+            float lid=smoothstep(0.,.07,since)*(1.-smoothstep(.10,.24,since));
+            shut=in.uv.y<.931+mix(-.036,.026,lid);
+            if(shut)at=float2(.7025,.268);
+        }
+        float4 c=pages.sample(page,at,who);
+        if(part==0&&in.who.z>-.5){
+            // The clothes of whoever stands close by, at full size.
+            float fine=1.-smoothstep(.7,1.6,max(length(across),length(along)));
+            if(fine>0.)c.rgb=mix(c.rgb,closer.sample(page,whole_,uint(in.who.z+.5),level(0.)).rgb,fine);
+        }
+        // The library was photographed under warm lamps. Skin and hair are a little paler in daylight.
+        if(c.a>.5||part==1)c.rgb=mix(float3(dot(c.rgb,float3(.3,.6,.1))),c.rgb,.82);
+        float2 lean=relief.sample(page,at,who).rg*(255./127.)-128./127.;
+        if(shut)part=1;
+        else if(part!=3)N=unit(N*sqrt(max(1.-dot(lean,lean),.05f))+right*lean.x+down*lean.y);
+        if(part==3){
+            // Wet, with the sky and the street in it.
+            s=plainSkin(c.rgb*.62,N,mix(.10,.45,smoothstep(5.,12.,far)));
+            s.f0=.025;kind=Eye;
+        }else if(c.a>.5||shut){
+            float gloss=saturate((c.a-.57)/.43);
+            s=plainSkin(c.rgb*mix(.71,.85,fract(seed*11.3))*(1.-.20*smoothstep(.36,.62,c.g)),N,mix(.66,.44,gloss)); // the palest are a little too pale
+            s.f0=mix(.018,.030,gloss);kind=Flesh;
+        }else{
+            float gloss=saturate(c.a/.43);
+            if(part==1){
+                // Towards the hairline the skin shows through.
+                s=plainSkin(c.rgb*mix(.72,1.12,fract(seed*5.1)),N,mix(.72,.42,gloss));
+                streak=c.g/max(pages.sample(page,at,who,level(5.)).g,.004f)-1.;
+                kind=Hair;
+            }
+            else{
+                s=plainSkin(dyed(c.rgb,seed),N,mix(.88,.34,gloss));
+                s.f0=mix(.030,.055,gloss);
+            }
+        }
     }
-    if(part<.5){
-        float3 s=pow(max(c,1.e-4),float3(1./2.2));
-        float light=dot(s,float3(.3,.59,.11));
-        float3 t=s/max(light,.05);
-        // Bare skin keeps its colour: warm, red over green over blue in fixed proportion.
-        float skin=(1.-smoothstep(.10,.24,distance(t,float3(1.34,.93,.67))))*step(.18,light);
-        float a=(info.y-.5)*2.2,x=t.x-1.,y=(t.y-1.)*1.2,z=t.z-1.;
-        float ca=cos(a),sa=sin(a);
-        float3 k=float3(.57735),v=float3(x,y,z);
-        v=v*ca+cross(k,v)*sa+k*dot(k,v)*(1.-ca);
-        float tone=mix(.62,1.18,fract(info.y*7.31));
-        float3 cloth=max(float3(1.)+v*.82,0.)*light*tone;
-        s=mix(cloth,s,skin);
-        c=pow(max(s,0.),float3(2.2));
+    if(kind==Hair){
+        // The lighting pass needs to know which way the strands run. They never lie quite flat.
+        float2 w=strands.sample(page,float2(part==2?.5+at.x*.5:at.x-.5,at.y),who).rg*2.-1.;
+        float a=.5*atan2(w.y,w.x+1.e-4);
+        s.emit=unit(right*cos(a)+down*sin(a)+N*clamp(streak*.30,-.25,.25))*clamp(1.+streak*.9,.35,1.8);
+        s.f0=.046;
+    }else{
+        // Keep the side that is looked at, and bend relief that would face away back towards the eye.
+        if(behind)s.normal=-s.normal;
+        float away=dot(s.normal,e)+.04;
+        if(away>0.)s.normal=unit(s.normal-e*away);
     }
-    Skin o=plainSkin(c*.92,N,part<.5?.78:.55);
-    o.f0=part>1.5?.03:.04;
-    o.ao=mix(.55,1.,smoothstep(0.,.35,height));
+    s.ao=open*mix(.55,1.,smoothstep(0.,.35,in.right.w));
+    Surface o=packSkin(s,kind);
+    o.motion=half2(travelled(in.pos.xy,in.before,f));
     return o;
 }
-Skin bulb(float3 N,float lit,float3 tint,constant Frame &f){
-    float night=f.live.x<.5?f.forward.w:f.beam.w;
+Skin bulb(float3 N,float lit,float3 tint,float within,constant Frame &f){
+    float night=max(within,f.live.x<.5?f.forward.w:f.beam.w);
     Skin s=plainSkin(tint*tint*.10+.02,N,.10);
     s.f0=.06;s.emit=tint*tint*lit*mix(4.5,1.6,night);
     return s;
@@ -1073,13 +1341,14 @@ float3 busCabin(float3 p,float3 r,float nose,float seed,bool lit,float3 inside,f
     c=mix(c,light*float3(.05,.07,.11),body);c=mix(c,light*float3(.26,.16,.11),head);
     return c;
 }
-Skin cabinGlass(float3 N,float3 at,float3 ray,float4 info,constant Frame &f){
+Skin cabinGlass(float3 N,float3 at,float3 ray,float4 info,Tube t,constant Frame &f){
     int model=int(info.x+.5),flags=int(info.z+.5);
     float3 r=unit(ray),up=irradiance(float3(0.,1.,0.),f),beam=sunWhite(f)*max(f.sun.y,0.f)*f.sun.w;
     float night=f.live.x<.5?f.forward.w:f.beam.w;
     float3 street=(up+beam)*.17,sky=up*1.35;
     float3 outside=mix(street,sky,smoothstep(-.02,.30,r.y))+float3(1.,.72,.42)*night*.03;
     float3 inside=up*.27+beam*.13+float3(.010,.009,.008)*night;
+    if(t.within>0.){float3 lamps=tubeLight(t,float3(0.,1.,0.),f),open=up*tubeSky(t,float3(0.,1.,0.));outside=lamps*.32+open;inside=lamps*.22+open*.3;}
     Skin s=plainSkin(float3(0.),N,.03);
     s.f0=.05;
     float3 c;float tint=.80;

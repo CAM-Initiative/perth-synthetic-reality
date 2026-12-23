@@ -3,6 +3,7 @@
 #include "street_landmarks.hpp"
 #include "street_furniture.hpp"
 #include "street_sky.hpp"
+#include "street_tunnel.hpp"
 
 namespace street {
 // Four independent fractal fields in one tileable 256 px image: two broad, then the slope of a third.
@@ -44,10 +45,11 @@ inline std::vector<uint8_t> noiseImage() {
 
 // Everything that stands still in the street-level region, and where it replaces the baked scene.
 struct Scene {
-    Pack groundPack{"streets/ground.gz"}, buildingPack{"streets/buildings.gz"}, opennessPack{"streets/openness.gz"}, networkPack{"streets/network.gz"};
+    Pack groundPack{"streets/ground.gz"}, buildingPack{"streets/buildings.gz"}, opennessPack{"streets/openness.gz"}, networkPack{"streets/network.gz"}, tunnelPack{"streets/tunnel.gz"};
     Ground ground{groundPack};
     Network network{networkPack, ground};
     Signals signals{network, networkPack};
+    Tunnel tunnel{tunnelPack};
     Floor floor;
     Obstacles obstacles;
     std::vector<simd_float3> clearings; // lawns that no tree stands on: x, z, radius
@@ -133,6 +135,8 @@ struct Scene {
         ground.build(groundPack, solid, outside);
         Furniture extras{ground, network, signals, font, floor, obstacles, ways, {}};
         extras.decks(solid);
+        std::vector<simd_float4> cuttings;
+        tunnel.build(solid, marks, fine, ground, font, obstacles, cuttings);
         survey(solid.data(), solid.size());
         CityBuilder city(ground, font, solid, fine);
         std::vector<std::vector<const Shop *>> by(buildings.size());
@@ -155,6 +159,7 @@ struct Scene {
         lights = std::move(city.lights);
         lights.insert(lights.end(), extras.lights.begin(), extras.lights.end());
         lights.insert(lights.end(), landmarks.lights.begin(), landmarks.lights.end());
+        lights.insert(lights.end(), cuttings.begin(), cuttings.end());
         for (P p : known) obstacles.posts.push_back({p, .16f, -5, 60, 0});
         obstacles.finish(ground.x0, ground.z0, ground.x1, ground.z1);
     }

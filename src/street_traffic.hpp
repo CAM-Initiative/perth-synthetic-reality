@@ -28,7 +28,11 @@ inline const std::vector<Machine> &fleet() {
 }
 
 // Something in the road that is not in the lane lists. patience: seconds before others steer round it.
-struct Hazard { P at; P v; float half, length, yaw; int owner; float patience = 2; };
+struct Hazard {
+    P at; P v; float half, length, yaw; int owner; float patience = 2, y = -99;
+    // On the same street as something at that height, not on a bridge over it or in the tunnel below.
+    bool level(float height) const { return y < -90 || fabsf(y - height) < 3.5f; }
+};
 
 // A damped spring that follows a moving value.
 struct Spring {
@@ -120,15 +124,10 @@ class Traffic {
     void clear() { agents.clear(); }
     // Fill the streets around the viewer at once, as they would be at this hour.
     void populate() {
-        for (size_t i = 0; i < net.links.size(); ++i) {
-            const auto &l = net.links[i];
-            if (!eligible(l)) continue;
-            auto mid = net.on(l, l.length / 2, 0);
-            if (simd_distance(P{mid.at.x, mid.at.z}, viewer) > reach) continue;
-            float expect = l.flow * density / 3600 * l.length / std::max(5.f, l.limit / 3.6f * .62f);
-            int n = int(expect) + (dice() < expect - floorf(expect));
-            for (int k = 0; k < n && int(agents.size()) < limit; ++k) spawn(int(i), dice.range(l.from, l.end), false);
-        }
+        stretches([&](const Stretch &q, float) {
+            int n = int(q.cars) + (dice() < q.cars - floorf(q.cars));
+            for (int k = 0; k < n && int(agents.size()) < limit; ++k) spawn(q.link, dice.range(q.from, q.to), false);
+        });
     }
     // Let the traffic settle before anybody sees it.
     void rehearse(float seconds) { for (float t = 0; t < seconds; t += .05f) update(.051f); }
@@ -365,7 +364,7 @@ class Traffic {
         bool pass = false;
         struct { float far, across, wide, deep, patience; } block{};
         for (auto &h : hazards) {
-            if (h.owner == a.id) continue;
+            if (h.owner == a.id || !h.level(here.at.y)) continue;
             P d = h.at - at;
             float far = simd_dot(d, here.dir);
             if (far < 0 || far > 42) continue;
@@ -455,7 +454,7 @@ class Traffic {
         for (auto &h : hazards) {
             P d = h.at - P{a.body.p.x, a.body.p.z};
             float far = -simd_dot(d, heading(a.yaw));
-            if (h.owner != a.id && far > 0 && far < by + reachOf(a) + h.length / 2 + 1 && fabsf(simd_dot(d, leftOf(heading(a.yaw)))) < 2.4f) return false;
+            if (h.owner != a.id && h.level(a.body.p.y) && far > 0 && far < by + reachOf(a) + h.length / 2 + 1 && fabsf(simd_dot(d, leftOf(heading(a.yaw)))) < 2.4f) return false;
         }
         if (a.turn >= 0 || a.s - by - reachOf(a) < net.links[size_t(a.link)].from) return false;
         a.back = by;
@@ -557,7 +556,7 @@ class Traffic {
                 if (timeTo(*b, std::max(0.f, d), std::max(b->v, std::min(from.limit / 3.6f, cornerSpeed(o)))) < need) return false;
             }
         }
-        for (auto &h : hazards) if (h.owner == 0) { // the player has the same rights as anybody
+        for (auto &h : hazards) if (h.owner == 0 && h.level(t.y0)) { // the player has the same rights as anybody
             P d = h.at - net.joints[size_t(t.joint)].at;
             float v = simd_length(h.v);
             if (v > 2 && simd_dot(d, h.v) < 0 && simd_length(d) / v < timeTo(a, before + t.length, top) + .8f && simd_length(d) < 80) return false;
@@ -627,7 +626,7 @@ class Traffic {
         for (auto &h : hazards) {
             P d = h.at - P{here.at.x, here.at.z};
             float along = simd_dot(d, here.dir);
-            if (h.owner != a.id && along > -reachOf(a) - h.length / 2 - 2 && along < 18 + a.v * 3 && fabsf(simd_dot(d, leftOf(here.dir))) < a.machine().width / 2 + h.half + .5f) return;
+            if (h.owner != a.id && h.level(here.at.y) && along > -reachOf(a) - h.length / 2 - 2 && along < 18 + a.v * 3 && fabsf(simd_dot(d, leftOf(here.dir))) < a.machine().width / 2 + h.half + .5f) return;
         }
         // Nor into somebody who is just coming round the corner into that lane.
         if (a.s < l.from + 40)
@@ -881,33 +880,50 @@ class Traffic {
         if ((budget += dt) < .2f) return;
         budget = 0;
         if (simd_distance(ringAt, viewer) > 50 || fabsf(ringDensity - density) > .1f * density) {
-            ring.clear();
-            expected = 0;
+            for (auto &r : ring) r.clear();
+            expected[0] = expected[1] = 0;
             ringAt = viewer;
             ringDensity = density;
-            for (size_t i = 0; i < net.links.size(); ++i) {
-                const auto &l = net.links[i];
-                if (!eligible(l)) continue;
-                auto mid = net.on(l, l.length / 2, 0);
-                float d = simd_distance(P{mid.at.x, mid.at.z}, viewer);
-                if (d > reach) continue;
-                float n = l.flow * density / 3600 * l.length / std::max(5.f, l.limit / 3.6f * .62f);
-                expected += n;
-                if (d > reach * .42f) ring.push_back({int(i), n});
+            stretches([&](const Stretch &q, float far) {
+                const int kind = freeway(q.link);
+                expected[kind] += q.cars;
+                if (far > reach * .42f) ring[kind].push_back(q);
+            });
+        }
+        // Freeways empty faster than streets do, so each gets its own share.
+        int cars[2] = {0, 0};
+        for (auto &a : agents) if (a->trip < 0) ++cars[freeway(a->link)];
+        for (int kind : {0, 1}) {
+            float total = 0;
+            for (auto &q : ring[kind]) total += q.cars;
+            for (int k = 0; k < 4 && cars[0] + cars[1] < limit && float(cars[kind]) < expected[kind]; ++k, ++cars[kind]) {
+                float at = dice() * total;
+                for (auto &q : ring[kind]) if ((at -= q.cars) <= 0) { spawn(q.link, dice.range(q.from, q.to), true); break; }
             }
         }
-        int cars = 0;
-        for (auto &a : agents) cars += a->trip < 0;
-        for (int k = 0; k < 4 && cars < std::min(float(limit), expected); ++k, ++cars) {
-            float total = 0;
-            for (auto &r : ring) total += r.second;
-            float at = dice() * total;
-            for (auto &r : ring) if ((at -= r.second) <= 0) { const auto &l = net.links[size_t(r.first)]; spawn(r.first, dice.range(l.from, l.end), true); break; }
+    }
+    // The streets within reach, in pieces of a hundred metres or so, each with the vehicles that belong on it at this
+    // hour. A long one, such as the tunnel, counts only where it is near.
+    struct Stretch { int link; float from, to, cars; };
+    template <class Do> void stretches(Do fn) const {
+        for (size_t i = 0; i < net.links.size(); ++i) {
+            const auto &l = net.links[i];
+            if (!eligible(l)) continue;
+            const int n = std::max(1, int(l.length / 110));
+            const float each = l.length / float(n), pace = std::max(5.f, l.limit / 3.6f * (l.flags & Network::Motorway ? .85f : .62f));
+            for (int k = 0; k < n; ++k) {
+                const auto mid = net.on(l, each * (float(k) + .5f), 0);
+                const float far = simd_distance(P{mid.at.x, mid.at.z}, viewer);
+                if (far > reach) continue;
+                const float from = std::clamp(each * float(k), l.from, l.end), to = std::clamp(each * float(k + 1), l.from, l.end);
+                fn(Stretch{int(i), from, to, l.flow * density / 3600 * each / pace}, far);
+            }
         }
     }
-    std::vector<std::pair<int, float>> ring;
+    bool freeway(int link) const { return net.links[size_t(link)].flags & Network::Motorway; }
+    std::vector<Stretch> ring[2]; // streets, freeways
     P ringAt{1e9f, 0};
-    float expected = 0, ringDensity = 0;
+    float expected[2] = {0, 0}, ringDensity = 0;
 
     void spawn(int link, float s, bool hidden) {
         const auto &l = net.links[size_t(link)];
@@ -916,12 +932,13 @@ class Traffic {
         auto q = net.lane(l, s, lane);
         P p{q.at.x, q.at.z};
         if (hidden && visible(p)) return;
-        for (auto &a : agents) if (simd_distance_squared(P{a->body.p.x, a->body.p.z}, p) < 11 * 11 || (a->joined && simd_distance_squared(P{a->rear.p.x, a->rear.p.z}, p) < 11 * 11)) return;
-        for (auto &h : hazards) if (simd_distance_squared(h.at, p) < 12 * 12) return;
+        const bool fast = freeway(link);
+        for (auto &a : agents) if (simd_distance(P{a->body.p.x, a->body.p.z}, p) < (fast && a->link == link && a->lane == lane ? 26.f : 11.f) || (a->joined && simd_distance_squared(P{a->rear.p.x, a->rear.p.z}, p) < 11 * 11)) return;
+        for (auto &h : hazards) if (h.level(q.at.y) && simd_distance_squared(h.at, p) < 12 * 12) return;
         float r = dice();
         int type = r < .33f ? Sedan : r < .62f ? Crossover : r < .74f ? Wagon : r < .87f ? Ute : r < .95f ? Van : l.rank >= 3 ? int(Truck) : int(Van);
         Agent *a = add(type, link, lane, s);
-        a->v = std::min(l.limit / 3.6f * .6f, 11.f);
+        a->v = fast ? l.limit / 3.6f * .85f : std::min(l.limit / 3.6f * .6f, 11.f);
         settleIn(*a);
     }
 };

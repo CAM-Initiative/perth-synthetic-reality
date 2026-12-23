@@ -100,7 +100,8 @@ The [street layer](streets/README.md) covers 6.2 by 5.1 km of the CBD, Northbrid
 - **Streets and buildings.** Kerbs, medians, footpaths and crossings follow the map and the City's kerb survey. 14,064 buildings have windows with depth, shopfronts and roofs. The Town Hall, both cathedrals, His Majesty's Theatre, the State Buildings, London Court, the Barracks Arch, the museum, Parliament House, the WACA Ground and others were shaped by hand from [photographs](references/street-photos.json). Bridges, ramps and stairs meet the streets around them.
 - **Physics.** Every wheel has its own suspension and tyre. The car leans, slides, dents, sheds glass and knocks down light poles, and other vehicles have mass too.
 - **Buses.** Transperth services follow their real routes at the published times for the day and hour. Wait at a stop, board through the front door and take a seat by the window.
-- **Traffic and people.** 171 signalised junctions control cars, buses and pedestrians. Volumes start from Main Roads traffic counts.
+- **Traffic and people.** 171 signalised junctions control cars, buses and pedestrians. Volumes start from Main Roads traffic counts. Forty different people walk, wait and talk. From close by you can see the folds and seams of their clothes, and they blink and look around.
+- **Northbridge Tunnel.** Graham Farmer Freeway dips under Northbridge in two bores of 1.6 km. Lamps, signs, exits and portals follow [dashcam video and photographs](references/ATTRIBUTION.md#northbridge-tunnel).
 - **Kings Park.** The escarpment follows its mapped edge, with Fraser Avenue, the State War Memorial and its lookout above the river. Climb the 101 steps of the DNA Tower or walk the Broadwalk.
 - **Daylight.** The sun and sky follow the clock, balanced to white as in a camera. Lawns, leaves, brick and asphalt were matched to photographs taken under a blue sky.
 - **Trees.** City of Perth survey positions and species, with lemon-scented gums along Fraser Avenue. Leaves shade each other and throw flecks of light on the ground.
@@ -109,6 +110,7 @@ The [street layer](streets/README.md) covers 6.2 by 5.1 km of the CBD, Northbrid
 | --- | --- |
 | ![The city and the river from the lookout in Kings Park](docs/images/street/kings-park.jpg) | ![Shoppers under the plane trees of Hay Street Mall beside London Court](docs/images/street/hay-street-mall.jpg) |
 | ![Fraser Avenue and its lemon-scented gums from the driver's seat](docs/images/street/fraser-avenue.jpg) | ![A red car against a light pole that it has knocked over](docs/images/street/crash.jpg) |
+| ![The westbound entrance of the Northbridge Tunnel from the driver's seat](docs/images/street/northbridge-tunnel.jpg) | ![People in a street of the city at lunchtime](docs/images/street/people.jpg) |
 | ![Traffic on the Kwinana Freeway beside South Perth](docs/images/street/narrows.jpg) | ![The State War Memorial above the river](docs/images/street/war-memorial.jpg) |
 
 <sub>Rendered off-screen from the app's own scene and shaders by a software stand-in for the GPU, not captured on a Mac.</sub>
@@ -173,7 +175,7 @@ The original **40-second flight** consists of **960 frames at 3840 × 2160 and 2
 
 The [production report](REPORT.md) records the original timeline, repeatability checks and GPU measurements.
 
-Photorealism was the goal. The river crossing holds up best. Estimated façades are easier to spot up close, and signs, shop interiors and people are simpler than real ones. The model combines several stages of Perth’s development, and some heights are inferred. The original prompt’s test with a Perth resident is still open.
+Photorealism was the goal. The river crossing holds up best. Estimated façades are easier to spot up close, signs and shop interiors are simpler than real ones, and people look like figures in a good game. The model combines several stages of Perth’s development, and some heights are inferred. The original prompt’s test with a Perth resident is still open.
 
 ## Reproduce or contribute
 

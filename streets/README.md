@@ -9,7 +9,8 @@ These files hold everything that the Mac app draws and simulates at street level
 | `network.gz` | 8,444 street links, one for each direction of travel, with lanes, turns, crossings, signals and daily volumes | OpenStreetMap, Main Roads WA traffic counts |
 | `timetable.gz` | Transperth trips from 15 December 2026 to 15 March 2027, matched to the streets | Transperth |
 | `footways.gz` | Footpaths, their width, doorways and crossings | OpenStreetMap |
-| `people.gz`, `people-*.jpg` | 24 people and 24 movements | Microsoft Rocketbox |
+| `tunnel.gz` | The two bores of the Northbridge Tunnel, their mouths and the cuttings that lead there | OpenStreetMap; shape and fittings from [video and photographs](../references/ATTRIBUTION.md#northbridge-tunnel) |
+| `people.gz`, `people-*.gz` | 40 people and 24 movements | Microsoft Rocketbox |
 | `trees.gz`, `leaves-*.jpg` | 12 kinds of tree and shrub, grown by `trees.py` | Drawn for this project |
 | `surface-*.jpg` | 24 ground, wall and roof materials | Drawn by `textures.py`; asphalt and lawn from Poly Haven |
 | `openness.gz` | How much sky each part of the street sees | Computed from the buildings |
@@ -22,7 +23,8 @@ These files hold everything that the Mac app draws and simulates at street level
 - **Traffic** starts from the weekday counts in Main Roads' Metropolitan Traffic Digest and a daily pattern. Streets without a count use a typical figure for their class. Each driver then follows lanes, gives way and obeys the signals. Bus stations, bus ramps and bus lanes that the map closes to cars carry buses alone.
 - **Junctions.** The map draws each street to the middle of a junction. `pack_network.py` works out where its lanes really end, and the stop lines, arrows and signals stand there. Where two roads merge or part, `network.py` gives each its own lanes. Where the map draws the two directions of a street closer together than their lanes are wide, the app moves both over and paints a double line between them.
 - **Signals** stand where OpenStreetMap maps them: 171 junctions and 39 crossings between junctions. The phases and timing are designed for the shape of each junction. They are not Main Roads' own timings.
-- **People** follow mapped footpaths. How many there are is estimated from the street, the hour and the day.
+- **People** follow mapped footpaths. How many there are is estimated from the street, the hour and the day. Building workers are out on workdays, and jackets and jumpers in the cooler months.
+- **The Northbridge Tunnel** lies where the map draws it, with three lanes each way and an exit every 60 metres. How deep it runs, how steeply it dips at the mouths and the widths of its walls are estimates. `network.py` rounds the corners of the mapped line, and `levels.py` keeps the tunnel at least 7 metres below the streets above. The leaf pattern on the terracotta portals is drawn for this project and does not copy the artwork there. The unnamed slip roads share the traffic count of the tunnel.
 - **Terrain** comes from a 30 metre surface model, which turns the cliffs of Kings Park into a long slope. `levels.py` carries the level of the park out to the edge that OpenStreetMap maps and drops from there. Heights near that edge are therefore estimates.
 - **Bridges** are mapped without heights. `levels.py` gives each one room for whatever passes beneath it, limits how steep a street can be, keeps the two directions of a divided street level with each other and lays every junction in one plane, and `footbridges.py` brings streets, ramps and stairs down to the ground from there. Their slopes are therefore estimates. Where a bridge and a street still do not meet at the same height, the app lays a short ramp from kerb to kerb when it starts ([`street_ways.hpp`](../src/street_ways.hpp)).
 - **Buildings across a street.** `buildings.py` lifts the ones that are bridges, opens a passage through others and cuts the rest back to the kerb.
@@ -43,6 +45,7 @@ python streets/levels.py build/streets geo/height.npy geo/river.wkb data/geo.bin
 python streets/footbridges.py build/streets
 python streets/ground.py build/streets geo && python streets/pack_ground.py build/streets streets
 python streets/pack_network.py build/streets streets data/geo.bin
+python streets/tunnel.py build/streets streets
 python streets/buildings.py build/streets geo && python streets/pack_buildings.py build/streets streets
 python streets/openness.py build/streets streets
 python streets/footways.py build/streets streets
@@ -50,7 +53,7 @@ python streets/transit.py GTFS_FOLDER build/streets streets
 python streets/textures.py streets && python streets/trees.py streets
 ```
 
-`people.py` also needs Blender's Python module and a checkout of Microsoft Rocketbox. The usage line at the top of each script lists its arguments.
+`people.py` also needs Blender's Python module, `embreex`, `trimesh`, `pillow` and files from Microsoft Rocketbox. The usage line at the top of each script lists its arguments.
 
 ## Terms
 

@@ -17,6 +17,7 @@ from pathlib import Path
 
 import numpy as np
 import shapely
+from scipy.ndimage import gaussian_filter1d
 from shapely.geometry import LineString, Point
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -144,6 +145,111 @@ class Network:
             if h == "motorway" and mid.y > 700:
                 e["limit"] = 100
 
+    def ease(self, edges, near=45., far=85., soft=15.):
+        """Lay the freeway through its tunnel in long curves. The map has corners of up to 14 degrees there, which
+        nobody could drive round at 80 km/h."""
+        def size(p):
+            return np.r_[0, np.cumsum(np.hypot(*np.diff(p, axis=0).T))]
+
+        def follow(end, pool, back, most):
+            """The widest way on from an edge, or back from it, for `most` metres."""
+            out = []
+            while sum(size(o["p"])[-1] for o in out) < most:
+                node = (out[-1] if out else end)["ids"][0 if back else -1]
+                on = [o for o in pool if o["ids"][-1 if back else 0] == node]
+                if not on:
+                    break
+                out.append(max(on, key=lambda o: (o["fwd"], o["cls"] == "motorway")))
+            return out
+
+        tube = [e for e in edges if e["tunnel"] and e["cls"].startswith("motorway")]
+        roads = [e for e in edges if e["cls"].startswith("motorway") and not e["tunnel"]]
+        starts = [e for e in tube if any(o["ids"][-1] == e["ids"][0] for o in roads)]
+        for e in starts:
+            if any(o is not e and o["ids"][-1] == e["ids"][-1] and (o["fwd"], o["cls"] == "motorway") > (e["fwd"], e["cls"] == "motorway") for o in starts):
+                continue  # a slip road
+            inside = [e, *follow(e, tube, False, 1e9)]
+            before, after = follow(e, roads, True, far)[::-1], follow(inside[-1], roads, False, far)
+            chain = [*before, *inside, *after]
+            for o in chain:  # points close enough to follow a curve
+                s = size(o["p"])
+                extra = [(u, -(o["way"] * 1000 + int(u)), np.array([np.interp(u, s, o["p"][:, 0]), np.interp(u, s, o["p"][:, 1])]))
+                         for u in np.arange(8, s[-1] - 4, 8) if np.abs(s - u).min() > 4]
+                both = sorted([*zip(s, o["ids"], o["p"]), *extra], key=lambda q: q[0])
+                o["ids"], o["p"] = [i for _, i, _ in both], np.array([p for *_, p in both])
+            line = np.vstack([o["p"] for o in chain])
+            line = line[np.r_[True, np.hypot(*np.diff(line, axis=0).T) > .01]]
+            s, path = size(line), LineString(line)
+            u = np.arange(0, s[-1] + 1, 1.)
+            curve = gaussian_filter1d(np.c_[np.interp(u, s, line[:, 0]), np.interp(u, s, line[:, 1])], soft, axis=0, mode="nearest")
+            a, b = path.project(Point(e["p"][0])), path.project(Point(inside[-1]["p"][-1]))
+            moved = {}
+            for o in chain:
+                for k, (i, p) in enumerate(zip(o["ids"], o["p"])):
+                    v = path.project(Point(p))
+                    much = 1 - np.clip((max(a - v, v - b, 0) - near) / (far - near - 5), 0, 1)
+                    much = much * much * (3 - 2 * much)
+                    o["p"][k] = moved[i] = p + (np.array([np.interp(v, u, curve[:, 0]), np.interp(v, u, curve[:, 1])]) - p) * much
+            for o in edges:  # whatever else joins it
+                for k in (0, -1):
+                    if o["ids"][k] in moved and not any(o is c for c in chain):
+                        o["p"][k] = moved[o["ids"][k]]
+
+    def align(self, edges, lane=3.6, fade=110.):
+        """Let the lanes of the freeway run straight through the mouths of its tunnel.
+
+        Where a slip road joins the freeway or leaves it, the map draws both into one point. Lay the slip road beside
+        the lanes of the freeway instead, and move the carriageway that is wider for it over to that side.
+        """
+        def size(p):
+            return np.hypot(*np.diff(p, axis=0).T).sum()
+
+        tube = [e for e in edges if e["tunnel"] and e["cls"].startswith("motorway")]
+        for first in (True, False):  # streams that join, then streams that part
+            at, far = (0, -1) if first else (-1, 0)  # ends of the shared carriageway, and of the streams beside it
+            for t in tube:
+                near = [e for e in tube if e is not t and e["ids"][far] == t["ids"][at]]
+                if len(near) != 2:
+                    continue
+                slip, main = sorted(near, key=lambda e: (e["fwd"], e["cls"] == "motorway"))
+                for e in edges:  # as many lanes in the mouth as outside it
+                    if e is not main and not e["tunnel"] and main["ids"][at] in (e["ids"][0], e["ids"][-1]) and e["fwd"] < main["fwd"]:
+                        main.update(fwd=e["fwd"], w=e["w"])
+                node = t["p"][at].copy()
+                d = (t["p"][1] - t["p"][0]) if first else (t["p"][-1] - t["p"][-2])
+                left = np.array([d[1], -d[0]]) / np.hypot(*d)
+                side = np.sign((slip["p"][at] - node) @ left)
+                extra = t["fwd"] - main["fwd"]
+                beside = side * (main["fwd"] + slip["fwd"]) / 2 * lane
+                # In the mouth it stays on the line that the portal makes.
+                mouth, m = main["p"][at], main["p"][-1] - main["p"][0]
+                along, across = slip["p"][at] - mouth, np.array([m[1], -m[0]]) / np.hypot(*m)
+                new = mouth + along * (beside / (along @ across))
+                for e in edges:
+                    if e is not slip:
+                        for k in (0, -1):
+                            if e["ids"][k] == slip["ids"][at]:
+                                e["p"][k] = new
+                slip["p"][at] = new
+                slip["p"][far] = node + left * (beside if extra >= slip["fwd"] else side * (main["fwd"] - slip["fwd"]) / 2 * lane)
+                if not extra:
+                    continue
+                p, ids = t["p"], t["ids"]
+                if size(p) > 150:  # and then back to its own line, too slowly to notice
+                    line = LineString(p)
+                    s = [line.project(Point(q)) for q in p]
+                    more = [(u, -(t["way"] * 100 + i)) for i, u in enumerate(np.arange(10, fade, 10)) for u in [u if first else line.length - u] if min(abs(u - v) for v in s) > 3]
+                    both = sorted([*zip(s, ids), *more])
+                    p, ids = np.array([line.interpolate(u).coords[0] for u, _ in both]), [i for _, i in both]
+                    u = np.array([u if first else line.length - u for u, _ in both])
+                    much = 1 - np.clip(u / fade, 0, 1)
+                    much = much * much * (3 - 2 * much)
+                else:
+                    much = np.ones(len(p))
+                way = np.gradient(p, axis=0)
+                way /= np.hypot(*way.T)[:, None]
+                t["p"], t["ids"] = p + np.c_[way[:, 1], -way[:, 0]] * (side * extra / 2 * lane * much)[:, None], ids
+
     # -- junctions ---------------------------------------------------------------------------
     def cluster(self, edges, xy):
         """Give each junction node a cluster. Short links between the halves of a divided
@@ -211,6 +317,8 @@ class Network:
     def build(self):
         edges, xy = self.edges()
         self.measure(edges)
+        self.ease(edges)
+        self.align(edges)
         groups, find = self.cluster(edges, xy)
         self.edges_ = edges
         order = {g: i for i, g in enumerate(groups)}
@@ -459,6 +567,8 @@ class Network:
                         # Lanes carry straight on, less a turning lane where the road narrows.
                         spare = n - m
                         first = 1 if spare > 0 and lefts and n > 1 else 0
+                        if spare > 0 and a["tunnel"] and len(exits) == 1:
+                            first = spare  # a lane that a slip road brought along ends on its side
                         pairs = [(i, min(max(i - (first if spare > 0 else 0), 0), m - 1)) for i in range(n)]
                         if spare > 0:
                             pairs = [(i, i - first) for i in range(first, n) if 0 <= i - first < m]

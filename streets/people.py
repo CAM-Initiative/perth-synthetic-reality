@@ -1,19 +1,23 @@
-"""Pack pedestrians for the street mode: streets/people.gz and its two texture stacks.
+"""Pack pedestrians for the street mode: streets/people.gz with their shapes and movements, and
+streets/people-cloth.gz and streets/people-skin.gz with their pictures (see people_maps.py).
 
 Input: avatars and clips from the Microsoft Rocketbox library (MIT licence), as FBX and TGA files:
 SRC/src/<avatar>/*.fbx|*.tga, SRC/clips/*.fbx and SRC/list.txt with one "F|M path/<avatar>" per line.
-Needs Blender's Python module: pip install bpy. Usage: python streets/people.py SRC streets
+Needs Blender's Python module and Embree: pip install bpy embreex trimesh. Usage: python streets/people.py SRC streets
 """
 
 import sys
 from pathlib import Path
 
 import bpy
+import bmesh  # comes with bpy
 import numpy as np
-from PIL import Image
+import trimesh
+from trimesh.ray.ray_pyembree import RayMeshIntersector
 
 sys.path.insert(0, str(Path(__file__).parent))
 from pack import text, write  # noqa: E402
+from people_maps import maps  # noqa: E402
 
 # Joints kept for street distances. Faces follow the head, and fingers bend in two joints.
 JOINTS = ["Pelvis", "Spine", "Spine1", "Spine2", "Neck", "Head"] + [f"{s} {j}" for s in "LR" for j in (
@@ -23,7 +27,7 @@ CLIPS = ["walk_neutral", "walk_neutral_01", "walk_fast_01", "run_neutral", "idle
          "cell_phone_textmessage", "gestic_talk_neutral_02", "gestic_talk_relaxed_01", "sit_chair_idle_neutral_01", "cell_phone_talk_02"]
 MOVING = 4       # the first clips travel
 SLOW = 12        # frames a second kept for the rest
-LEVELS = (1.0, .20, .055)  # share of triangles in each level of detail
+LEVELS = (1.0, .24, .065)  # share of triangles in each level of detail
 SWAP = np.array([[-1, 0, 0], [0, 0, 1], [0, 1, 0]], float)  # Blender's axes to the scene's
 
 
@@ -121,6 +125,82 @@ def clip(path, moving):
     return q, pelvis, speed, 30.0 if moving else float(SLOW)
 
 
+def daylight(level, solid):
+    """How much of the sky each corner sees past the rest of the body, from 0 to 1."""
+    key = np.round(np.hstack([level["p"] * 2000, level["n"] * 8])).astype(int)
+    _, first, back = np.unique(key, axis=0, return_index=True, return_inverse=True)
+    p, n = level["p"][first], level["n"][first]
+    lift = np.where(level["k"][first] == 3, .0004, .004)[:, None]  # eyes lie close behind their lids
+    rng = np.random.default_rng(5)
+    side = np.cross(n, np.where(np.abs(n[:, 1:2]) < .9, [[0, 1, 0]], [[1, 0, 0]]))
+    side /= np.linalg.norm(side, axis=1, keepdims=True)
+    other = np.cross(n, side)
+    seen, rays = np.zeros(len(p)), 160
+    for k in range(rays):
+        a, r = 2 * np.pi * (k * .618034 + rng.random(len(p)) * .1), np.sqrt((k + rng.random(len(p))) / rays)
+        d = side * (np.cos(a) * r)[:, None] + other * (np.sin(a) * r)[:, None] + n * np.sqrt(np.maximum(1 - r * r, 1e-4))[:, None]
+        # Skin close by blocks the light. What is far away hardly does.
+        at, ray, _ = solid.intersects_location(p + n * lift, d, multiple_hits=False)
+        far = np.full(len(p), 9.0)
+        far[ray] = np.linalg.norm(at - (p + n * lift)[ray], axis=1)
+        seen += np.clip(far / .55, 0, 1) ** .6
+    return (seen / rays)[back.ravel()]
+
+
+def undercover(mesh, kinds):
+    """Drop the faces that the rest of the body hides from every side, such as the linings of jackets. They would show
+    through once a coarser level of detail, or a rounder one, moves the cloth above them."""
+    data = mesh.data
+    data.calc_loop_triangles()
+    world = np.array(mesh.matrix_world)
+    at = np.array([v.co for v in data.vertices]) @ world[:3, :3].T + world[:3, 3]
+    kind = np.array([kinds[t.material_index] for t in data.loop_triangles])
+    face = np.array([t.polygon_index for t in data.loop_triangles])[kind != 2]
+    q = at[np.array([t.vertices for t in data.loop_triangles])[kind != 2]]
+    solid = RayMeshIntersector(trimesh.Trimesh(q.reshape(-1, 3), np.arange(len(q) * 3).reshape(-1, 3), process=False))
+    n = np.cross(q[:, 1] - q[:, 0], q[:, 2] - q[:, 0])
+    n /= np.linalg.norm(n, axis=1, keepdims=True) + 1e-12
+    middle = q.mean(1)
+    k = np.arange(96)
+    up, a = 1 - (2 * k + 1) / 96, k * 2.399963
+    way = np.c_[np.cos(a) * np.sqrt(1 - up * up), np.sin(a) * np.sqrt(1 - up * up), up]
+    seen = np.zeros(len(q), bool)
+    for spot in (middle, *(middle * .25 + q[:, i] * .75 for i in range(3))):
+        for d in way:
+            todo = np.flatnonzero(~seen)
+            side = np.where(n[todo] @ d < 0, -1, 1)[:, None]
+            seen[todo] = ~solid.intersects_any(spot[todo] + n[todo] * side * .0002, np.repeat(d[None], len(todo), 0))
+    hidden = np.setdiff1d(face, face[seen])
+    b = bmesh.new()
+    b.from_mesh(data)
+    b.faces.ensure_lookup_table()
+    bmesh.ops.delete(b, geom=[b.faces[i] for i in hidden], context="FACES")
+    b.to_mesh(data)
+    b.free()
+    return len(hidden)
+
+
+def grain(p, n, uv, at):
+    """Which way the pictures run at each corner: the turn of their right-hand direction about the normal, as 0 to 255,
+    and whether they are mirrored there. Corners that share a vertex and a place on the map share the direction."""
+    q, t = p.reshape(-1, 3, 3), uv.reshape(-1, 3, 2) * [1, -1]
+    a, b, s, r = q[:, 1] - q[:, 0], q[:, 2] - q[:, 0], t[:, 1] - t[:, 0], t[:, 2] - t[:, 0]
+    det = s[:, 0] * r[:, 1] - r[:, 0] * s[:, 1]
+    k = np.sign(det)[:, None]
+    right, down = (a * r[:, 1:] - b * s[:, 1:]) * k, (b * s[:, :1] - a * r[:, :1]) * k  # weighed by area
+    _, where = np.unique(np.hstack([at[:, None], np.round(uv * 2048)]).astype(int), axis=0, return_inverse=True)
+    where = where.ravel()
+    sums = np.zeros((2, where.max() + 1, 3))
+    for i, v in enumerate((right, down)):
+        np.add.at(sums[i], where, np.repeat(v, 3, 0))
+    right, down = sums[0][where], sums[1][where]
+    side = np.cross(n, np.where(np.abs(n[:, 1:2]) < .9, [[0, 1, 0]], [[1, 0, 0]]))
+    side /= np.linalg.norm(side, axis=1, keepdims=True) + 1e-9
+    other = np.cross(n, side)
+    turn = np.arctan2((right * other).sum(1), (right * side).sum(1))
+    return np.round(turn / (2 * np.pi) * 256).astype(int) % 256, (np.cross(n, right) * down).sum(1) < 0
+
+
 def avatar(folder):
     arm = load(next(folder.glob("*.fbx")))
     mesh = max((o for o in bpy.data.objects if o.type == "MESH"), key=lambda o: len(o.data.polygons))
@@ -130,7 +210,8 @@ def avatar(folder):
     place = np.array([SWAP @ turn @ bones[j][:3, 3] for j in JOINTS])
     bind = np.array([quaternion(SWAP @ turn @ rotation(bones[j])) for j in JOINTS])
     slot = [joint_of(g.name) for g in mesh.vertex_groups]
-    kinds = [2 if "opacity" in m.name else 1 if "head" in m.name else 0 for m in mesh.data.materials]
+    kinds = [2 if "opacity" in m.name else 6 if "helmet" in m.name else 1 if "head" in m.name else 0 for m in mesh.data.materials]
+    hidden = undercover(mesh, kinds)
     levels = []
     for share in LEVELS:
         mods = []
@@ -174,40 +255,41 @@ def avatar(folder):
                 rows.append((v, uv[l].uv[0], uv[l].uv[1], k))
         rows = np.array(rows)
         idx = rows[:, 0].astype(int)
-        levels.append(dict(p=co[idx], n=nor[idx], uv=rows[:, 1:3], k=rows[:, 3], j=joint[idx], w=weight[idx]))
+        # All heads keep their eyes in one place on the map. A scarf round the head is cloth, not hair, and so are its tassels.
+        part, u, v = rows[:, 3], rows[:, 1] % 1, 1 - rows[:, 2] % 1
+        eye = (part == 1) & (np.hypot(u - .262, v - .930) < .072)
+        if folder.name in SCARVES:
+            part[(part == 1) | (part == 2)] += 3
+        part[eye] = 3
+        p, n = co[idx], nor[idx].copy()
+        # Loose hair hangs in flat cards. Lit as part of a round head, they don't show.
+        if share == 1:
+            face = p[part == 1] if (part == 1).any() else p[part == 4]
+            middle = np.array([0, face[:, 1].max() - .125, face[face[:, 1] > face[:, 1].max() - .2][:, 2].mean()])
+        card = part == 2
+        out_ = p[card] - middle
+        out_ /= np.linalg.norm(out_, axis=1, keepdims=True) + 1e-9
+        side = np.where((n[card] * out_).sum(1, keepdims=True) < 0, -1, 1)
+        n[card] = n[card] * side * .45 + out_ * .55
+        n[card] /= np.linalg.norm(n[card], axis=1, keepdims=True) + 1e-9
+        way, mirrored = grain(p, np.round(n * 127) / 127, rows[:, 1:3], idx)  # as the shader will know it
+        levels.append(dict(p=p, n=n, uv=rows[:, 1:3], k=part, j=joint[idx], w=weight[idx], turn=way, mirrored=mirrored))
+        if share == 1:
+            firm = levels[0]["p"][part != 2].reshape(-1, 3)
+            solid = RayMeshIntersector(trimesh.Trimesh(firm, np.arange(len(firm)).reshape(-1, 3), process=False))
+        levels[-1]["sky"] = daylight(levels[-1], solid)
         e.to_mesh_clear()
         for m in mods:
             mesh.modifiers.remove(m)
-    print(folder.name, [len(l["p"]) // 3 for l in levels], "height", round(float(levels[0]["p"][:, 1].max()), 2))
+    print(folder.name, [len(l["p"]) // 3 for l in levels], "hidden", hidden, "height", round(float(levels[0]["p"][:, 1].max()), 2))
     return bind, place, levels
 
 
-# One 1152 x 768 page per person: body on the left, head and hair cards on the right.
-PAGE = (1152, 768)
-CELLS = [(0, 0, 768, 768), (768, 0, 384, 384), (768, 384, 384, 384)]
-
-
-def page(folder):
-    colour, alpha = Image.new("RGB", PAGE, (90, 70, 60)), Image.new("L", (384, 384), 255)
-    for k, name in enumerate(("body", "head", "opacity")):
-        f = next(folder.glob(f"*_{name}_color.tga"), None)
-        if not f:
-            continue
-        im = Image.open(f)
-        x, y, w, h = CELLS[k]
-        if k == 2:
-            im = im.convert("RGBA")
-            a = im.getchannel("A").resize((w, h), Image.LANCZOS)
-            alpha.paste(a)
-            # Spread the strands' colour under the clear parts so edges stay clean.
-            c = np.asarray(im.resize((w, h), Image.LANCZOS)).astype(float)
-            m = c[..., 3:] / 255
-            mean = (c[..., :3] * m).sum((0, 1)) / max(1e-3, m.sum())
-            im = Image.fromarray((c[..., :3] * m + mean * (1 - m)).astype("u1"))
-        else:
-            im = im.convert("RGB").resize((w, h), Image.LANCZOS)
-        colour.paste(im, (x, y))
-    return colour, alpha
+# Where the parts lie on a person's pictures, in shares of their width and height: clothes on the left of the page,
+# head and eyes on the right, and loose hair on a picture of its own.
+SCARVES = ("Female_Adult_06",)
+CELLS = {0: (0, .5), 1: (.5, .5), 2: (0, 1), 3: (.5, .5), 4: (.5, .5), 5: (0, 1), 6: (0, 1)}
+EDGE = 1.5 / 1024
 
 
 if __name__ == "__main__":
@@ -224,7 +306,7 @@ if __name__ == "__main__":
             start += len(q)
     quats, hips = np.concatenate(quats), np.concatenate(hips)
     verts, ranges, binds, places, names = [], [], [], [], []
-    sheet, mask = Image.new("RGB", (PAGE[0], PAGE[1] * len(people))), Image.new("L", (384, 384 * len(people)))
+    cloth, skin = [], []
     at = 0
     for i, (g, path) in enumerate(people):
         folder = src / "src" / Path(path).name
@@ -236,16 +318,16 @@ if __name__ == "__main__":
             u = l["uv"].copy()
             u[:, 1] = 1 - u[:, 1]
             u -= np.floor(u.clip(-4, 4) - 1e-7) * ((u < 0) | (u > 1))
-            for k, (x, y, w, h) in enumerate(CELLS):
+            u = EDGE + u * (1 - 2 * EDGE)
+            for k, (x, w) in CELLS.items():
                 m = l["k"] == k
-                inset = 1.5
-                u[m, 0] = (x + inset + u[m, 0] * (w - 2 * inset)) / PAGE[0]
-                u[m, 1] = (y + inset + u[m, 1] * (h - 2 * inset)) / PAGE[1]
+                u[m, 0] = x + u[m, 0] * w
             n = len(l["p"])
             v = np.zeros(n, [("p", "<i2", 3), ("k", "<i2"), ("n", "i1", 3), ("z", "i1"), ("uv", "<u2", 2), ("j", "u1", 4), ("w", "u1", 4)])
             v["p"] = np.round(l["p"] * 10000)
-            v["k"] = l["k"]
+            v["k"] = (l["k"].astype(int) + 8 * l["mirrored"] + 256 * l["turn"]).astype("u2").view("i2")
             v["n"] = np.round(l["n"] * 127)
+            v["z"] = np.round(l["sky"] * 127)
             v["uv"] = np.round(u.clip(0, 1) * 65535)
             v["j"] = l["j"]
             w = np.round(l["w"] * 255)
@@ -254,15 +336,16 @@ if __name__ == "__main__":
             verts.append(v.tobytes())
             ranges.append((at, n))
             at += n
-        c, a = page(folder)
-        sheet.paste(c, (0, PAGE[1] * i))
-        mask.paste(a, (0, 384 * i))
+        first, *rest = maps(folder, folder.name in SCARVES)[0]
+        cloth.append(first)
+        skin += rest
     blob, off = text(names)
     raw = np.frombuffer(b"".join(verts), "u1").reshape(-1, 24)
     size = write(out / "people.gz", dict(
         clip=np.array([c[:2] for c in clips], "i4"), rate=np.array([c[2:] for c in clips], "f4"), quat=np.round(quats * 32767).astype("i2").reshape(-1, 4),
         hip=hips.astype("f4"), parent=np.array(PARENT, "i4"), bind=np.array(binds, "f4").reshape(-1, 4), place=np.array(places, "f4").reshape(-1, 3),
         range=np.array(ranges, "i4"), vert=raw, woman=np.array([g == "F" for g, _ in people], "i4"), name=blob, nameat=off))
-    sheet.save(out / "people-colour.jpg", quality=86, subsampling=0)
-    mask.save(out / "people-cut.jpg", quality=88)
+    for name, pictures in (("cloth", cloth), ("skin", skin)):
+        blob = dict(jpeg=np.frombuffer(b"".join(pictures), "u1"), at=np.cumsum([0] + [len(p) for p in pictures]).astype("i4"))
+        print(name, write(out / f"people-{name}.gz", blob))
     print(len(people), "people", at // 3, "triangles", len(quats), "frames", size)

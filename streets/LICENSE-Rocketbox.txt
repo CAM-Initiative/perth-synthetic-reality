@@ -1,4 +1,4 @@
-The people in people.gz, people-colour.jpg and people-cut.jpg are reduced copies of avatars and animations
+The people in people.gz, people-cloth.gz and people-skin.gz are repacked copies of avatars and animations
 from the Microsoft Rocketbox Avatar Library, https://github.com/microsoft/Microsoft-Rocketbox
 
 MIT License

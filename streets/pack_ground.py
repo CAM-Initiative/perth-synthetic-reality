@@ -177,7 +177,7 @@ def setup(build):
     G["paths"] = {k: clean(shapely.set_precision(g.difference(strip), .01), .5, .5) for k, g in G["paths"].items()}
     STATE["strip"] = strip
     decks = [LineString(l["q"]).buffer(l["w"] / 2 + .8, cap_style="flat") for l in lines if l["bridge"] and l["kind"] == "road"]
-    STATE["decks"] = shapely.union_all(decks)
+    STATE["decks"] = shapely.union_all([*decks, G["cuttings"].buffer(.4)])
     shapely.prepare(STATE["decks"])
     STATE["surf"] = {"land": G["land"], "road": G["road"], **G["paths"]}
     STATE["trees"] = {k: (shapely.STRtree(parts(g)), parts(g)) for k, g in STATE["surf"].items()}

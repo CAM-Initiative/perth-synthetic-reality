@@ -24,6 +24,9 @@ struct Frame {
     float4 puffs[8];        // smoke: centre, then radius in 64ths of a metre plus density
     float4 wasEye,wasRight,wasUp,wasForward,wasDriver; // the camera and car one frame ago, with the car's pitch and roll
                                                        // in the spare corners of wasEye and wasForward
+    float4 bore;            // map of the tunnel: west and north edge, one over its size
+    float4 boreLight;       // brightness of its lamps, daylight, how far eyes have got used to it, depth of the eye in it
+    float4 portX,portY,portC; // shadow map of the people close by: axes with half extents, centre
 };
 struct Vertex {float4 p,n,uv,c;};
 struct Instance {float4 pos,tint;};
@@ -58,6 +61,7 @@ float noise(float2 p){
     return mix(mix(hash21(i),hash21(i+float2(1,0)),f.x),mix(hash21(i+float2(0,1)),hash21(i+1.),f.x),f.y);
 }
 float sq(float a){return a*a;}
+float pow4(float a){float b=a*a;return b*b;}
 float pow5(float a){float b=a*a;return b*b*a;}
 float3 unit(float3 v){return v*rsqrt(max(1.e-12f,dot(v,v)));}
 float3 sunCoord(float3 p,constant Frame &f){
@@ -319,13 +323,6 @@ float3 throughWindow(float3 p,float3 ray,float model){
 }
 float shadeAt(float3 p,float3 N,constant Frame &f,depth2d<float> sm);
 #include "street.metal"
-Surface packSkin(Skin s,int m){
-    Surface o;float3 n=s.normal;
-    o.base=half4(half3(s.albedo),half(s.f0));
-    o.normal=half4(half2(n.xy),half((n.z<0.?-1.:1.)*(m+1)),half(s.sun));
-    o.extra=half4(half3(min(s.emit,float3(60.))),half(floor(saturate(s.ao)*15.+.5)+clamp(s.rough,.02,.98)));
-    return o;
-}
 fragment Surface materials(Interpolants in [[stage_in]],texture2d<float> map [[texture(0)]],texture2d<float> cover [[texture(1)]],
                            texture2d<float> aggregate [[texture(2)]],texture2d<float> relief [[texture(3)]],
                            texture2d<float> cracks [[texture(4)]],texture2d<float> turf [[texture(5)]],
@@ -334,8 +331,8 @@ fragment Surface materials(Interpolants in [[stage_in]],texture2d<float> map [[t
                            texture2d<float> landCover [[texture(9)]],texture2d<float> noises [[texture(10)]],
                            texture2d<float> openMap [[texture(11)]],texture2d<float> levelMap [[texture(12)]],
                            texture2d<float> letters [[texture(13)]],depth2d<float> wideSun [[texture(14)]],
-                           depth2d<float> closeSun [[texture(15)]],texture2d_array<float> pages [[texture(16)]],
-                           texture2d_array<float> cuts [[texture(17)]],texture2d_array<float> foliage [[texture(18)]],constant Frame &f [[buffer(2)]],
+                           depth2d<float> closeSun [[texture(15)]],texture2d_array<float> foliage [[texture(18)]],
+                           texture2d<float> bores [[texture(19)]],constant Frame &f [[buffer(2)]],
                            constant float4 *styles [[buffer(3)]],constant float *signalState [[buffer(4)]]){
     constexpr sampler asphalt(coord::normalized,address::repeat,filter::linear,mip_filter::linear,max_anisotropy(4));
     float3 N=unit(in.normal.xyz),p=in.world;
@@ -361,9 +358,8 @@ fragment Surface materials(Interpolants in [[stage_in]],texture2d<float> map [[t
         else if(m==54)s=marking(p,N,uv,in.code,paint,layerColour,layerDetail,noises);
         else if(m==56)s=lens(N,uv,data,signalState,f);
         else if(m==57)s=lettering(N,uv,in.code,paint,f,letters);
-        else if(m==58)s=cabinGlass(N,float3(uv,aux),paint,in.wall,f);
-        else if(m==59)s=bulb(N,in.code,paint,f);
-        else if(m==60)s=person(N,uv,in.code,in.wall,paint.y,pages,cuts);
+        else if(m==58)s=cabinGlass(N,float3(uv,aux),paint,in.wall,tubeAt(p,f,bores),f);
+        else if(m==59)s=bulb(N,in.code,paint,tubeAt(p,f,bores).within,f);
         else if(m==55)s=leaves(p,in.normal.xyz,uv,data,in.albedo,in.wall,in.pos.xy,f,foliage);
         else if(m==63)s=barkSkin(p,N,uv,data,f,noises);
         else if(m==61){
@@ -377,7 +373,7 @@ fragment Surface materials(Interpolants in [[stage_in]],texture2d<float> map [[t
             // Thin sheets show the side that is looked at. Relief that would face away is hidden behind the relief
             // in front of it, so bend it back towards the eye.
             float3 e=unit(p-f.eye.xyz);
-            if(dot(N,e)>0.)s.normal=-s.normal;
+            if(fromBehind(p,N,e))s.normal=-s.normal;
             float away=dot(s.normal,e)+.04;
             if(away>0.)s.normal=unit(s.normal-e*away);
         }
@@ -875,7 +871,8 @@ float3 diffuse(float3 c,float3 n,float3 pos,float visibility,float occlusion,boo
     return c*mix(bounce*occlusion+sun*(.64+.36*occlusion),nightLight*occlusion,f.forward.w);
 }
 float3 traceReflect(float3 p,float3 d,float3 environment,float rough,constant Frame &f,device const Vertex *mesh,
-                    primitive_acceleration_structure city,depth2d<float> shadow,texture2d<float> table,constant float4 *styles){
+                    primitive_acceleration_structure city,depth2d<float> shadow,texture2d<float> table,constant float4 *styles,
+                    texture2d<float> bores){
     ray r(p,d,.16,5500.);
     intersector<triangle_data> tracer;
     tracer.assume_geometry_type(geometry_type::triangle);
@@ -908,7 +905,16 @@ float3 traceReflect(float3 p,float3 d,float3 environment,float rough,constant Fr
         }else if(kind==52)c=data%16==1?float3(.085,.082,.078):data%16==0?float3(.135,.130,.105):float3(.26,.235,.19);
         else if(kind==53)c=float3(.27,.255,.225);
         else if(kind==51&&data/32==5)lamp=c*mix(.3,1.2,f.live.x<.5?1.:f.beam.w);
+        else if(kind==51&&data/32==10)lamp=c*1.3;
+        else if(kind==51&&data/32==12)lamp=c*1.3*f.boreLight.y;
+        else if(kind==51&&data/32==13)lamp=c*.26;
+        else if(kind==51&&data/32==11)c*=.85;
         else if(kind==51&&data%32<24)c*=.55;
+    }
+    Tube tube=tubeAt(q-d*.04,f,bores);
+    if(tube.within>0.){
+        if(dot(n,d)>0.)n=-n;
+        return c*(tubeLight(tube,n,f)+irradiance(n,f)*tubeSky(tube,n))+lamp;
     }
     float visibility=shadeAt(q,n,f,shadow);
     c=diffuse(c,n,q,visibility,.82,false,f);
@@ -982,7 +988,8 @@ float boatWake(float2 p,constant Frame &f){
     return saturate(opacity);
 }
 float3 river(float3 p,float3 d,float range,float footprint,constant Frame &f,texture2d<half> sky,depth2d<float> shadow,
-             device const Vertex *mesh,primitive_acceleration_structure city,texture2d<float> table,constant float4 *styles){
+             device const Vertex *mesh,primitive_acceleration_structure city,texture2d<float> table,constant float4 *styles,
+             texture2d<float> bores){
     float wind=.46+.47*noise(p.xz*.014)+.29*noise(p.xz*.051);
     float2 slope=waveSlope(p.xz,f.eye.w,footprint)*wind;
     float foam=boatWake(p.xz,f);
@@ -994,7 +1001,7 @@ float3 river(float3 p,float3 d,float range,float footprint,constant Frame &f,tex
     float3 env=skyLight(r,f,sky,2.8,table);
     float3 reflected=env;
     if(r.y<.82&&range<4400.&&f.settings.z<.5)
-        reflected=traceReflect(p+float3(0,.04,0),r,env,.22,f,mesh,city,shadow,table,styles);
+        reflected=traceReflect(p+float3(0,.04,0),r,env,.22,f,mesh,city,shadow,table,styles,bores);
     float sun=shadeAt(p,float3(0,1,0),f,shadow);
     float sheen=pow(saturate(dot(r,f.sun.xyz)),1850.);
     float3 depthColor=mix(float3(.008,.019,.028),float3(.019,.041,.052),wind*.62);
@@ -1042,7 +1049,7 @@ kernel void illuminate(uint2 xy [[thread_position_in_grid]],constant Frame &f [[
             texture2d<half,access::read> extra [[texture(9)]],texture2d<float> table [[texture(10)]],
             texture2d<float> openMap [[texture(11)]],texture2d<float> levelMap [[texture(12)]],
             depth2d<float> closeSun [[texture(13)]],texture2d<float> noises [[texture(14)]],texture2d<float> lampMap [[texture(15)]],
-            constant float4 *styles [[buffer(3)]]){
+            texture2d<float> bores [[texture(16)]],depth2d<float> portraits [[texture(17)]],constant float4 *styles [[buffer(3)]]){
     float3 v=viewVector(float2(xy),f);
     float3 d=unit(v);
     float distZ=nearPlane(f)/max(1.e-8f,depth.read(xy));
@@ -1054,7 +1061,7 @@ kernel void illuminate(uint2 xy [[thread_position_in_grid]],constant Frame &f [[
         dist=-f.eye.y/d.y;
         p=f.eye.xyz+d*dist;
         float footprint=2.*dist*f.right.w/f.viewport.x;
-        color=river(p,d,dist,footprint,f,sky,shadow,mesh,city,table,styles);
+        color=river(p,d,dist,footprint,f,sky,shadow,mesh,city,table,styles,bores);
     }else if(distZ>50000.){
         color=f.live.x>.5?dome(d,f,table,noises):skyLight(d,f,sky,0.,table);
         if(f.live.x<.5)color=mix(aerial(float3(.12),d,16000.,f,table),color,smoothstep(-.006,.024,d.y));
@@ -1065,21 +1072,42 @@ kernel void illuminate(uint2 xy [[thread_position_in_grid]],constant Frame &f [[
         float sun=m>=50?0.:sunlight(p,n,f,shadow,closeSun);
         float ao=occlusion(xy,p,n,distZ,f,depth);
         float open=f.region.z>0.?openness(p+n*.5,n,f,openMap,levelMap):1.;
+        Tube tube=tubeAt(p+n*.04,f,bores);
+        const bool within=tube.within>0.;
+        float daylit=1.;
+        if(within){
+            float3 up=n;
+            if(dot(up,d)>0.)up=-up;
+            daylit=open=tubeSky(tube,up);
+        }
         if(m<50)ao*=mix(open,1.,f.live.x<.5?.6:0.);
         if(f.driveInfo.x<2.&&f.settings.z<.5&&dist<2400.&&m!=6&&m!=7&&m!=14)
             ao*=mix(ambientVisibility(p,n,xy,f,city),1.,smoothstep(1100.,2400.,dist));
         color=diffuse(b.xyz,n,p,sun,ao,m==6||m==28||m==30,f);
+        if(within)color=b.xyz*(sunWhite(f)*max(dot(n,f.sun.xyz),0.f)*sun+(irradiance(n,f)*open+tubeLight(tube,n,f))*(ao/max(open,.02f)));
         float spec=b.w;
         if(m>=50){
             float4 x=float4(extra.read(xy));
             float rough=fract(x.w),own=floor(x.w)/15.;
             const bool leaf=m==55;
-            float vis=(leaf||dot(n,f.sun.xyz)>0.)&&encoded.w>0.?sunlight(leaf&&rough>.88?p+f.sun.xyz*7.:p,leaf?f.sun.xyz*3.:n,f,shadow,closeSun)*encoded.w:0.;
+            // Bare skin and hair let some light through, so for them the shade begins a little inside.
+            const bool flesh=m==Flesh,hair=m==Hair;
+            float nl=dot(n,f.sun.xyz);
+            float vis=(leaf||nl>0.||((flesh||hair)&&nl>-.6))&&encoded.w>0.?sunlight(leaf&&rough>.88?p+f.sun.xyz*7.:flesh?p+f.sun.xyz*.012:hair?p+f.sun.xyz*.030:p,
+                                                                                     leaf?f.sun.xyz*8.7:n,f,shadow,closeSun)*encoded.w:0.;
+            // People close by cast fine shadows on themselves. The wider map then only has to know what stands around them.
+            if((m==60||m>=Flesh)&&nl>-.6&&encoded.w>0.){
+                float2 own=portraitSun(p,n,f,portraits);
+                if(own.y>0.)vis=mix(vis,own.x*sunlight(p+f.sun.xyz*.30,n,f,shadow,closeSun)*encoded.w,own.y);
+            }
             float3 f0=b.w<0.?b.rgb*(-b.w):float3(b.w),flat=b.w<0.?b.rgb*(1.+b.w):b.rgb;
-            if(!leaf&&dot(n,d)>0.)n=-n;
+            if(!leaf&&!hair&&dot(n,d)>0.)n=-n;
             float3 r=reflect(d,n);
             float3 white=sunWhite(f)*pi;
-            color=beamLobe(f.sun.xyz,white*vis,n,-d,flat,f0,rough);
+            if(flesh)color=fleshLobe(f.sun.xyz,white*vis,n,-d,flat,f0,rough);
+            else if(hair)color=hairLobe(f.sun.xyz,white*vis,n,x.xyz,-d,flat,rough);
+            else color=beamLobe(f.sun.xyz,white*vis,n,-d,flat,f0,rough);
+            if(m==60)color+=flat*white*vis*fuzz(f.sun.xyz,n,-d);
             if(leaf){
                 // Sun through the leaf turns yellower, and glows most when looking towards it.
                 float back=saturate(.35-.65*dot(n,f.sun.xyz)),glow=pow(saturate(dot(d,f.sun.xyz)),5.);
@@ -1087,18 +1115,25 @@ kernel void illuminate(uint2 xy [[thread_position_in_grid]],constant Frame &f [[
                 color+=flat*through*white*vis*(.10*back+.17*glow)*(.45+.55*own);
             }
             float shade=ao*own;
-            color+=flat*(irradiance(n,f)*open+f.bounce.rgb*(1.-open)*(.65+.35*n.y))*shade;
+            // Light that has been in the skin comes out red, so folds and hollows in it never turn grey.
+            float3 deep=flesh?float3(pow(shade,.80),shade,pow(shade,1.06)):float3(shade);
+            if(m==60)deep*=1.+.55*pow4(1.-saturate(-dot(n,d)));
+            if(within)color+=flat*((irradiance(n,f)+f.bounce.rgb)*open+tubeLight(tube,n,f))*deep;
+            else color+=flat*(irradiance(n,f)*open+f.bounce.rgb*(1.-open)*(.65+.35*n.y))*deep;
             // Glossy surfaces mirror the street itself, rough ones a blurred sky and pavement.
             float3 soft=mix(irradiance(n,f),irradiance(r,f),.6);
             float3 env=r.y>-.02?mix(skyLight(r,f,sky,3.,table),soft,saturate(rough*2.2-.15)):soft;
+            if(within)env=soft*tubeSky(tube,r)+tubeLight(tube,r,f)*.30; // the walls opposite
             if(rough<.24&&dist<1500.&&(f.settings.z<.5||dist<60.||f.live.x>.5))
-                env=traceReflect(p+n*.05,r,env,rough,f,mesh,city,shadow,table,styles);
+                env=traceReflect(p+n*.05,r,env,rough,f,mesh,city,shadow,table,styles,bores);
+            else if(within)color+=tubeShine(tube,n,-d,f,f0,rough)*shade;
             float nv=saturate(-dot(n,d));
-            color+=env*envBRDF(f0,rough,nv)*mix(shade*open,1.,rough<.24?.8:.35);
-            float contact=dist<130.&&n.y>.4&&m!=51&&m!=55&&m!=58&&m!=60?underCars(p,f):1.;
+            if(hair)nv=max(nv,.55f); // strands round the edge of a head do not mirror the sky as a smooth ball would
+            color+=env*envBRDF(f0,rough,nv)*mix(within?shade:shade*open,1.,rough<.24?.8:.35)*(hair?.4*shade*(1.-smoothstep(.42,.70,rough)):1.);
+            float contact=dist<130.&&n.y>.4&&m!=51&&m!=55&&m!=58&&m<60?underCars(p,f):1.;
             color*=contact;
-            color+=afterDark(p,n,d,flat,f0,rough,shade*contact,f,lampMap,noises);
-            color+=x.rgb;
+            color+=afterDark(p,n,d,flat,f0,rough,shade*contact,f,lampMap,noises,tube.within);
+            if(!hair)color+=x.rgb; // hair keeps its direction there
             encoded.w=0.;
         }else if(m==22){
             // The rear camera looks backwards. A mirror must reverse its image.
@@ -1134,17 +1169,19 @@ kernel void illuminate(uint2 xy [[thread_position_in_grid]],constant Frame &f [[
             float bright=1.;
             if(f.live.x>.5){
                 // The cabin sees a share of the real sky, or only the dials after dark.
-                float3 dome_=irradiance(unit(n+float3(0.,.5,0.)),f);
+                float3 dome_=irradiance(unit(n+float3(0.,.5,0.)),f)*daylit;
+                if(within)dome_+=tubeLight(tube,unit(n+float3(0.,.6,0.)),f)*.8;
                 ambient=dome_*(.34+.30*n.y)+float3(.010,.009,.008)*f.beam.w;
                 amber=sunWhite(f)*vis*.42;
-                windowLight=irradiance(float3(0.,1.,0.),f)*.62;
+                windowLight=irradiance(float3(0.,1.,0.),f)*.62*daylit;
+                if(within)windowLight+=tubeLight(tube,float3(0.,1.,0.),f)*.62;
                 bright=1.-f.beam.w;
             }
             float3 daylight=windowLight*(.16+.84*(1.-f.forward.w))*mix(1.,bright,f.live.x);
             if(f.live.x<.5)amber+=float3(1.,.66,.29)*fill*(1.-f.forward.w)*.17;
             color=b.xyz*(ambient+amber*direct*2.35)*(.42+.58*ao);
             // Bounce off the dash onto the headliner and visors.
-            color+=b.xyz*(f.live.x>.5?f.bounce.rgb*.5:float3(.236,.206,.169))*smoothstep(1.39,1.59,p.y-f.driver.y)*
+            color+=b.xyz*(f.live.x>.5?f.bounce.rgb*.5*daylit:float3(.236,.206,.169))*smoothstep(1.39,1.59,p.y-f.driver.y)*
                    (.24+.76*(1.-f.forward.w))*(.58+.42*ao);
             color+=daylight*(.055*horizon+.010*saturate(n.y))*(m==19?2.4:1.);
             // Broad, grazing window reflections on the curved leather bolsters.
@@ -1154,7 +1191,7 @@ kernel void illuminate(uint2 xy [[thread_position_in_grid]],constant Frame &f [[
             color+=leather*daylight*(.041*sideWindow+.061*rim+.023*horizon)*ao;
             color+=amber*(sheen*(m==19?2.2:.24)+rim*(.008+.44*direct));
             color+=amber*.091*pow(saturate(dot(r,sunDir)),17.)*saturate(n.y+.08);
-            color+=skyLight(r,f,sky,6.,table)*spec*pow(saturate(.62+r.y),2.)*(.18+.55*rim)*ao;
+            color+=skyLight(r,f,sky,6.,table)*daylit*spec*pow(saturate(.62+r.y),2.)*(.18+.55*rim)*ao;
         }else if(m==15||m==17||m==31||m==34){
             // Stretch running-light glints along the wet surface between the
             // viewer and each axle. Reject points behind the lights.
@@ -1198,11 +1235,11 @@ kernel void illuminate(uint2 xy [[thread_position_in_grid]],constant Frame &f [[
         }else if(spec>.001){
             if(dot(n,d)>0.)n=-n;
             float3 r=reflect(d,n);
-            float3 env=skyLight(r,f,sky,3.,table);
+            float3 env=skyLight(r,f,sky,3.,table)*daylit;
             if(r.y<0.)env*=mix(.13,.87,exp(9.*r.y));
             float3 reflection=env;
             if(dist<3600.&&(f.settings.z<.5||(f.driveInfo.x>1.&&dist<20.))&&r.y<.9)
-                reflection=traceReflect(p+n*.095,r,env,.08,f,mesh,city,shadow,table,styles);
+                reflection=traceReflect(p+n*.095,r,env,.08,f,mesh,city,shadow,table,styles,bores);
             float fresnel=pow5(1.-saturate(-dot(n,d)));
             float strength=mix(.31*spec,.68,fresnel);
             if(f.driveInfo.x>1. && (m==13||m==3)){
@@ -1214,7 +1251,7 @@ kernel void illuminate(uint2 xy [[thread_position_in_grid]],constant Frame &f [[
             color=color*(1.-strength)+reflection*strength*float3(.63,.83,1.)*(.61+.39*ao);
             color+=sun*spec*(f.live.x>.5?f.beam.rgb:float3(7.,4.5,2.1)*(1.-f.forward.w))*pow(saturate(dot(r,f.sun.xyz)),1100.);
         }
-        if(m<50&&(m<18||m>22)&&f.live.x>.5)color+=afterDark(p,n,d,b.xyz,float3(.03),.7,ao,f,lampMap,noises);
+        if(m<50&&(m<18||m>22)&&f.live.x>.5)color+=afterDark(p,n,d,b.xyz,float3(.03),.7,ao,f,lampMap,noises,tube.within);
         if(f.live.x<.5&&f.driveInfo.x>1. && f.forward.w>.01 && dist<86. && (m<18||m>22)){
             for(int i=0;i<12;i++){
                 float4 bulb=f.lamps[i];
@@ -1257,7 +1294,11 @@ kernel void illuminate(uint2 xy [[thread_position_in_grid]],constant Frame &f [[
             float light=noise(p.xz*.052);
             color+=float3(.15,.074,.026)*pow(light,5.)*f.forward.w;
         }
-        color=aerial(color,d,dist,f,table);
+        // No haze between the eye and what it sees in the tunnel, or on the way out of it.
+        float hazy=dist;
+        if(within)hazy=f.boreLight.w>0.?0.:max(0.f,dist-min(tube.from,tube.to));
+        else if(f.boreLight.w>0.)hazy=max(0.f,dist-f.boreLight.w);
+        color=aerial(color,d,hazy,f,table);
         // Reserve negative reflectivity for foreground lens softness.
         if(m>=18&&m<=22)road=m==21?-1.:-.56;
     }
@@ -1328,6 +1369,8 @@ kernel void settle(uint2 xy [[thread_position_in_grid]],constant Frame &f [[buff
     float fresh=max(1./f.pose.z,mix(.065,.13,saturate(speed*.12)));
     out.write(half4(half3(min(fromSettle(mix(old,c,fresh),f),float3(48.))),half(now.w)),xy);
 }
+// The brightness that the average of a picture settles at: a street by day, one after dark, or the tunnel.
+float middle(constant Frame &f){return mix(mix(.20,.060,f.beam.w),.075,f.boreLight.z);}
 kernel void highlights(uint2 xy [[thread_position_in_grid]],constant Frame& f [[buffer(0)]],
        texture2d<half,access::read> hdr [[texture(0)]],texture2d<half,access::write> glow [[texture(1)]]){
     float3 sum=0.;float meter=0.; // alpha carries the average brightness for the exposure
@@ -1335,7 +1378,7 @@ kernel void highlights(uint2 xy [[thread_position_in_grid]],constant Frame& f [[
         float4 q=float4(hdr.read(min(4*xy+uint2(i,j),uint2(f.viewport.xy)-1)));
         float3 c=q.rgb;
         // Expose for the street: the dark cabin around the driver counts as neither bright nor dark.
-        meter+=log2(q.w<-.01&&f.live.x>.5?mix(.20,.060,f.beam.w)/f.live.y:dot(c,float3(.21,.72,.07))+1.e-4);
+        meter+=log2(q.w<-.01&&f.live.x>.5?middle(f)/f.live.y:dot(c,float3(.21,.72,.07))+1.e-4);
         sum+=max(c-(f.live.x>.5?1.1/f.live.y:.61),0.);
     }
     glow.write(half4(half3(sum/16.),half(meter/16.)),xy);
@@ -1529,7 +1572,7 @@ kernel void grade(uint2 xy [[thread_position_in_grid]],constant Frame &f [[buffe
         c+=soft*(.035+.05*f.beam.w)*min(1.f,2.2/max(f.live.y,.3f));
         // The lens opens up in shade and closes down in glare, part of the way as eyes do.
         float seen=exp2(float(glow.sample(tap,float2(.5),level(24.)).a))*f.live.y;
-        c*=f.live.y*clamp(pow(mix(.20,.060,f.beam.w)/max(seen,1.e-4f),.58),.5,3.4)*(1.-.36*r2);
+        c*=f.live.y*clamp(pow(middle(f)/max(seen,1.e-4f),.58),.5,3.4)*(1.-.36*r2);
         float l=dot(c,float3(.2126,.7152,.0722));
         // Open the shadows as a camera's own processing does.
         c=max(mix(float3(l),c,1.04),float3(0.))*(1.+(.75-.55*f.beam.w)*exp(-7.*l));

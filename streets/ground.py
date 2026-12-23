@@ -19,6 +19,7 @@ from footbridges import Ground  # noqa: E402
 from levels import across, length  # noqa: E402
 from network import PARK  # noqa: E402
 from osm import X0, X1, Z0, Z1  # noqa: E402
+from tunnel import mouths  # noqa: E402
 
 REGION = box(X0, Z0, X1, Z1)
 # Central streets are paved from kerb to frontage. Elsewhere a verge separates path and kerb.
@@ -244,7 +245,9 @@ if __name__ == "__main__":
     islands = [g for g, t in feat["other"] if t.get("area:highway") == "traffic_island"]
     road = road.difference(shapely.union_all(islands)).difference(water.buffer(-.2)).intersection(REGION)
     road = road.buffer(.35, quad_segs=2).buffer(-.35, quad_segs=2)  # no strip of kerb is thinner than that
-    road = clean(shapely.set_precision(road.simplify(.07), .01), 3, 1.2)
+    # The cuttings at the mouths of the Northbridge Tunnel have walls and a road of their own (tunnel.py).
+    cuttings = shapely.union_all([m.floor for m in mouths(net["edges"])])
+    road = clean(shapely.set_precision(road.simplify(.07).difference(cuttings), .01), 3, 1.2)
     # A gap of a few square metres between two carriageways is an accident of their widths, unless an island is mapped there.
     mapped = shapely.STRtree(islands)
     road = MultiPolygon([Polygon(q.exterior, [r for r in q.interiors if Polygon(r).area > 5 or len(mapped.query(Polygon(r), predicate="intersects"))]) for q in road.geoms])
@@ -254,10 +257,10 @@ if __name__ == "__main__":
     buildings = shapely.union_all(solids)
     medians = [g for g in parts(closed) if g.area > 5 and g.area / g.length < 3.1 and not buildings.intersects(g)]
     print("medians", len(medians))
-    paths = footpaths(net, osm, road, water, buildings, medians)
+    paths = footpaths(net, osm, shapely.union_all([road, cuttings]), water, buildings, medians)
     cover = landcover(feat, osm, road, medians, buildings)
     # Bits 5 and 6 mark paths and carriageways. The class underneath stays readable.
-    for bit, shapes in ((32, list(paths.values())), (64, [road])):
+    for bit, shapes in ((32, list(paths.values())), (64, [road, cuttings])):
         mask = np.zeros_like(cover)
         for g in shapes:
             fill_raster(mask, g, 1)
@@ -267,8 +270,8 @@ if __name__ == "__main__":
         if t.get("man_made") == "pier":
             fill_raster(cover, g, DECK)
     print("cover", np.bincount(cover.ravel() & 31, minlength=18))
-    land = clean(shapely.set_precision(REGION.difference(shapely.union_all([road, water])), .01), 2, 1)
+    land = clean(shapely.set_precision(REGION.difference(shapely.union_all([road, water, cuttings])), .01), 2, 1)
     piers = [(g, t) for g, t in feat["other"] if t.get("man_made") == "pier" and g.intersects(REGION)]
     (build / "ground.pkl").write_bytes(pickle.dumps(dict(
         road=road, land=land, water=water, river=river, medians=medians, paths=paths, cover=cover, piers=piers,
-        islands=islands, vistas=[(line, half) for line, half in mown(osm) if half > 2]), protocol=5))
+        islands=islands, cuttings=cuttings, vistas=[(line, half) for line, half in mown(osm) if half > 2]), protocol=5))

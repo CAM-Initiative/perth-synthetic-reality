@@ -23,11 +23,13 @@ from shapely.geometry import LineString
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(Path(__file__).parent))
 from osm import X0, X1, Z0, Z1  # noqa: E402
+from tunnel import bored, mouths  # noqa: E402
 
 STEP, CELL, PAD = 8.0, 2.0, 240
 ROAD = .175  # a carriageway lies this far above the terrain grid
 RIM = .092   # the road of the hand-made foreshore strip lies this much lower
 TILT = .12   # the steepest that a junction lies on a hill
+BORE = 7.6   # from the road of the Northbridge Tunnel to the streets above: 5.2 m of room, then the roof
 APART = 1.5  # metres between streets on different levels; less than that is a slope or a junction on a hill
 GX0, GZ0 = X0 - PAD, Z0 - PAD
 COLS, ROWS = int((X1 - X0 + 2 * PAD) / CELL), int((Z1 - Z0 + 2 * PAD) / CELL)
@@ -267,7 +269,7 @@ def bends(lines, xy):
         n, pace = l["nodes"], PACE.get(l["cls"], 14)
         for a, i, b in zip(n, n[1:], n[2:]):
             add(a, i, b, pace)
-        if not l["tunnel"]:
+        if not l["tunnel"] or bored(l):
             arms[l["kind"], n[0]].append((n[1], l["rank"], pace))
             arms[l["kind"], n[-1]].append((n[-2], l["rank"], pace))
     for (_, i), at in arms.items():
@@ -306,7 +308,7 @@ def siblings(lines, xy):
     """
     arms = defaultdict(list)
     for k, l in enumerate(lines):
-        if l["kind"] == "road" and not l["tunnel"]:
+        if l["kind"] == "road" and (not l["tunnel"] or bored(l)):
             arms[l["ids"][0]].append((k, False))
             arms[l["ids"][-1]].append((k, True))
 
@@ -555,7 +557,7 @@ def solve(net, osm, terrain, river, baked, strip):
         if lh["cls"] in ("primary", "secondary", "tertiary", "residential", "unclassified"):
             e = .12 if ll["cls"] == "motorway" else .35 if ll["cls"].startswith(("motorway", "rail")) else .8
         if ll["tunnel"]:  # the street above stays on the ground. Cars get into a car park with less room than a truck needs.
-            g, e = 3.4 if ll["cls"] == "service" else 7.0, .06
+            g, e = 3.4 if ll["cls"] == "service" else BORE if ll["cls"].startswith("motorway") else 7.0, .06
         (p0, p1), (q0, q1) = xy[list(hi)], xy[list(lo)]
         d, f = p1 - p0, q1 - q0
         k = d[0] * f[1] - d[1] * f[0]
@@ -564,6 +566,14 @@ def solve(net, osm, terrain, river, baked, strip):
         along.append((((q0 - p0)[0] * f[1] - (q0 - p0)[1] * f[0]) / k, ((q0 - p0)[0] * d[1] - (q0 - p0)[1] * d[0]) / k))
         gap.append(g)
         ease.append(e)
+        if g == BORE:  # it is as deep where it comes out as under the street that crosses it there
+            for end, n in ((ll["ids"][0], ll["nodes"][0]), (ll["ids"][-1], ll["nodes"][-1])):
+                if flags[n, 2] and np.hypot(*(xy[n] - xy[list(lo)].mean(0))) < 40:
+                    up.append(hi)
+                    low.append((n, n))
+                    along.append((along[-1][0], 0.))
+                    gap.append(g)
+                    ease.append(e)
     fixed = np.zeros(len(y), bool)
     top, on = baked(xy)
     for i in np.flatnonzero(on & (flags[:, 0] > 0)):
@@ -671,12 +681,14 @@ def length(l):
     return np.hypot(*np.diff(np.asarray(l["q"]), axis=0).T).sum()
 
 
-def carve(lines, terrain, river):
+def carve(lines, terrain, walled):
     """Meet the carriageways and railways on the ground, and ease back to the natural surface.
 
     Where streets of different levels come close, the ground belongs to the lowest. The others are drawn as raised
-    pieces by footbridges.py, like the ends of bridges.
+    pieces by footbridges.py, like the ends of bridges. walled: cuttings with walls and a road of their own, where the
+    ground stays as it is.
     """
+    shapely.prepare(walled)
     xs = GX0 + (np.arange(COLS) + .5) * CELL
     zs = GZ0 + (np.arange(ROWS) + .5) * CELL
     base = terrain(*np.meshgrid(xs, zs)).astype("f4")
@@ -685,12 +697,14 @@ def carve(lines, terrain, river):
     for l in laid:
         x, z, y, _ = across(l, np.arange(0, length(l) + .7, 1.4), l["w"] / 2 + 4.5)
         j, i, ok = cells(x, z)
+        ok &= ~shapely.contains_xy(walled, x, z)
         np.minimum.at(low, (j[ok], i[ok]), y[ok].astype("f4"))
     total, weight = np.zeros_like(base), np.zeros_like(base)
     for l in laid:
         reach = l["w"] / 2 + 2.6
         x, z, y, off = across(l, np.arange(0, length(l) + 1, 1.4), reach)
         j, i, ok = cells(x, z)
+        ok &= ~shapely.contains_xy(walled, x, z)
         j, i, y, off = j[ok], i[ok], y[ok], off[ok]
         w = (1.5 if l["rank"] >= 3 else 1) * np.exp(-(off / reach) ** 2 * 2) * (1 - smoothstep(np.clip((y - low[j, i] - APART) / 1.1, 0, 1)))
         np.add.at(total, (j, i), y * w)
@@ -732,6 +746,7 @@ def carve(lines, terrain, river):
     for l in laid:
         x, z, y, _ = across(l, np.arange(0, length(l) + .7, 1.4), l["w"] / 2 + 2.4)
         j, i, ok = cells(x, z)
+        ok &= ~shapely.contains_xy(walled, x, z)
         np.minimum.at(cap, (j[ok], i[ok]), y[ok].astype("f4"))
     return np.where(out > cap + APART, cap + .1, out).astype("f4")
 
@@ -751,7 +766,8 @@ if __name__ == "__main__":
     x, z = np.meshgrid(np.arange(a, c) * 4. - 7800, np.arange(b, d) * 4. - 7800)
     terrain.h[b:d, a:c] -= RIM * nearby(strip, x, z)
     lines = solve(net, osm, terrain, river, Baked(sys.argv[4]), strip)
-    ground = carve(lines, terrain, river)
+    # The ground meets the road of a cutting over the last few metres of it, and leaves out the strip beside the walls.
+    ground = carve(lines, terrain, shapely.union_all([m.part(m.floor.buffer(8), -8, m.deep - 8) for m in mouths(net["edges"])]))
     np.save(build / "ground.npy", ground)
     (build / "levels.pkl").write_bytes(pickle.dumps(lines, protocol=5))
     print("ground", ground.shape, ground.min(), ground.max())

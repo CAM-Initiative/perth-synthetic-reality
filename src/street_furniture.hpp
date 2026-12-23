@@ -347,7 +347,7 @@ struct Furniture {
         };
         for (size_t id = 0; id < net.links.size(); ++id) {
             const auto &l = net.links[id];
-            if ((l.flags & (Network::Tunnel | Network::Service)) || l.length < 22 || l.rank < 1) continue;
+            if ((l.flags & (Network::Tunnel | Network::Bore | Network::Service)) || l.length < 22 || l.rank < 1) continue;
             if (l.twin >= 0 && int(id) > l.twin) continue;
             bool freeway = l.flags & Network::Motorway, grand = l.rank >= 3;
             // The 40 km/h streets of the centre are lit for people on foot.

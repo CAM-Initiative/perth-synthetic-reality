@@ -1,6 +1,7 @@
 """Offline checks on the street layer in streets/, the data behind the live aerial and street modes."""
 
 import gzip
+import io
 import json
 import re
 import struct
@@ -157,11 +158,39 @@ def test_buses_drive_connected_streets(timetable, network):
     assert total > 15000 and broken == 0
 
 
+def test_tunnel_is_whole_and_wide_enough():
+    tunnel = load("tunnel")
+    for first, count in tunnel["bore"]:
+        left, right, along = np.split(tunnel["row"][first : first + count], [3, 6], axis=1)
+        width = np.linalg.norm((left - right)[:, :2], axis=1)
+        assert 1600 < along[-1, 0] < 1660
+        assert width.min() > 12 and width.max() < 20  # three or four lanes and a shoulder on both sides
+        # No step in the walls. The road is steepest at the mouths.
+        step, rise = np.diff(along[:, 0]), np.abs(np.diff(left[:, 2]))
+        assert step.min() > 0 and step.max() < 7.5 and (rise / step).max() < 0.11
+
+
 def test_people_and_textures():
     people = load("people")
     assert people["vert"].shape[1] == 24 and len(people["clip"]) == 24
     unit = np.linalg.norm(people["quat"].astype(float), axis=1)
     assert np.allclose(unit / np.median(unit), 1, atol=0.01)
+    # Every figure has its clothes at full size and six smaller pictures. Only loose hair and its outline may be missing.
+    figures = len(people["woman"])
+    sizes = {
+        "cloth": [(2048, 2048)],
+        "skin": [(1024, 1024), (2048, 2048), (1024, 512), (1024, 1024), (1024, 1024), (512, 512)],
+    }
+    for name, expected in sizes.items():
+        pack = load(f"people-{name}")
+        at, blob = pack["at"].ravel(), pack["jpeg"].tobytes()
+        assert len(at) == figures * len(expected) + 1 and at[-1] == len(blob)
+        for i, (a, b) in enumerate(zip(at, at[1:])):
+            if a == b:
+                assert name == "skin" and i % 6 in (3, 4)
+                continue
+            with Image.open(io.BytesIO(blob[a:b])) as image:
+                assert image.size == expected[i % len(expected)]
     for name, layers in (("surface-colour", 24), ("surface-detail", 24), ("leaves-colour", 38), ("leaves-cut", 38)):
         with Image.open(STREETS / f"{name}.jpg") as image:
             assert image.size == (512, 512 * layers)

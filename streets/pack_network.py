@@ -1,12 +1,14 @@
 """Write streets/network.gz: directed lane links, junction movements, crossings, bridge decks and volumes.
 
 Volumes start from Main Roads Western Australia's Metropolitan Traffic Digest (vehicles on an average
-weekday, CC BY 4.0). Streets without a count take a typical figure for their class.
+weekday, CC BY 4.0). Streets without a count take a typical figure for their class, and the slip roads of the
+Northbridge Tunnel a share of its count.
 Usage: python streets/pack_network.py build/streets streets data/geo.bin
 """
 
 import pickle
 import sys
+from collections import defaultdict
 from pathlib import Path
 
 import numpy as np
@@ -16,6 +18,7 @@ sys.path.insert(0, str(Path(__file__).parent))
 from footbridges import Ground  # noqa: E402
 from levels import Baked  # noqa: E402
 from pack import text, write  # noqa: E402
+from tunnel import bored, mouths  # noqa: E402
 
 # Street: (x, z, vehicles a day both ways or along a one-way street).
 COUNTS = {
@@ -41,6 +44,31 @@ TYPICAL = {"motorway": 60000, "motorway_link": 14000, "trunk": 36000, "trunk_lin
            "secondary": 9500, "secondary_link": 2800, "tertiary": 5200, "tertiary_link": 1500, "unclassified": 1900, "residential": 750,
            "living_street": 320, "service": 130, "busway": 900}
 KINDS = {"S": 0, "L": 1, "R": 2, "U": 3}
+
+
+def feeders(net, flow, deep=4):
+    """The slip roads that feed the freeway's tunnel, and those that leave it, have no names to find a count by. Share out
+    the count of the tunnel among them by their lanes. Returns vehicles a day by link."""
+    links = {l["id"]: l for l in net["links"]}
+    onward, back = defaultdict(set), defaultdict(set)
+    for c in net["connectors"]:
+        if c["kind"] != "U":
+            onward[c["a"]].add(c["b"])
+            back[c["b"]].add(c["a"])
+    out = defaultdict(float)
+    for ways in (onward, back):
+        ends = {k: l["p"][-1 if ways is onward else 0] for k, l in links.items() if bored(l) and any(not links[q]["tunnel"] for q in ways[k])}
+        # Several pieces of the tunnel may end side by side in one mouth.
+        todo = [(k, flow * links[k]["lanes"] / sum(links[q]["lanes"] for q, at in ends.items() if np.hypot(*(at - p)) < 30), 0) for k, p in ends.items()]
+        while todo:
+            k, f, d = todo.pop()
+            on = [q for q in ways[k] if links[q]["cls"].startswith("motorway") and not links[q]["tunnel"]]
+            for q in on:
+                part = f * links[q]["lanes"] / sum(links[i]["lanes"] for i in on)
+                if d < deep and links[q]["name"] in ("", "Graham Farmer Freeway"):
+                    out[q] += part
+                    todo.append((q, part, d + 1))
+    return out
 
 
 def halves(l):
@@ -140,8 +168,10 @@ if __name__ == "__main__":
     build, out = Path(sys.argv[1]), Path(sys.argv[2])
     net, levels = (pickle.loads((build / f"{n}.pkl").read_bytes()) for n in ("network", "levels"))
     baked = Baked(sys.argv[3])
+    walled = shapely.union_all([m.floor for m in mouths(net["edges"])]).buffer(1.5)
     ids = {l["id"]: i for i, l in enumerate(net["links"])}
     link, dims, pts, off, names, aloft = [], [], [], [], {}, []
+    fed = feeders(net, COUNTS["Graham Farmer Freeway"][0][2] / 2)
     for l in net["links"]:
         p = np.asarray(shapely.LineString(l["p"]).segmentize(8.0).coords)
         line = levels[l["edge"]]
@@ -153,7 +183,8 @@ if __name__ == "__main__":
             top, on = baked(p)
             y = np.where(on, top, y)
         where = shapely.line_locate_point(track, shapely.points(p))
-        aloft += [any(a - .1 <= v <= b + .1 for a, b in line.get("raised", ())) for v in where]
+        through = bored(l)  # the freeway's tunnel can be driven through, unlike the ramps into car parks
+        aloft += [through or any(a - .1 <= v <= b + .1 for a, b in line.get("raised", ())) or low for v, low in zip(where, shapely.contains_xy(walled, *p.T))]
         name = l["name"] or ""
         spots = COUNTS.get(name)
         mid = p[len(p) // 2]
@@ -163,7 +194,8 @@ if __name__ == "__main__":
             both = float(w @ [v for *_, v in spots] / w.sum())
         # Freeway carriageways are mapped one way each; their counts cover both directions.
         flow = both if l["oneway"] and not l["cls"].startswith("motorway") and l["cls"] != "trunk" else both / 2
-        flags = 1 * l["oneway"] + 2 * bool(raised) + 4 * bool(l["tunnel"]) + 8 * (l["cls"] == "service") + 16 * l["buses"] + 32 * l["cls"].startswith("motorway")
+        flow = flow if name else max(flow, fed.get(l["id"], 0))
+        flags = 1 * l["oneway"] + 2 * bool(raised) + 4 * bool(l["tunnel"] and not through) + 8 * (l["cls"] == "service") + 16 * l["buses"] + 32 * l["cls"].startswith("motorway") + 64 * through
         link.append((l["a"], l["b"], l["lanes"], l["limit"], l["rank"], flags, len(pts), len(p), ids.get(l["twin"], -1) if l["twin"] is not None else -1,
                      names.setdefault(name, len(names)), len(off), round(flow), l["edge"]))
         dims.append((l["w"], l["lane"]))

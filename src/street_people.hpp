@@ -7,10 +7,10 @@ namespace street {
 // Figures and movement clips from the Microsoft Rocketbox library (MIT licence), packed by
 // streets/people.py. Clips hold world rotations for each joint, so any figure can play any of them.
 struct Figures {
-    static constexpr int joints = 26, clips = 12, pages = 1152;
+    static constexpr int joints = 26, clips = 12;
     enum Clip { Walk, Walk2, Brisk, Run, Breathe, Waiting, LookAround, Text_, Talk, Talk2, Sit, Phone };
     struct Loop { int first, count; float speed, rate; };
-    struct Figure { int range[3][2]; bool woman; std::string name; V place[joints]; Quat bind[joints]; };
+    struct Figure { int range[3][2]; bool woman, uniform; std::string name; V place[joints]; Quat bind[joints]; };
     std::vector<Loop> loops;         // men's clips, then women's
     std::vector<Figure> figures;
     std::vector<Quat> turns;
@@ -32,6 +32,7 @@ struct Figures {
             Figure f;
             f.woman = w.data[i] != 0;
             f.name = p.text("name", "nameat", i);
+            f.uniform = f.name.rfind("Construction", 0) == 0 || f.name.rfind("Medical", 0) == 0; // everybody wears the same colours
             for (int k = 0; k < 3; ++k) { f.range[k][0] = r[i * 3 + size_t(k)][0]; f.range[k][1] = r[i * 3 + size_t(k)][1]; }
             for (int j = 0; j < joints; ++j) {
                 const float *a = l[i * joints + size_t(j)], *t = b[i * joints + size_t(j)];
@@ -40,7 +41,9 @@ struct Figures {
             }
             figures.push_back(std::move(f));
         }
-        // Unpack 24-byte vertices into the renderer's layout: four joints in one number, weights in colour.
+        // Unpack 24-byte vertices into the renderer's layout: four joints in one number, weights in colour, and the
+        // part of the figure in one number with the share of the sky that the rest of the body leaves free. The fourth
+        // number of a place is the turn of the pictures there, from 1 to 2, and below zero where they are mirrored.
         mesh.resize(v.rows);
         for (size_t i = 0; i < v.rows; ++i) {
             const uint8_t *t = v[i];
@@ -50,7 +53,8 @@ struct Figures {
             memcpy(uv, t + 12, 4);
             auto n = reinterpret_cast<const int8_t *>(t + 8);
             const uint8_t *j = t + 16, *w4 = t + 20;
-            mesh[i] = {at[0] * 1e-4f, at[1] * 1e-4f, at[2] * 1e-4f, 60, n[0] / 127.f, n[1] / 127.f, n[2] / 127.f, float(at[3]),
+            const int code = uint16_t(at[3]);
+            mesh[i] = {at[0] * 1e-4f, at[1] * 1e-4f, at[2] * 1e-4f, (1 + (code >> 8) / 256.f) * (code & 8 ? -1 : 1), n[0] / 127.f, n[1] / 127.f, n[2] / 127.f, (code & 7) + .98f * n[3] / 127.f,
                        uv[0] / 65535.f, uv[1] / 65535.f, float(j[0] + 32 * j[1]), float(j[2] + 32 * j[3]), w4[0] / 255.f, w4[1] / 255.f, w4[2] / 255.f, w4[3] / 255.f};
         }
     }
@@ -121,7 +125,7 @@ class Crowd {
     P viewer{0, 0}, look{0, -1};
     float reach = 120;
     int limit = 220;
-    float hour = 12;
+    float hour = 12, cold = 0;         // cold: from 0 in January to 1 in July
     bool weekend = false;
     struct Other { P p, v; float radius; }; // the player on foot
     std::vector<Other> others;
@@ -235,19 +239,34 @@ class Crowd {
             ring.push_back({int(i), n});
         }
     }
-    int figureFor(const Edge *e) {
-        // Suits in the office streets, sports wear on the river paths.
-        for (;;) {
+    int figureFor(const Edge *e, P where) {
+        // Nobody should meet their double.
+        uint64_t near = 0;
+        for (auto &q : people) if (q->figure >= 0 && simd_distance_squared(P{q->p.x, q->p.z}, where) < 18 * 18) near |= uint64_t(1) << q->figure;
+        for (int tries = 0;; ++tries) {
             int i = dice.below(int(figures.figures.size()));
-            const std::string &n = figures.figures[size_t(i)].name;
-            bool suit = n.rfind("Business", 0) == 0, sport = n.rfind("Sports", 0) == 0;
-            float keep = suit ? (!weekend && hour > 6.5f && hour < 19 && e && e->day > 6 ? 1 : .08f) : sport ? (e && (e->kind == 3 || e->kind == 4 || e->day < 5) ? 1 : .12f) : .85f;
-            if (dice() < keep) return i;
+            if (tries < 60 && near >> i & 1) continue;
+            if (dice() < often(figures.figures[size_t(i)].name, e)) return i;
         }
+    }
+    // Suits in the office streets and building workers on workdays, sports wear on the river paths, jackets and
+    // jumpers in the cooler months.
+    float often(const std::string &n, const Edge *e) const {
+        auto is = [&](const char *s) { return n.rfind(s, 0) == 0; };
+        if (is("Business")) return !weekend && hour > 6.5f && hour < 19 && e && e->day > 6 ? 1 : .08f;
+        if (is("Sports")) return e && (e->kind == 3 || e->kind == 4 || e->day < 5) ? 1 : .12f;
+        if (is("Construction")) return !weekend && hour > 5.5f && hour < 17 ? .35f : .02f;
+        if (is("Medical")) return .20f;
+        if (n == "Female_Adult_06") return .35f;
+        static const char *const warm[] = {"Female_Adult_02", "Female_Adult_12", "Female_Adult_14", "Male_Adult_03", "Male_Adult_04", "Male_Adult_05",
+                                           "Male_Adult_12", "Male_Adult_13", "Male_Adult_17", "Male_Adult_20"};
+        for (auto *w : warm) if (n == w) return .22f + .70f * cold;
+        return .9f - .45f * cold;
     }
     Person *make(P where, float yaw, bool raised) {
         auto q = std::make_unique<Person>();
         q->id = ++serial;
+        q->figure = -1; // the caller chooses one
         q->p = V{where.x, level(where, raised), where.y};
         q->yaw = q->face = yaw;
         q->seed = dice();
@@ -289,7 +308,7 @@ class Crowd {
             q->s = s;
             q->lateral = side;
             q->yaw = yawOf(d * float(q->way));
-            q->figure = figureFor(e);
+            q->figure = figureFor(e, w);
             q->moving = 1;
             const std::string &n = figures.figures[size_t(q->figure)].name;
             if (n.rfind("Sports", 0) == 0 && dice() < .7f) { q->pace = dice.range(2.6f, 3.3f); q->running = 1; }
@@ -304,7 +323,7 @@ class Crowd {
                     float a = dice() * 2 * pi, gap = dice.range(.75f, 1.1f);
                     P f = heading(a);
                     Person *r = make(w + f * gap, a + pi, e->raised);
-                    r->edge = q->edge; r->way = q->way; r->s = s; r->lateral = side; r->figure = figureFor(e); r->state = Person::Standing; r->stay = q->stay; r->moving = 0;
+                    r->edge = q->edge; r->way = q->way; r->s = s; r->lateral = side; r->figure = figureFor(e, w); r->state = Person::Standing; r->stay = q->stay; r->moving = 0;
                     q->face = a; r->face = a + pi;
                     q->idle = dice() < .5f ? Figures::Talk : Figures::Talk2;
                     r->idle = dice() < .5f ? Figures::Waiting : Figures::Talk2;
@@ -343,7 +362,7 @@ class Crowd {
             things.near(spot, .6f, [&](const Obstacles::Wall &w, int) { P e = w.b - w.a; float u = std::clamp(simd_dot(spot - w.a, e) / std::max(1e-5f, simd_length_squared(e)), 0.f, 1.f); close |= simd_distance(spot, w.a + e * u) < .4f; }, [&](const Obstacles::Post &w, int) { close |= simd_distance(w.at, spot) < w.radius + .3f; });
             if (close) continue;
             Person *q = make(spot, yawOf(-side), false);
-            q->figure = figureFor(nullptr);
+            q->figure = figureFor(nullptr, spot);
             q->stop = int(i);
             q->state = Person::Standing;
             q->stay = 1e6f;
@@ -375,7 +394,7 @@ class Crowd {
                     int edge = closest(P{o.kerb.x, o.kerb.z}, 12);
                     if (edge < 0) break;
                     Person *q = make(P{door.x, door.z} + o.dir * (dice() - .5f), yawOf(leftOf(o.dir)), false);
-                    q->figure = figureFor(&edges[size_t(edge)]);
+                    q->figure = figureFor(&edges[size_t(edge)], P{door.x, door.z});
                     q->edge = edge;
                     q->s = project(edges[size_t(edge)], P{q->p.x, q->p.z});
                     q->way = dice() < .5f ? 1 : -1;
@@ -425,9 +444,10 @@ class Crowd {
         };
         for (auto &a : traffic.agents) {
             P at_{a->body.p.x, a->body.p.z};
+            if (fabsf(a->body.p.y - q.p.y) > 4) continue;
             if (simd_distance_squared(at_, mid) < 75 * 75 && coming(at_, P{a->body.v.x, a->body.v.z}, a->machine().length / 2)) return false;
         }
-        for (auto &h : traffic.hazards) if (h.owner == 0 && coming(h.at, h.v, h.length / 2)) return false;
+        for (auto &h : traffic.hazards) if (h.owner == 0 && h.level(q.p.y) && coming(h.at, h.v, h.length / 2)) return false;
         return true;
     }
     void think(Person &q, float dt) {
@@ -538,7 +558,7 @@ class Crowd {
     void dodge(Person &q, P w, P &want, float) {
         // Get out of the way of a car that is about to arrive, and fall over if it does.
         for (auto &h : traffic.hazards) {
-            if (h.owner == -1) continue;
+            if (h.owner == -1 || !h.level(q.p.y)) continue;
             float speed = simd_length(h.v);
             P d = w - h.at;
             float l = simd_length(d);

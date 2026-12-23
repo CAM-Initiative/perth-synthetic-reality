@@ -12,7 +12,7 @@ inline float yawOf(P d) { return atan2f(d.x, -d.y); }
 // The lane network from streets/network.gz: directed links, the movements that join them, crossings,
 // and the traffic signals that run them.
 struct Network {
-    enum LinkFlag { OneWay = 1, Bridge = 2, Tunnel = 4, Service = 8, BusOnly = 16, Motorway = 32 };
+    enum LinkFlag { OneWay = 1, Bridge = 2, Tunnel = 4, Service = 8, BusOnly = 16, Motorway = 32, Bore = 64 }; // Tunnel: a car park's; Bore: the freeway's
     enum Move { Through, LeftTurn, RightTurn, Around };
     struct Link {
         int a, b, lanes, limit, rank, flags, first, count, twin, name, offsets, flow, edge;
@@ -173,10 +173,10 @@ struct Network {
                 (t.y1 - t.y0) / std::max(1.f, t.length) + (b - a) / std::max(.2f, t.along[size_t(k + 1)] - t.along[size_t(k)])};
     }
 
-    // The link that passes closest to a point, going the way of yaw if one is given. Returns -1 when none
-    // is within reach.
+    // The link that passes closest to a point, going the way of yaw if one is given, and at about its height if that is
+    // given. Returns -1 when none is within reach.
     struct Near { int link = -1; float s = 0, side = 0, far = 1e9f; };
-    Near nearest(P at, float reach, const float *yaw = nullptr) const {
+    Near nearest(P at, float reach, const float *yaw = nullptr, const float *height = nullptr) const {
         Near best;
         float score = reach;
         P want = yaw ? heading(*yaw) : P{0, 0};
@@ -188,6 +188,7 @@ struct Network {
             for (int k = l.first; k + 1 < l.first + l.count; ++k) {
                 P a{points[size_t(k)].x, points[size_t(k)].z}, b{points[size_t(k + 1)].x, points[size_t(k + 1)].z}, e = b - a;
                 float u = std::clamp(simd_dot(at - a, e) / std::max(1e-4f, simd_length_squared(e)), 0.f, 1.f);
+                if (height && fabsf(points[size_t(k)].y + (points[size_t(k + 1)].y - points[size_t(k)].y) * u - *height) > 4) continue;
                 P q = a + e * u, d = simd_normalize(e + P{1e-6f, 0});
                 float far = simd_distance(q, at), side = simd_dot(at - q, leftOf(d));
                 // Measure from the lanes, not the mapped line, so each carriageway wins on its own side.

@@ -24,7 +24,8 @@ class Mixer {
         const bool shut = play.mode == Play::Riding || (play.mode == Play::Driving && play.cockpit);
         const float outside = shut ? .30f : 1;
         listen(play, at, right, moved, outside, dt);
-        const float openAir = shut ? .25f : 1, height = std::max(0.f, at.y - 25);
+        const float deep = life.scene.tunnel.dark(at); // in the tunnel: no birds, and everything echoes
+        const float openAir = (shut ? .25f : 1) * (1 - .9f * deep), height = std::max(0.f, at.y - 25);
         const float town = openAir * .030f * std::min(1.f, .35f + life.traffic.density) / (1 + height * .006f);
         const float breeze = (play.mode == Play::Flying ? .020f + std::min(.06f, simd_length(moved) * .0011f + height * .00004f) : .008f) * openAir;
         const bool green = (life.scene.ground.coverAt(at.x, at.z) & 31) == Ground::Grass || nearPark(life, at);
@@ -65,6 +66,12 @@ class Mixer {
             }
             l += hum + .25f * town * sway.sample(noise()); r += hum + .25f * town * sway2.sample(noise());
             float *o = out + 2 * i;
+            echo += (deep - echo) * .0001f;
+            if (echo > .001f) {
+                const float roar = (shut ? .020f : .045f) * echo * (.8f * rumble.sample(noise()) + .3f * hiss.sample(noise()));
+                l += roar; r += roar;
+                hall.add((l + r) * .5f + (o[0] + o[1]) * .30f * (shut ? .6f : 1), echo * (shut ? .22f : .38f), l, r);
+            }
             o[0] += volume * .85f * tanhf(l); o[1] += volume * .85f * tanhf(r);
             for (int k = 0; k < 2; ++k) if (fabsf(o[k]) > .7f) o[k] = copysignf(.7f + .3f * tanhf((fabsf(o[k]) - .7f) / .3f), o[k]);
         }
@@ -107,6 +114,25 @@ class Mixer {
             return s * gain * fade * std::min(1.f, t * 900);
         }
     };
+    // What the walls of the tunnel send back: four loops of different lengths that lose their highs on the way round.
+    struct Hall {
+        static constexpr int size[4] = {1693, 2281, 3049, 3847};
+        std::vector<float> line[4];
+        float soft[4] = {};
+        int at[4] = {};
+        void add(float in, float wet, float &l, float &r) {
+            for (int k = 0; k < 4; ++k) {
+                if (line[k].empty()) line[k].assign(size_t(size[k]), 0.f);
+                float &cell = line[k][size_t(at[k])];
+                const float back = cell;
+                soft[k] += .34f * (back - soft[k]);
+                cell = in * .5f + soft[k] * .80f;
+                at[k] = (at[k] + 1) % size[k];
+                (k % 2 ? l : r) += back * wet;
+            }
+        }
+    } hall;
+    float echo = 0;
     std::array<Voice, 9> voices;
     std::vector<Hit> hits;
     Band rumble{34, 150}, hiss{300, 1100}, air{170, 760}, gust{.3f, 1.6f}, sway{60, 260}, sway2{60, 260};
@@ -139,10 +165,13 @@ class Mixer {
         // The loudest vehicles keep their voices from block to block.
         struct Source { int id; float gain, pan, hz, roll, load; bool heavy; };
         std::vector<Source> list;
+        const auto &tunnel = life.scene.tunnel;
+        const bool under = tunnel.at(at).inside;
         for (auto &a : life.traffic.agents) {
             if (a->own || a->id == play.bus) continue;
             float pan, g = place(a->body.p, 85, pan);
             if (g <= 0) continue;
+            if (tunnel.at(a->body.p).inside != under) g *= .15f; // the city above the tunnel is hardly heard in it
             V d = a->body.p - at;
             float closing = simd_dot(moved - a->body.v, d) / std::max(1.f, simd_length(d)), v = std::max(0.f, a->v), shift = 1 + std::clamp(closing, -60.f, 60.f) / 343;
             bool heavy = a->type >= Truck;

@@ -4,6 +4,7 @@
 #import <QuartzCore/CAMetalLayer.h>
 #include <SDL.h>
 #include <turbojpeg.h>
+#include <atomic>
 #include <chrono>
 #include <filesystem>
 #include <fstream>
@@ -12,7 +13,9 @@
 #include <iostream>
 #include <iomanip>
 #include <future>
+#include <mutex>
 #include <sstream>
+#include <thread>
 #include "camera.hpp"
 #include "drive.hpp"
 #include "drive_signs.hpp"
@@ -23,6 +26,7 @@
 #include "street_scene.hpp"
 #include "street_life.hpp"
 #include "street_effects.hpp"
+#include "street_squeeze.hpp"
 #include "street_trees.hpp"
 #include <CommonCrypto/CommonDigest.h>
 namespace fs = std::filesystem;
@@ -39,7 +43,7 @@ struct Uniforms {
     F4 driver, controls, instruments, lamps[12], roots[24];
     F4 signals;
     F4 live, beam, bounce, glow, azimuth, moon, region, nearX, nearY, nearC, sh[9], pose, bulk[24];
-    F4 puffs[8], wasEye, wasRight, wasUp, wasForward, wasDriver;
+    F4 puffs[8], wasEye, wasRight, wasUp, wasForward, wasDriver, bore, boreLight, portX, portY, portC;
     static_assert(drive::count <= 24);
 };
 struct Mesh {
@@ -204,8 +208,9 @@ struct Engine {
     double skyTime = 0; // Unix time on the street clock, or 0 for the filmed dusk
     float cloud = .35f;
     Tex extra, rearExtra, sunNear, skyTable, layerColour, layerDetail, landCover, noises, openMap, levelMap, letters;
-    Tex peoplePages, peopleCuts; // skin and clothes of each figure, and the outlines of hair
     Tex lampMap; // street lighting after dark
+    Tex boreMap; // where the Northbridge Tunnel runs, and how deep
+    float openExposure = 1; // for the street outside
     Buffer styles, lamps; // facade table, and the state of every signal head
     Pipeline nearPipe;
     static constexpr size_t batchVertices = 3 * 512;
@@ -408,10 +413,11 @@ struct Engine {
             desc.textureType = MTLTextureType2DArray;
             desc.arrayLength = 1;
             desc.usage = MTLTextureUsageShaderRead;
-            layerColour = layerDetail = peoplePages = peopleCuts = foliage = [dev newTextureWithDescriptor:desc];
+            layerColour = layerDetail = foliage = [dev newTextureWithDescriptor:desc];
             landCover = openMap = noises = lampMap = image(1, 1, MTLPixelFormatRGBA8Unorm, blank, 4);
             levelMap = image(1, 1, MTLPixelFormatR16Float, blank, 2);
             letters = image(1, 1, MTLPixelFormatR8Unorm, blank, 1);
+            boreMap = image(1, 1, MTLPixelFormatRGBA16Float, blank, 8);
             return;
         }
         streets = make_unique<street::Scene>();
@@ -426,12 +432,13 @@ struct Engine {
         openMap = image(int(open.columns / 4), int(open.rows), MTLPixelFormatRGBA8Unorm, open.data, 4);
         levelMap = image(g.columns, g.rows, MTLPixelFormatR16Float, street::halves(g.height.data(), g.height.size()).data(), 2);
         letters = image(street::Font::size, street::Font::size, MTLPixelFormatR8Unorm, streets->font.pixels.data(), 1, true);
+        const auto &t = streets->tunnel;
+        globals.bore = {t.x0, t.z0, 1.f / t.columns, 1.f / t.rows};
+        boreMap = image(t.columns, t.rows, MTLPixelFormatRGBA16Float, street::halves((const float *)t.map.data(), t.map.size() * 4).data(), 8);
         auto cmd = [queue commandBuffer];
         auto enc = [cmd blitCommandEncoder];
-        peoplePages = layers("streets/people-colour.jpg", MTLPixelFormatRGBA8Unorm_sRGB, 768);
-        peopleCuts = layers("streets/people-cut.jpg", MTLPixelFormatRGBA8Unorm, 384);
         foliage = layers("streets/leaves-colour.jpg", MTLPixelFormatRGBA8Unorm_sRGB, 512, "streets/leaves-cut.jpg");
-        for (Tex t : {layerColour, layerDetail, noises, letters, peoplePages, peopleCuts, foliage})
+        for (Tex t : {layerColour, layerDetail, noises, letters, foliage})
             [enc generateMipmapsForTexture:t];
         [enc endEncoding];
         [cmd commit];
@@ -450,6 +457,7 @@ struct Engine {
                           withBytes:street::halves((const float *)d.table.data(), d.table.size() * 4).data()
                         bytesPerRow:street::Atmosphere::W * 8];
             globals.live = d.live;
+            openExposure = d.live.y;
             globals.beam = d.beam;
             globals.bounce = d.bounce;
             globals.glow = d.glow;
@@ -842,6 +850,7 @@ struct Engine {
         resizeFrame(w, h);
         sunDepth = texture(shadowSize, shadowSize, MTLPixelFormatDepth32Float, rasterUse);
         sunNear = texture(world ? shadowSize : 1, world ? shadowSize : 1, MTLPixelFormatDepth32Float, rasterUse);
+        sunPort = texture(world ? portSize : 1, world ? portSize : 1, MTLPixelFormatDepth32Float, rasterUse);
         auto mirror = [&]() {
             return texture(world ? mirrorWidth : 1, world ? mirrorHeight : 1, MTLPixelFormatRGBA16Float, rw);
         };
@@ -858,6 +867,8 @@ struct Engine {
         @autoreleasepool {
             loadTextures();
             loadStreetTextures();
+            if (world)
+                loadPeople();
             loadGeometry();
         }
         setSun(0);
@@ -919,9 +930,8 @@ struct Engine {
             [enc setFragmentTexture:letters atIndex:13];
             [enc setFragmentTexture:sunDepth atIndex:14];
             [enc setFragmentTexture:sunNear atIndex:15];
-            [enc setFragmentTexture:peoplePages atIndex:16];
-            [enc setFragmentTexture:peopleCuts atIndex:17];
             [enc setFragmentTexture:foliage atIndex:18];
+            [enc setFragmentTexture:boreMap atIndex:19];
             [enc setFragmentBytes:&globals length:sizeof(globals) atIndex:2];
             [enc setFragmentBuffer:styles offset:0 atIndex:3];
             [enc setFragmentBuffer:lamps offset:0 atIndex:4];
@@ -1004,6 +1014,8 @@ struct Engine {
         [enc setTexture:sunNear atIndex:13];
         [enc setTexture:noises atIndex:14];
         [enc setTexture:lampMap atIndex:15];
+        [enc setTexture:boreMap atIndex:16];
+        [enc setTexture:sunPort atIndex:17];
         [enc setBuffer:styles offset:0 atIndex:3];
         [enc setBuffer:meshes[0].vertices offset:0 atIndex:1];
         [enc setAccelerationStructure:city atBufferIndex:2];

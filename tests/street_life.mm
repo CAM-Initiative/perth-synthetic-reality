@@ -186,6 +186,81 @@ static void checkRoads(const Scene &s, const Mesh &solid) {
     assert(highest > 5 && highest < 12);
 }
 
+// The Northbridge Tunnel: as long and as deep as it should be, with nothing in the way from end to end.
+static void checkTunnel(Scene &s, const Mesh *drawn, size_t meshes) {
+    const Network &net = s.network;
+    const Tunnel &t = s.tunnel;
+    assert(t.bores.size() == 2 && t.mouths.size() == 2 && t.openings.size() == 4);
+    for (auto &b : t.bores) assert(b.length > 1550 && b.length < 1700); // 1.6 km
+    std::unordered_map<int, std::vector<V>> lanes; // points of every lane in it, by cell of two metres
+    auto cell = [&](float x, float z) { return int(floorf((z - t.z0) / 2)) * 4096 + int(floorf((x - t.x0) / 2)); };
+    float least = 9, shallow = 99, off = 0;
+    int points = 0;
+    for (auto &l : net.links) {
+        if (!(l.flags & Network::Bore)) continue;
+        for (int k = 0; k < l.lanes; ++k)
+            for (float at = l.from; at <= l.end; at += .5f) {
+                const V q = net.lane(l, at, k).at;
+                const auto place = t.at(q + V{0, 1, 0});
+                const auto h = s.floor.about(q.x, q.z, q.y, .3f);
+                assert(h.found && h.road);
+                off = std::max(off, fabsf(h.y - q.y));
+                if (!place.inside || std::min(place.from, place.to) < 4) continue;
+                ++points;
+                lanes[cell(q.x, q.z)].push_back(q);
+                shallow = std::min(shallow, s.ground.surface(q.x, q.z) - q.y);
+                s.obstacles.near(P{q.x, q.z}, 3, [&](const Obstacles::Wall &w, int) {
+                    if (w.low > q.y + 1 || w.high < q.y + 1) return;
+                    const P e = w.b - w.a, p = P{q.x, q.z} - w.a;
+                    least = std::min(least, simd_length(p - e * std::clamp(simd_dot(p, e) / std::max(1e-5f, simd_length_squared(e)), 0.f, 1.f)));
+                }, [&](const Obstacles::Post &p, int) { assert(p.low > q.y + 4 || p.high < q.y || simd_distance(p.at, P{q.x, q.z}) > 1.3f); });
+            }
+    }
+    printf("tunnel: %d lane points, walls %.2f m or more from the middle of a lane, road within %.0f mm of its line, streets %.1f m or more above\n", points, least, off * 1000, shallow);
+    assert(points > 18000 && least > 1.5f && off < .2f && shallow > 5.9f);
+    // Neither the city above nor its own fittings hang into the space that vehicles use.
+    int hits = 0;
+    for (size_t m = 0; m < meshes; ++m)
+        for (size_t i = 0; i + 2 < drawn[m].size(); i += 3) {
+            const Vert *v = &drawn[m][i];
+            const V a{v[0].x, v[0].y, v[0].z}, b{v[1].x, v[1].y, v[1].z}, c{v[2].x, v[2].y, v[2].z};
+            if (std::max({a.x, b.x, c.x}) < t.x0 || std::min({a.x, b.x, c.x}) > t.x0 + float(t.columns) || std::max({a.z, b.z, c.z}) < t.z0 || std::min({a.z, b.z, c.z}) > t.z0 + float(t.rows)) continue;
+            const int n = std::clamp(int(std::max({simd_distance(a, b), simd_distance(b, c), simd_distance(c, a)}) / .8f) + 1, 1, 40);
+            bool hit = false;
+            for (int j = 0; j <= n && !hit; ++j)
+                for (int k = 0; j + k <= n && !hit; ++k) {
+                    const V p = a + (b - a) * (float(j) / float(n)) + (c - a) * (float(k) / float(n));
+                    if (auto it = lanes.find(cell(p.x, p.z)); it != lanes.end())
+                        for (V q : it->second) hit |= hypotf(q.x - p.x, q.z - p.z) < 1.2f && p.y > q.y + .25f && p.y < q.y + 4.3f;
+                }
+            hits += hit;
+        }
+    printf("tunnel: %d triangles in the way\n", hits);
+    assert(!hits);
+    // Eyes get used to the dark behind the portals only.
+    for (auto &b : t.bores) {
+        const auto &q = b.rows[b.rows.size() / 2];
+        const V in = (q.left + q.right) / 2 + V{0, 1.2f, 0};
+        assert(t.dark(in) == 1 && t.dark(in + V{0, 12, 0}) == 0);
+    }
+    for (auto &m : t.mouths) assert(t.dark(V{m.at.x + m.out.x * 6, 8, m.at.y + m.out.y * 6}) == 0);
+    // A car stopped in the tunnel does not hold up the street above it, and traffic in the tunnel keeps moving.
+    Life l(s);
+    l.setClock(day + 8 * 3600);
+    const auto &q = t.bores[0].rows[t.bores[0].rows.size() * 2 / 5];
+    const V at = (q.left + q.right) / 2;
+    l.begin(V{at.x, at.y + .5f, at.z}, yawOf(q.dir));
+    assert(fabsf(l.car.p.y - at.y) < 1);
+    l.car.p = V{3000, 40, 3000}; // out of the way again
+    double sum = 0, count = 0;
+    for (int i = 0; i < 30 * 60; ++i) {
+        l.step(1 / 30.f, P{at.x, at.z}, q.dir);
+        for (auto &a : l.traffic.agents) if (t.at(a->body.p).inside) { sum += a->v; ++count; }
+    }
+    printf("tunnel: %.0f vehicles at %.0f km/h on average\n", count / 1800, sum / std::max(1., count) * 3.6);
+    assert(count / 1800 > 30 && sum / count * 3.6 > 55);
+}
+
 static void checkSignals(Scene &s) {
     size_t junctions = 0, midblock = 0;
     for (auto &q : s.signals.list) (q.midblock ? midblock : junctions)++;
@@ -548,17 +623,24 @@ static void checkRide(const Scene &s) {
             return true;
         };
         int link = -1, lane = 0;
+        const bool deep = route < 2; // the first two go through the freeway's tunnel, one each way, between its walls
+        if (deep)
+            for (const auto &t : net.turns) {
+                const auto &a = net.links[size_t(t.from)], &b = net.links[size_t(t.to)];
+                if (a.lanes > 1 && !(a.flags & Network::Bore) && b.flags & Network::Bore && (b.length > 20) == !route) { link = t.from; lane = t.la; }
+            }
         while (link < 0) {
             const int k = dice.below(int(net.links.size()));
             const auto &l = net.links[size_t(k)];
             if (l.rank >= 1 && !(l.flags & (Network::Tunnel | Network::BusOnly | Network::Service)) && l.end - l.from > 40) { link = k; lane = dice.below(l.lanes); }
         }
         float from = net.links[size_t(link)].from + 6;
-        for (bool on = true; on && way.size() < 900;) {
+        for (bool on = true; on && way.size() < (deep ? 2300 : 900);) {
             const auto &l = net.links[size_t(link)];
             std::vector<int> exits;
             for (int k : l.out) { const auto &t = net.turns[size_t(k)]; if (t.la == lane && t.kind != Network::Around && !(net.links[size_t(t.to)].flags & (Network::Tunnel | Network::BusOnly | Network::Service))) exits.push_back(k); }
             if (exits.empty()) break;
+            if (deep) std::sort(exits.begin(), exits.end(), [&](int a, int b) { return net.links[size_t(net.turns[size_t(a)].to)].lanes < net.links[size_t(net.turns[size_t(b)].to)].lanes; }), exits.erase(exits.begin(), exits.end() - 1);
             const auto &t = net.turns[size_t(exits[size_t(dice.below(int(exits.size())))])];
             for (float u = from; on && u < t.leave; u += 1) on = put(net.lane(l, u, lane), float(l.limit));
             for (float u = 0; on && u < t.length; u += 1) on = put(net.through(t, u), float(l.limit));
@@ -576,7 +658,8 @@ static void checkRide(const Scene &s) {
         Physics physics;
         physics.floor = &s.floor;
         Obstacles things = {}; // the road alone
-        things.finish(0, 0, 8, 8);
+        if (deep) things = s.obstacles;
+        else things.finish(0, 0, 8, 8);
         physics.things = &things;
         Vehicle c;
         const Machine &m = fleet()[Sedan];
@@ -587,7 +670,9 @@ static void checkRide(const Scene &s) {
         std::vector<Vehicle *> all{&c};
         std::vector<float> asked;
         int i = 3, held = 0;
-        for (int frame = 0; frame < 60 * 90; ++frame) {
+        const int lostBefore = lost;
+        double inside = 0;
+        for (int frame = 0; frame < 60 * (deep ? 160 : 90); ++frame) {
             const V f = c.world(V{0, 0, -nose});
             const P F{f.x, f.z};
             while (i + 1 < n && simd_dot(F - P{way[size_t(i)].at.x, way[size_t(i)].at.z}, way[size_t(i)].dir) > .5f) ++i;
@@ -612,12 +697,17 @@ static void checkRide(const Scene &s) {
             const V before = c.v;
             physics.advance(all, 1 / 60.f);
             metres += v / 60;
+            inside += s.tunnel.at(c.p).inside ? v / 60 : 0;
             if (frame < 60) continue;
             ++frames;
             const float up = fabsf(c.v.y - before.y) * 60;
             if (up > worst) { worst = up; where = {c.p.x, c.p.z}; }
             kicks += up > 14;
             assert(c.q.turn(V{0, 1, 0}).y > .8f);
+        }
+        if (deep) {
+            printf("through the tunnel: %.0f m of it, now at %.0f, %.0f at %.0f km/h\n", inside, c.p.x, c.p.z, c.speed() * 3.6f);
+            assert(inside > 1560 && !s.tunnel.at(c.p).inside && lost == lostBefore);
         }
     }
     std::sort(aside.begin(), aside.end());
@@ -642,6 +732,8 @@ int main() {
     checkMesh("ramps", levelling.wedges);
     levelling.lift(marks.data(), marks.size());
     checkRoads(s, solid);
+    const Mesh drawn[] = {std::move(solid), std::move(marks), std::move(fine)};
+    checkTunnel(s, drawn, 3);
     checkRide(s);
     checkSignals(s);
     checkTraffic(s);

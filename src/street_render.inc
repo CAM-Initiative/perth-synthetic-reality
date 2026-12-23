@@ -14,7 +14,7 @@ double toppledAt = 0;
 Buffer rubberBuffer, pieceBuffer;
 int pieceCount = 0;
 Buffer actorBuffer;
-Pipeline actorPipe, actorShadow, actorNear, personPipe, personShadow, personNear, treePipe, treeShadow, treeNear;
+Pipeline actorPipe, actorShadow, actorNear, personPipe, personShadow, personNear, treePipe, treeShadow, treeNear, personPort;
 unique_ptr<street::Grove> grove;
 Tex foliage;
 vector<array<pair<Buffer, int>, street::Grove::levels + 1>> treeMeshes; // levels of detail, then the far shadow
@@ -22,6 +22,9 @@ street::Grove::Batch planted;
 float treeRange = 0;
 V treeEye{0, 0, 0};
 Buffer figureMesh, bodyBuffer, boneBuffer;
+Tex peoplePages, peopleRelief, peopleHair, peopleStrands; // the pictures of the figures, see streets/people_maps.py
+Tex sunPort; // shadows of the people close by
+static constexpr int portSize = 2048;
 struct Sign {
     Buffer buffer;
     int count;
@@ -49,13 +52,228 @@ Buffer shared(const void *bytes, size_t length) {
         return [dev newBufferWithLength:256 options:MTLResourceStorageModeShared];
     return [dev newBufferWithBytes:bytes length:length options:MTLResourceStorageModeShared];
 }
+// The clothes of whoever comes close, at full size. They are read again each time, which takes a tenth of a second on
+// a thread of its own, and hang on the longest unused of a few places.
+static constexpr int clothSize = 2048;
+struct Hanger {
+    int figure = -1;
+    long used = -1000;
+} hangers[8];
+Tex peopleCloth;
+unique_ptr<street::Pack> closet;
+std::future<vector<uint8_t>> parcel;
+int parcelFor = -1;
+// The clothes of a figure as RGBA, at full size or half of it.
+vector<uint8_t> undress(tjhandle decoder, int figure, int side) const {
+    const auto at = closet->get<int32_t>("at");
+    const auto files = closet->get<uint8_t>("jpeg");
+    vector<uint8_t> px(size_t(side) * side * 4);
+    if (tjDecompress2(decoder, files.data + at.data[figure], at.data[figure + 1] - at.data[figure], px.data(), side, 0, side, TJPF_RGBA, 0))
+        px.clear();
+    return px;
+}
+void dress(long frame) {
+    if (!peopleCloth)
+        return;
+    auto &near = life->nearest;
+    for (auto &h : hangers)
+        if (h.figure >= 0 && near[size_t(h.figure)] < 5)
+            h.used = frame;
+    if (parcel.valid() && parcel.wait_for(chrono::seconds(0)) == future_status::ready) {
+        const auto cloth = parcel.get();
+        auto &h = *std::min_element(begin(hangers), end(hangers), [](auto &a, auto &b) { return a.used < b.used; });
+        // Frames still on their way may show what hangs here now.
+        if (!cloth.empty() && h.used < frame - 6) {
+            if (h.figure >= 0)
+                life->wardrobe[size_t(h.figure)] = 0;
+            h = {parcelFor, frame};
+            life->wardrobe[size_t(parcelFor)] = 1 + int(&h - hangers);
+            [peopleCloth replaceRegion:MTLRegionMake2D(0, 0, clothSize, clothSize) mipmapLevel:0 slice:NSUInteger(&h - hangers) withBytes:cloth.data() bytesPerRow:clothSize * 4 bytesPerImage:cloth.size()];
+        }
+    }
+    if (parcel.valid() || std::none_of(begin(hangers), end(hangers), [&](auto &h) { return h.used < frame - 6; }))
+        return;
+    int next = -1;
+    for (size_t i = 0; i < life->figures.figures.size(); ++i)
+        if (near[i] < 4 && !life->wardrobe[i] && (next < 0 || near[i] < near[size_t(next)]))
+            next = int(i);
+    if (next < 0)
+        return;
+    parcelFor = next;
+    parcel = std::async(std::launch::async, [this, next] {
+        tjhandle decoder = tjInitDecompress();
+        auto px = undress(decoder, next, clothSize);
+        tjDestroy(decoder);
+        return px.empty() ? px : street::Squeeze::picture(px.data(), clothSize, clothSize, 4);
+    });
+}
+// Shadows of the people close by, with texels of three and a half millimetres: fine enough for a nose or a collar.
+void drawPortraits(Cmd cmd, const Camera &cam) {
+    globals.portX = {};
+    if (!life || globals.sun.w <= 0 || std::none_of(life->troupe.begin(), life->troupe.end(), [](auto &g) { return g.lod != 1 && g.lod != 2; }))
+        return;
+    constexpr float reach = 3.6f, texel = 2 * reach / portSize;
+    const V side = globals.lightX.xyz, rise = globals.lightY.xyz;
+    V centre = cam.position + simd_normalize(V{cam.forward().x, 0, cam.forward().z} + V{1e-4f, 0, 0}) * 2.3f - V{0, .6f, 0};
+    centre += side * (roundf(simd_dot(centre, side) / texel) * texel - simd_dot(centre, side)) +
+              rise * (roundf(simd_dot(centre, rise) / texel) * texel - simd_dot(centre, rise));
+    globals.portX = vec(side, reach);
+    globals.portY = vec(rise, reach);
+    globals.portC = vec(centre);
+    auto pass = [MTLRenderPassDescriptor renderPassDescriptor];
+    pass.depthAttachment.texture = sunPort;
+    pass.depthAttachment.clearDepth = 0;
+    pass.depthAttachment.loadAction = MTLLoadActionClear;
+    pass.depthAttachment.storeAction = MTLStoreActionStore;
+    auto enc = [cmd renderCommandEncoderWithDescriptor:pass];
+    [enc setRenderPipelineState:personPort];
+    [enc setDepthStencilState:depthState];
+    [enc setVertexBytes:&globals length:sizeof(globals) atIndex:2];
+    [enc setVertexBuffer:figures() offset:0 atIndex:0];
+    [enc setVertexBuffer:boneBuffer offset:0 atIndex:3];
+    [enc setFragmentTexture:peopleHair atIndex:17];
+    for (auto &g : life->troupe) {
+        if (g.lod == 1 || g.lod == 2)
+            continue;
+        auto &range = life->figures.figures[size_t(g.figure)].range[0];
+        [enc setVertexBuffer:bodyBuffer offset:g.first * sizeof(street::Body2) atIndex:1];
+        [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:range[0] vertexCount:range[1] instanceCount:g.count];
+    }
+    [enc endEncoding];
+}
+Buffer figures() {
+    if (!figureMesh) {
+        const auto &m = life->figures.mesh;
+        figureMesh = shared(m.data(), m.size() * sizeof(street::Vert));
+    }
+    return figureMesh;
+}
+// Decode the pictures of forty people and compress them for the graphics card, on all cores.
+void loadPeople() {
+    const street::Pack pack("streets/people-skin.gz");
+    const auto files = pack.get<uint8_t>("jpeg");
+    const auto at = pack.get<int32_t>("at");
+    closet = make_unique<street::Pack>("streets/people-cloth.gz");
+    constexpr int kinds = 6, wide = 2048, tall = 1024; // head, relief, nature, hair, cut, strands
+    const int figures = int(at.size() - 1) / kinds;
+    // Virtual Macs may lack block compression. They get plain pixels at half the size.
+    const bool tight = dev.supportsBCTextureCompression;
+    auto stack = [&](int w, int h, bool colour) {
+        const int cut = tight ? 1 : 2;
+        const auto format = colour ? (tight ? MTLPixelFormatBC7_RGBAUnorm_sRGB : MTLPixelFormatRGBA8Unorm_sRGB)
+                                   : (tight ? MTLPixelFormatBC5_RGUnorm : MTLPixelFormatRG8Unorm);
+        auto desc = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:format width:w / cut height:h / cut mipmapped:YES];
+        desc.textureType = MTLTextureType2DArray;
+        desc.arrayLength = figures;
+        desc.usage = MTLTextureUsageShaderRead;
+        desc.storageMode = MTLStorageModeShared;
+        int levels = 1;
+        while (min(w, h) / cut >> levels >= 4)
+            ++levels;
+        desc.mipmapLevelCount = levels;
+        Tex t = [dev newTextureWithDescriptor:desc];
+        if (!t)
+            fail("Texture allocation failed");
+        return t;
+    };
+    peoplePages = stack(wide, tall, true);
+    peopleRelief = stack(wide, tall, false);
+    peopleHair = stack(tall, tall, true);
+    peopleStrands = stack(512, 256, false);
+    if (tight) {
+        auto desc = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatBC7_RGBAUnorm_sRGB width:clothSize height:clothSize mipmapped:NO];
+        desc.textureType = MTLTextureType2DArray;
+        desc.arrayLength = size(hangers);
+        desc.usage = MTLTextureUsageShaderRead;
+        desc.storageMode = MTLStorageModeShared;
+        peopleCloth = [dev newTextureWithDescriptor:desc];
+    }
+    std::mutex door;
+    // Every smaller size of a picture. For hair, each keeps the share of the picture that the strands cover.
+    auto file = [&](Tex t, int slice, vector<uint8_t> px, int w, int h, int parts, bool strands) {
+        const float level = 105, share = strands ? street::Squeeze::share(px, level) : 0;
+        for (int k = tight ? 0 : -1;; ++k) {
+            if (k >= 0) {
+                const auto data = tight ? street::Squeeze::picture(px.data(), w, h, parts) : px;
+                const size_t row = tight ? size_t(w / 4) * 16 : size_t(w) * parts;
+                std::lock_guard hold(door);
+                [t replaceRegion:MTLRegionMake2D(0, 0, w, h) mipmapLevel:k slice:slice withBytes:data.data() bytesPerRow:row bytesPerImage:data.size()];
+            }
+            if (k + 1 >= int(t.mipmapLevelCount))
+                break;
+            px = street::Squeeze::half(px, w, h, parts, parts == 4);
+            w /= 2;
+            h /= 2;
+            if (share > .01f)
+                street::Squeeze::keep(px, share, level);
+        }
+    };
+    std::atomic<int> next{0};
+    std::atomic<bool> bad{false};
+    auto work = [&] {
+        tjhandle decoder = tjInitDecompress();
+        auto open = [&](int slice, int kind, int w, int h, int format) {
+            const int32_t from = at.data[slice * kinds + kind], to = at.data[slice * kinds + kind + 1];
+            const int parts = format == TJPF_GRAY ? 1 : 4;
+            vector<uint8_t> px;
+            if (to == from)
+                return px;
+            int iw = 0, ih = 0, sub, space;
+            const unsigned char *bytes = files.data + from;
+            px.resize(size_t(w) * h * parts);
+            if (tjDecompressHeader3(decoder, bytes, to - from, &iw, &ih, &sub, &space) || iw != w || ih != h ||
+                tjDecompress2(decoder, bytes, to - from, px.data(), w, 0, h, format, 0))
+                bad = true;
+            return px;
+        };
+        // Two halves of a grey picture, one above the other, become the two numbers of each pixel.
+        auto pair = [](const vector<uint8_t> &grey) {
+            const size_t n = grey.size() / 2;
+            vector<uint8_t> px(n * 2);
+            for (size_t i = 0; i < n; ++i) { px[i * 2] = grey[i]; px[i * 2 + 1] = grey[n + i]; }
+            return px;
+        };
+        for (int i; (i = next++) < figures && !bad;) {
+            // Clothes at half size on the left of the page, the head on the right, and what they are made of in alpha.
+            auto cloth = undress(decoder, i, tall), head = open(i, 0, tall, tall, TJPF_RGBA), nature = open(i, 2, wide / 2, tall / 2, TJPF_GRAY);
+            if (bad || cloth.empty())
+                break;
+            vector<uint8_t> page(size_t(wide) * tall * 4);
+            for (int y = 0; y < tall; ++y) {
+                memcpy(&page[size_t(y) * wide * 4], &cloth[size_t(y) * tall * 4], size_t(tall) * 4);
+                memcpy(&page[(size_t(y) * wide + tall) * 4], &head[size_t(y) * tall * 4], size_t(tall) * 4);
+                for (int x = 0; x < wide; ++x)
+                    page[(size_t(y) * wide + x) * 4 + 3] = nature[size_t(y / 2) * (wide / 2) + x / 2];
+            }
+            file(peoplePages, i, move(page), wide, tall, 4, false);
+            file(peopleRelief, i, pair(open(i, 1, wide, tall * 2, TJPF_GRAY)), wide, tall, 2, false);
+            file(peopleStrands, i, pair(open(i, 5, 512, 512, TJPF_GRAY)), 512, 256, 2, false);
+            auto hair = open(i, 3, tall, tall, TJPF_RGBA), cut = open(i, 4, tall, tall, TJPF_GRAY);
+            if (hair.empty())
+                continue;
+            for (size_t k = 0; k < cut.size(); ++k)
+                hair[k * 4 + 3] = cut[k];
+            file(peopleHair, i, move(hair), tall, tall, 4, true);
+        }
+        tjDestroy(decoder);
+    };
+    vector<std::thread> crew;
+    for (int i = 1; i < std::clamp(int(std::thread::hardware_concurrency()), 1, 12); ++i)
+        crew.emplace_back(work);
+    work();
+    for (auto &t : crew)
+        t.join();
+    if (bad)
+        fail("Bad JPEG in streets/people-skin.gz");
+}
 void loadFleet() {
     actorPipe = actorRaster(@"actorVertex", true);
     actorShadow = actorRaster(@"actorLight", false);
     actorNear = actorRaster(@"actorNear", false);
-    personPipe = actorRaster(@"personVertex", true);
+    personPipe = actorRaster(@"personVertex", true, @"figure");
     personShadow = actorRaster(@"personLight", false);
     personNear = actorRaster(@"personNear", false);
+    personPort = actorRaster(@"personPort", false, @"personCut");
     auto cockpit = street::build::openCabin(motor::interior());
     for (int type = 0; type < street::Classes; ++type) {
         auto m = street::buildModel(type);
@@ -334,20 +552,25 @@ void drawEffects(id<MTLRenderCommandEncoder> enc) {
 void drawPeople(id<MTLRenderCommandEncoder> enc, bool light, bool close) {
     if (!life || life->bodies.empty())
         return;
-    if (!figureMesh) {
-        const auto &m = life->figures.mesh;
-        figureMesh = shared(m.data(), m.size() * sizeof(street::Vert));
-    }
     [enc setRenderPipelineState:close ? personNear : light ? personShadow : personPipe];
-    [enc setVertexBuffer:figureMesh offset:0 atIndex:0];
+    [enc setVertexBuffer:figures() offset:0 atIndex:0];
     [enc setVertexBuffer:boneBuffer offset:0 atIndex:3];
+    if (!light) {
+        [enc setFragmentTexture:peopleCloth ? peopleCloth : peoplePages atIndex:22];
+        [enc setFragmentTexture:peoplePages atIndex:16];
+        [enc setFragmentTexture:peopleHair atIndex:17];
+        [enc setFragmentTexture:peopleRelief atIndex:20];
+        [enc setFragmentTexture:peopleStrands atIndex:21];
+    }
     for (auto &g : life->troupe) {
-        int lod = light ? max(g.lod, 1) : g.lod;
         if (light && !close && g.lod == 2)
             continue;
-        auto &range = life->figures.figures[size_t(g.figure)].range[lod];
+        const int split = light || g.lod < 3 ? 1 : g.lod - 1, lod = g.lod > 2 ? 0 : g.lod;
+        auto &range = life->figures.figures[size_t(g.figure)].range[light ? max(lod, 1) : lod];
         [enc setVertexBuffer:bodyBuffer offset:g.first * sizeof(street::Body2) atIndex:1];
-        [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:range[0] vertexCount:range[1] instanceCount:g.count];
+        if (!light)
+            [enc setVertexBytes:&split length:sizeof split atIndex:4];
+        [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:NSUInteger(range[0]) * split * split vertexCount:NSUInteger(range[1]) * split * split instanceCount:g.count];
     }
 }
 // Uniforms and instances for one live frame. focus is the player: at the wheel, on foot, or in the air.
@@ -387,7 +610,24 @@ F4 stripSignals() {
         }
     return out;
 }
+// Eyes take a moment to get used to the tunnel, and less to get used to daylight again. So does a camera.
+float adapted = 0, adaptedAt = 0;
+V adaptedEye{0, 0, 0};
+void adapt(V eye, float clock) {
+    const auto &tunnel = streets->tunnel;
+    const auto place = tunnel.at(eye);
+    const float dark = tunnel.dark(eye), gone = clock - adaptedAt;
+    if (gone < 0 || gone > 1 || simd_distance(eye, adaptedEye) > 30)
+        adapted = dark;
+    else
+        adapted += (dark - adapted) * (1 - expf(-gone / (dark > adapted ? .55f : .30f)));
+    adaptedAt = clock;
+    adaptedEye = eye;
+    globals.live.y = powf(openExposure, 1 - adapted) * powf(street::Tunnel::exposure, adapted);
+    globals.boreLight = {street::Tunnel::lamps, 1 - globals.beam.w, adapted, place.inside ? max(0.f, min(place.from, place.to)) : 0.f};
+}
 void prepareLive(const LiveView &view, float clock) {
+    adapt(view.camera.position, clock);
     globals.signals = stripSignals();
     auto &state = streets->signals.state;
     lamps = shared(state.data(), state.size() * sizeof(float));
@@ -409,6 +649,7 @@ void prepareLive(const LiveView &view, float clock) {
     topple(clock);
     prepareEffects(view.camera.position);
     life->cast(view.camera.position, clock);
+    dress(ticks);
     actorBuffer = shared(life->actors.data(), life->actors.size() * sizeof(street::Actor));
     bodyBuffer = shared(life->bodies.data(), life->bodies.size() * sizeof(street::Body2));
     boneBuffer = shared(life->bones.data(), life->bones.size() * sizeof(F4));
