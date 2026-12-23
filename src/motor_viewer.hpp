@@ -1003,6 +1003,10 @@ static void motorViewer(string mode) {
             layer.device = engine.dev;
             layer.framebufferOnly = NO;
             layer.pixelFormat = MTLPixelFormatBGRA8Unorm;
+            // Without this a wide-gamut display stretches every colour and the picture looks oversaturated.
+            CGColorSpaceRef srgb = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+            layer.colorspace = srgb;
+            CGColorSpaceRelease(srgb);
             surface.layer = layer;
             surface.wantsLayer = YES;
             [host addSubview:surface];
@@ -1017,6 +1021,7 @@ static void motorViewer(string mode) {
             bool full = false;
             int frames = 0;
             double then = seconds(), start = then;
+            float pace = 1 / 60.f, owed = 0;
             double nextChart = 0;
             while (ride.running)
                 @autoreleasepool {
@@ -1054,6 +1059,13 @@ static void motorViewer(string mode) {
                     float dt = clamp(float(now - then), .0001f, .075f);
                     then = now;
                     ride.hud.fps += .05f * (1 / dt - ride.hud.fps);
+                    // Frames are measured a little unevenly. Even steps keep the motion smooth, and the clock catches up.
+                    pace += (dt - pace) * .12f;
+                    if (fabsf(dt - pace) < pace * .5f && !test) {
+                        owed += dt - pace;
+                        dt = pace + clamp(owed * .1f, -pace * .1f, pace * .1f);
+                        owed -= dt - pace;
+                    } else owed = 0;
                     auto held = [&](SDL_Scancode a, SDL_Scancode b) { return float(keys[a] || keys[b]); };
                     auto &hands = ride.controls;
                     hands.pedal = throttle;

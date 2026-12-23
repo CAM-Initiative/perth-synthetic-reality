@@ -110,7 +110,7 @@ void localPose(thread Vertex &a,thread Instance &obj,constant Frame &f){
         float part=a.uv.w;
         if(part>0.){
             float2 pivot=float2(.308,1.);
-            float angle=-f.controls.x*11.;
+            float angle=-f.controls.x;
             if(part>1.){
                 pivot=float2(part==2.?.207:.409,.958);
                 float t=part==3.?f.instruments.y:f.instruments.x;

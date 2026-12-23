@@ -16,7 +16,9 @@ struct Network {
     struct Link {
         int a, b, lanes, limit, rank, flags, first, count, twin, name, offsets, flow, edge;
         float width, lane, length = 0;
-        std::vector<int> out; // movements that leave from its end
+        float from = 0, end = 0; // the part between its junctions, metres along
+        bool tapers = false;     // see `verge`
+        std::vector<int> out;    // movements that leave from its end
         int signal = -1, approach = -1;
         float stop = 0;       // where vehicles wait, metres along the link
         bool yields = false;
@@ -25,9 +27,18 @@ struct Network {
         int from, la, to, lb, kind, joint;
         P p0, t0, p1, t1;
         float angle, length = 0;
-        std::vector<int> conflicts; // movements whose paths cross or merge with this one
+        float leave = 0, into = 0; // metres along the old link where the path begins, and along the new one where it ends
+        float h0 = 0, h1 = 0;   // how far the path holds its first and last direction
+        float y0 = 0, y1 = 0;   // height at either end
+        std::array<float, 17> rise{}; // height of the ground over the straight line between the ends, at even steps
+        float shift = 0;        // how far left of the path's end its new lane begins
+        float radius = 1e3f;    // of its tightest four metres
+        std::array<float, 17> along{}; // metres from the start at even steps of the curve
+        // Another movement whose path crosses or joins this one: from where to where along this path, and along the other.
+        struct Conflict { int turn; float near, past, from, to; };
+        std::vector<Conflict> conflicts;
     };
-    struct Joint { P at; bool signal; std::vector<int> turns, in; };
+    struct Joint { P at; bool signal; std::vector<int> turns, in, exits; };
     struct Crossing { P at; int link, joint; bool midblock; float s; int id, signal = -1, approach = -1; };
     struct Pose { V at; P dir; float grade; };
 
@@ -36,7 +47,8 @@ struct Network {
     std::vector<Joint> joints;
     std::vector<Crossing> crossings;
     std::vector<V> points;
-    std::vector<float> along, offset;
+    std::vector<float> along, offset, ease; // ease: metres before and after a point in which its bend is rounded
+    std::vector<float> verge;   // the furthest right that lanes may lie here, where the other carriageway comes close
     std::vector<std::string> names;
     // Bridges and what joins them to the ground. open: 1 no parapet on the left as far as the next point, 2 on the right.
     enum DeckKind { RoadDeck, RailDeck, FootDeck, Stairs, Barrier };
@@ -50,9 +62,12 @@ struct Network {
         auto t = p.get<int32_t>("turn"), j = p.get<int32_t>("joint"), c = p.get<int32_t>("cross"), k = p.get<int32_t>("deck");
         auto at = p.get<float>("place"), ca = p.get<float>("crossat"), dl = p.get<float>("deckline");
         auto aloft = p.get<uint8_t>("aloft"), open = p.get<uint8_t>("deckside");
+        auto trim = p.get<float>("trim");
         offset.assign(o.data, o.data + o.size());
         points.resize(q.rows);
         along.resize(q.rows);
+        ease.assign(q.rows, 0);
+        verge.assign(q.rows, -99);
         for (size_t i = 0; i < q.rows; ++i) points[i] = V{q[i][0], q[i][1] + Ground::roadLift, q[i][2]};
         links.resize(l.rows);
         for (size_t i = 0; i < l.rows; ++i) {
@@ -68,17 +83,32 @@ struct Network {
                 if (n) s += simd_distance(P{a.x, a.z}, P{points[size_t(r.first + n - 1)].x, points[size_t(r.first + n - 1)].z});
                 along[size_t(r.first + n)] = s;
             }
-            r.length = r.stop = s;
+            r.length = s;
+            for (int n = r.first + 1; n + 1 < r.first + r.count; ++n)
+                ease[size_t(n)] = std::min(5.f, std::min(along[size_t(n)] - along[size_t(n - 1)], along[size_t(n + 1)] - along[size_t(n)]) / 2);
+            // Streets that carry on into each other still get a few metres to bend in.
+            float room = std::min(3.f, s * .25f);
+            r.from = std::max(trim[i][0], room);
+            r.end = s - std::max(trim[i][1], room);
+            r.stop = r.end;
         }
         joints.resize(j.rows);
         for (size_t i = 0; i < j.rows; ++i) { joints[i].at = P{at[i][0], at[i][1]}; joints[i].signal = j[i][0]; }
-        for (size_t i = 0; i < links.size(); ++i) joints[size_t(links[i].b)].in.push_back(int(i));
+        for (size_t i = 0; i < links.size(); ++i) { joints[size_t(links[i].b)].in.push_back(int(i)); joints[size_t(links[i].a)].exits.push_back(int(i)); }
+        for (auto &r : joints) part(r);
         turns.resize(t.rows);
         for (size_t i = 0; i < t.rows; ++i) {
             Turn &r = turns[i];
             r = {t[i][0], t[i][1], t[i][2], t[i][3], t[i][4], t[i][5], {e[i][0], e[i][1]}, {e[i][2], e[i][3]}, {e[i][4], e[i][5]}, {e[i][6], e[i][7]}, e[i][8]};
-            P last = r.p0;
-            for (int n = 1; n <= 12; ++n) { P w = bend(r, n / 12.f); r.length += simd_distance(last, w); last = w; }
+            shape(r);
+            // Follow the ground between the ends, unless a bridge carries them over it.
+            float g0 = ground.road(r.p0.x, r.p0.y), g1 = ground.road(r.p1.x, r.p1.y);
+            if (ground.inside(r.p0.x, r.p0.y, 8) && ground.inside(r.p1.x, r.p1.y, 8) && fabsf(g0 - r.y0) < .4f && fabsf(g1 - r.y1) < .4f)
+                for (size_t n = 1; n + 1 < r.rise.size(); ++n) {
+                    P w = bend(r, float(n) / float(r.rise.size() - 1));
+                    float u = r.along[n] / std::max(.01f, r.length);
+                    r.rise[n] = ground.road(w.x, w.y) - g0 - (g1 - g0) * u;
+                }
             links[size_t(r.from)].out.push_back(int(i));
             joints[size_t(r.joint)].turns.push_back(int(i));
         }
@@ -103,38 +133,41 @@ struct Network {
         conflicts();
     }
     static P bend(const Turn &t, float u) {
-        float k = simd_distance(t.p0, t.p1) * (t.kind == Around ? 1.1f : .42f), v = 1 - u;
-        P a = t.p0 + t.t0 * k, b = t.p1 - t.t1 * k;
+        float v = 1 - u;
+        P a = t.p0 + t.t0 * t.h0, b = t.p1 - t.t1 * t.h1;
         return t.p0 * (v * v * v) + a * (3 * v * v * u) + b * (3 * v * u * u) + t.p1 * (u * u * u);
     }
     float laneOffset(const Link &l, int lane) const { return offset[size_t(l.offsets + std::clamp(lane, 0, l.lanes - 1))]; }
-    // side: metres left of the mapped line.
+    static P way(V a, V b) { return simd_normalize(P{b.x - a.x, b.z - a.z} + P{1e-6f, 0}); }
+    // A place s metres along a link and side metres left of the mapped line. Bends are rounded off.
     Pose on(const Link &l, float s, float side) const {
         s = std::clamp(s, 0.f, l.length);
         int lo = l.first, hi = l.first + l.count - 1;
         while (hi - lo > 1) { int m = (lo + hi) / 2; (along[size_t(m)] <= s ? lo : hi) = m; }
         V a = points[size_t(lo)], b = points[size_t(hi)];
         float span = std::max(1e-3f, along[size_t(hi)] - along[size_t(lo)]), u = (s - along[size_t(lo)]) / span;
-        P d = simd_normalize(P{b.x - a.x, b.z - a.z} + P{1e-6f, 0});
-        // Ease the direction through each bend so vehicles do not snap round it.
-        P e = d;
-        if (u > .5f && hi + 1 < l.first + l.count) {
-            V c = points[size_t(hi + 1)];
-            e = simd_normalize(d * (1.5f - u) + simd_normalize(P{c.x - b.x, c.z - b.z} + P{1e-6f, 0}) * (u - .5f));
-        } else if (u < .5f && lo > l.first) {
-            V c = points[size_t(lo - 1)];
-            e = simd_normalize(d * (.5f + u) + simd_normalize(P{a.x - c.x, a.z - c.z} + P{1e-6f, 0}) * (.5f - u));
-        }
-        V p = a + (b - a) * u;
-        P n = leftOf(e);
-        return {{p.x + n.x * side, p.y, p.z + n.y * side}, e, (b.y - a.y) / span};
+        P d = way(a, b), at{a.x + (b.x - a.x) * u, a.z + (b.z - a.z) * u};
+        auto round = [&](int k, P in, P out) {
+            float c = ease[size_t(k)], w = (s - along[size_t(k)]) / (2 * c) + .5f;
+            at = P{points[size_t(k)].x, points[size_t(k)].z} - in * (c * (1 - w) * (1 - w)) + out * (c * w * w);
+            d = simd_normalize(in * (1 - w) + out * w + P{1e-6f, 0});
+        };
+        if (hi + 1 < l.first + l.count && along[size_t(hi)] - s < ease[size_t(hi)]) round(hi, d, way(b, points[size_t(hi + 1)]));
+        else if (lo > l.first && s - along[size_t(lo)] < ease[size_t(lo)]) round(lo, way(points[size_t(lo - 1)], a), d);
+        at += leftOf(d) * side;
+        return {{at.x, a.y + (b.y - a.y) * u, at.y}, d, (b.y - a.y) / span};
     }
+    // A place s metres into a movement.
     Pose through(const Turn &t, float s) const {
-        float u = std::clamp(s / std::max(.1f, t.length), 0.f, 1.f), e = .02f;
-        P p = bend(t, u), q = bend(t, std::min(1.f, u + e)) - bend(t, std::max(0.f, u - e));
-        const Link &a = links[size_t(t.from)], &b = links[size_t(t.to)];
-        float y0 = points[size_t(a.first + a.count - 1)].y, y1 = points[size_t(b.first)].y;
-        return {{p.x, y0 + (y1 - y0) * u, p.y}, simd_length(q) > 1e-4f ? simd_normalize(q) : t.t0, (y1 - y0) / std::max(1.f, t.length)};
+        s = std::clamp(s, 0.f, t.length);
+        const int steps = int(t.along.size()) - 1;
+        int k = 0;
+        while (k + 1 < steps && t.along[size_t(k + 1)] < s) ++k;
+        float u = std::min(1.f, (float(k) + (s - t.along[size_t(k)]) / std::max(1e-4f, t.along[size_t(k + 1)] - t.along[size_t(k)])) / float(steps)), v = 1 - u;
+        P p = bend(t, u), d = t.t0 * (t.h0 * v * v) + (t.p1 - t.t1 * t.h1 - t.p0 - t.t0 * t.h0) * (2 * u * v) + t.t1 * (t.h1 * u * u);
+        float w = t.length > .01f ? s / t.length : 0, h = std::min(u * float(steps) - float(k), 1.f), a = t.rise[size_t(k)], b = t.rise[size_t(k + 1)];
+        return {{p.x, t.y0 + (t.y1 - t.y0) * w + a + (b - a) * h, p.y}, simd_length_squared(d) > 1e-8f ? simd_normalize(d) : t.t0,
+                (t.y1 - t.y0) / std::max(1.f, t.length) + (b - a) / std::max(.2f, t.along[size_t(k + 1)] - t.along[size_t(k)])};
     }
 
     // The link that passes closest to a point, going the way of yaw if one is given. Returns -1 when none
@@ -164,22 +197,196 @@ struct Network {
         return best;
     }
 
+    // The middle of a lane.
+    Pose lane(const Link &l, float s, int k) const { return on(l, s, std::max(laneOffset(l, k), limit(l, s))); }
+    // How far right of the mapped line a lane may lie at a place.
+    float limit(const Link &l, float s) const {
+        if (!l.tapers) return -99;
+        int lo = l.first, hi = l.first + l.count - 1;
+        while (hi - lo > 1) { int m = (lo + hi) / 2; (along[size_t(m)] <= s ? lo : hi) = m; }
+        float u = std::clamp((s - along[size_t(lo)]) / std::max(1e-3f, along[size_t(hi)] - along[size_t(lo)]), 0.f, 1.f);
+        return verge[size_t(lo)] + (verge[size_t(hi)] - verge[size_t(lo)]) * u;
+    }
+
   private:
+    // Distance from a point to a link's mapped line, and on which side of the link the point lies.
+    float apart(P at, const Link &l, float &side) const {
+        float best = 1e9f;
+        for (int k = l.first; k + 1 < l.first + l.count; ++k) {
+            P a{points[size_t(k)].x, points[size_t(k)].z}, e = P{points[size_t(k + 1)].x, points[size_t(k + 1)].z} - a;
+            float u = std::clamp(simd_dot(at - a, e) / std::max(1e-4f, simd_length_squared(e)), 0.f, 1.f), d = simd_distance(a + e * u, at);
+            if (d < best) { best = d; side = simd_dot(at - a - e * u, leftOf(simd_normalize(e + P{1e-6f, 0}))); }
+        }
+        return best;
+    }
+    // Where roads meet at a narrow angle the map draws them into one line. Let each run beside the other instead.
+    void part(Joint &j) {
+        auto side = [&](const Link &l, bool end) { return on(l, end ? l.length : 0, 0).dir; };
+        // Slip roads join, and leave, beside the lanes of the road they belong to.
+        for (bool end : {true, false})
+            for (int i : end ? j.in : j.exits)
+                for (int k : end ? j.in : j.exits) {
+                    Link &a = links[size_t(i)];
+                    const Link &b = links[size_t(k)];
+                    if (i == k || a.edge == b.edge || simd_dot(side(a, end), side(b, end)) < .8f) continue;
+                    if (a.rank > b.rank || (a.rank == b.rank && (a.lanes > b.lanes || (a.lanes == b.lanes && i < k)))) continue;
+                    float most = std::min(90.f, (a.end - a.from) * .75f), best = 0, cut = end ? a.end : a.from;
+                    for (float d = 0; d < most; d += 1.5f) {
+                        float s = end ? a.end - d : a.from + d, near = 1e9f, where = 0;
+                        for (int n = 0; n < a.lanes; ++n) {
+                            auto q = on(a, s, laneOffset(a, n));
+                            apart(P{q.at.x, q.at.z}, b, where);
+                            for (int m = 0; m < b.lanes; ++m) near = std::min(near, fabsf(where - laneOffset(b, m)));
+                        }
+                        if (near > best + .05f) { best = near; cut = s; }
+                        if (near > 2.9f) break;
+                    }
+                    (end ? a.end : a.from) = cut;
+                    a.stop = a.end;
+                }
+        // The two carriageways of a divided road keep to their own side as they come together.
+        for (int i : j.in)
+            for (int k : j.exits) {
+                Link &a = links[size_t(i)], &b = links[size_t(k)];
+                if (a.edge == b.edge || !(a.flags & b.flags & OneWay) || simd_dot(side(a, true), side(b, false)) > -.6f) continue;
+                for (Link *l : {&a, &b}) {
+                    const Link &o = l == &a ? b : a;
+                    for (int n = l->first; n < l->first + l->count; ++n) {
+                        float where = 0, far = apart(P{points[size_t(n)].x, points[size_t(n)].z}, o, where), from = l == &a ? l->length - along[size_t(n)] : along[size_t(n)];
+                        if (from > 90 || where > .5f) continue; // the other one runs on the right
+                        verge[size_t(n)] = std::max(verge[size_t(n)], 1.35f - far / 2);
+                        l->tapers = true;
+                    }
+                }
+            }
+    }
+    // Lay the path of a movement from one lane to the next, as wide as the kerbs allow and no tighter than it has to be.
+    void shape(Turn &t) {
+        const Link &a = links[size_t(t.from)], &b = links[size_t(t.to)];
+        auto cross = [](P p, P q) { return p.x * q.y - p.y * q.x; };
+        const float early = std::min(3.2f, (a.end - a.from) * .3f), late = std::min(7.f, (b.end - b.from) * .4f);
+        t.leave = a.end;
+        t.into = b.from;
+        float p = 0, q = 0, bent = 0; // legs from either end to where the two lanes meet
+        P d;
+        auto lay = [&] {
+            Pose in = lane(a, t.leave, t.la), out = lane(b, t.into, t.lb);
+            t.p0 = P{in.at.x, in.at.z}; t.t0 = in.dir; t.y0 = in.at.y;
+            t.p1 = P{out.at.x, out.at.z}; t.t1 = out.dir; t.y1 = out.at.y;
+            d = t.p1 - t.p0;
+            bent = cross(t.t0, t.t1);
+            if (fabsf(bent) > .25f) { p = cross(d, t.t1) / bent; q = cross(t.t0, d) / bent; }
+        };
+        lay();
+        bool corner = t.kind != Around && fabsf(bent) > .25f;
+        for (int k = 0; k < 2 && corner; ++k) {
+            // Round a kerb on the left as a car does, and take a right turn as wide as there is room for.
+            float angle = acosf(std::clamp(simd_dot(t.t0, t.t1), -1.f, 1.f)), half = tanf(std::min(angle, 2.6f) / 2);
+            float most = std::min(p, q) / half;
+            float radius = t.kind == Through ? std::clamp(most, 9.f, 80.f) : bent < 0 ? 6.8f + 9 * std::clamp((1.3f - angle) / .8f, 0.f, 1.f) : std::clamp(most, 7.5f, 14.f), leg = radius * half;
+            t.leave = std::clamp(t.leave + p - leg, a.end - early, a.length);
+            t.into = std::clamp(t.into - q + leg, 0.f, b.from + late);
+            lay();
+            corner = fabsf(bent) > .25f;
+        }
+        if (t.kind == Through && !corner) {
+            P mid = simd_normalize(t.t0 + t.t1 + P{1e-6f, 0});
+            float aside = simd_dot(d, leftOf(mid)), run = simd_dot(d, mid), want = 3 + 1.5f * std::min(4.f, fabsf(aside));
+            if (run < want) { // lanes that overlap: join further on
+                float more = std::min(want - run, (b.end - t.into) * .5f);
+                t.into += more;
+                t.leave -= std::min(want - run - more, early);
+                lay();
+                mid = simd_normalize(t.t0 + t.t1 + P{1e-6f, 0});
+                aside = simd_dot(d, leftOf(mid)); run = simd_dot(d, mid);
+            }
+            // Where the next lane lies further to one side than cars can drift in this distance, the path runs on
+            // beside it and they move across later.
+            float v = std::max(5.f, std::min(a.limit, b.limit) / 3.6f), most = .2f * run * run / (v * v);
+            if (fabsf(aside) < 4.5f) {
+                t.shift = aside - std::clamp(aside, -most, most);
+                t.p1 -= leftOf(mid) * t.shift;
+                d = t.p1 - t.p0;
+            }
+        }
+        // Hold each direction for the share of its leg that turns most gently. Returns the tightest curvature.
+        auto hold = [&] {
+            t.h0 = t.h1 = simd_length(d) * (t.kind == Around ? 1.1f : .39f);
+            float turned = acosf(std::clamp(simd_dot(t.t0, t.t1), -1.f, 1.f));
+            if (simd_length(d) < 3 * turned || simd_dot(d, t.t0 + t.t1) < 0) return 2 + turned; // no way to turn on the spot
+            float best = sharpest(t);
+            if (t.kind == Around || fabsf(bent) < .25f || p < .8f || q < .8f) return best;
+            Turn w = t;
+            for (float i : {.45f, .56f, .7f, .85f, 1.f})
+                for (float j : {.45f, .56f, .7f, .85f, 1.f}) {
+                    w.h0 = p * i; w.h1 = q * j;
+                    float k = sharpest(w);
+                    if (k < best) { best = k; t.h0 = w.h0; t.h1 = w.h1; }
+                }
+            return best;
+        };
+        if (hold() > .19f && t.kind != Around) {
+            // Too tight for a car. In junctions of several roads the lanes may meet better further in or out.
+            const float from = t.leave, to = t.into, shift = t.shift;
+            float best = 1e9f, leave = from, into = to;
+            t.shift = 0;
+            for (int i = -1; i < 9; ++i)
+                for (int j = 0; j < 9; ++j) {
+                    t.leave = i < 0 ? from : a.end - early + (a.length - a.end + early) * float(i) / 8;
+                    t.into = i < 0 ? to : (b.from + late) * float(j) / 8;
+                    lay();
+                    float k = hold(), cost = std::max(k, .13f) + (fabsf(t.leave - a.end) + fabsf(t.into - b.from)) * .0008f;
+                    if (cost < best) { best = cost; leave = t.leave; into = t.into; }
+                }
+            t.leave = leave; t.into = into;
+            t.shift = leave == from && into == to ? shift : 0;
+            lay();
+            if (t.shift != 0) { t.p1 -= leftOf(simd_normalize(t.t0 + t.t1 + P{1e-6f, 0})) * t.shift; d = t.p1 - t.p0; }
+            hold();
+        }
+        P last = t.p0;
+        for (size_t n = 1; n < t.along.size(); ++n) { P w = bend(t, float(n) / float(t.along.size() - 1)); t.along[n] = t.along[n - 1] + simd_distance(last, w); last = w; }
+        t.length = t.along.back();
+        for (float s = 0; s < t.length; s += 1) {
+            P in = through(t, s).dir, out = through(t, s + 4).dir;
+            t.radius = std::min(t.radius, std::max(1.f, std::min(4.f, t.length - s)) / std::max(.004f, acosf(std::clamp(simd_dot(in, out), -1.f, 1.f))));
+        }
+    }
+    // The tightest curvature of a path, one over the radius.
+    static float sharpest(const Turn &t) {
+        P a = t.t0 * t.h0, b = t.p1 - t.t1 * t.h1 - t.p0 - a, c = t.t1 * t.h1;
+        float most = 0;
+        for (int i = 0; i <= 12; ++i) {
+            float u = i / 12.f, v = 1 - u;
+            P d = a * (3 * v * v) + b * (6 * u * v) + c * (3 * u * u), e = (b - a) * (6 * v) + (c - b) * (6 * u);
+            float l = simd_length(d);
+            most = std::max(most, fabsf(d.x * e.y - d.y * e.x) / std::max(1e-6f, l * l * l));
+        }
+        return most;
+    }
     void conflicts() {
-        // Sample each movement and mark pairs that pass within a car's width of each other.
+        // Sample each movement and mark pairs that pass within a car's width of each other, and where.
+        constexpr int steps = 14;
         for (auto &j : joints) {
             if (j.turns.size() > 260) continue;
-            std::vector<std::array<P, 9>> path(j.turns.size());
-            for (size_t i = 0; i < j.turns.size(); ++i)
-                for (int k = 0; k < 9; ++k) path[i][size_t(k)] = bend(turns[size_t(j.turns[i])], k / 8.f);
+            std::vector<std::array<P, steps + 1>> path(j.turns.size());
+            for (size_t i = 0; i < j.turns.size(); ++i) {
+                const Turn &t = turns[size_t(j.turns[i])];
+                for (int k = 0; k <= steps; ++k) { auto q = through(t, t.length * float(k) / steps); path[i][size_t(k)] = P{q.at.x, q.at.z}; }
+            }
             for (size_t a = 0; a < path.size(); ++a)
                 for (size_t b = a + 1; b < path.size(); ++b) {
                     Turn &p = turns[size_t(j.turns[a])], &q = turns[size_t(j.turns[b])];
-                    if (p.from == q.from) continue;
-                    bool hit = p.to == q.to && p.lb == q.lb;
-                    for (int m = 0; m < 9 && !hit; ++m)
-                        for (int n = 0; n < 9 && !hit; ++n) hit = simd_distance_squared(path[a][size_t(m)], path[b][size_t(n)]) < 2.3f * 2.3f;
-                    if (hit) { p.conflicts.push_back(j.turns[b]); q.conflicts.push_back(j.turns[a]); }
+                    if (p.from == q.from && (p.to != q.to || p.lb != q.lb)) continue;
+                    int m0 = 99, m1 = -1, n0 = 99, n1 = -1;
+                    for (int m = 0; m <= steps; ++m)
+                        for (int n = 0; n <= steps; ++n)
+                            if (simd_distance_squared(path[a][size_t(m)], path[b][size_t(n)]) < 2.3f * 2.3f) { m0 = std::min(m0, m); m1 = std::max(m1, m); n0 = std::min(n0, n); n1 = std::max(n1, n); }
+                    if (m1 < 0 && p.to == q.to && p.lb == q.lb) { m0 = m1 = n0 = n1 = steps; }
+                    if (m1 < 0) continue;
+                    float u = p.length / steps, v = q.length / steps;
+                    p.conflicts.push_back({j.turns[b], m0 * u, m1 * u, n0 * v, n1 * v});
+                    q.conflicts.push_back({j.turns[a], n0 * v, n1 * v, m0 * u, m1 * u});
                 }
         }
     }

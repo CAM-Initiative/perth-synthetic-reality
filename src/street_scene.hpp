@@ -135,6 +135,7 @@ struct Scene {
         obstacles.walls.insert(obstacles.walls.end(), landmarks.rails.begin(), landmarks.rails.end());
         obstacles.posts.insert(obstacles.posts.end(), landmarks.posts.begin(), landmarks.posts.end());
         extras.markings(marks, skip);
+        extras.markPaths();
         extras.streetLights(marks, lit, skip);
         extras.signalPosts(marks, skip);
         extras.namePlates(fine, skip);

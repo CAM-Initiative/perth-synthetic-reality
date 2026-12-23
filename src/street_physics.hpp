@@ -47,6 +47,7 @@ struct Machine { // what a vehicle is made of
     float rate = 34000, damp = 3400, travel = .20f, sway = 14000; // spring, damper, bump travel, anti-roll
     float grip = 1.02f, slipX = .105f, slipY = .135f;             // friction, and the slips at its peak
     float lock = .62f;                     // most road-wheel angle, radians
+    float steering = 14.5f;                // how much further the steering wheel turns than the road wheels
     float power = 135000, torque = 235;    // watts and newton metres at the crank
     float brakes = 9.5f;                   // most deceleration the brakes can ask for
     float drag = .42f, roll = .013f;       // half rho Cd A, rolling resistance
@@ -84,7 +85,7 @@ struct Vehicle : Body {
     const Machine *machine = nullptr;
     std::vector<Wheel> wheels;
     // Controls: pedal from -1 (brake, then reverse) to 1, steer from -1 to 1.
-    float pedal = 0, steer = 0, wheelAngle = 0;
+    float pedal = 0, steer = 0, wheelAngle = 0, wheelRate = 0;
     bool handbrake = false, dynamic = false, engineOn = true, manualBrake = false;
     float brakeAsk = 0;
     int gear = 1;
@@ -127,14 +128,15 @@ class Physics {
     std::vector<Joint> joints;
     struct Broken { int post; V push; float force; };
     std::vector<Broken> broken; // posts knocked down in this step
-    static constexpr float gravity = 9.81f, tick = 1 / 240.f;
+    static constexpr float gravity = 9.81f;
+    float tick = 1 / 240.f;
 
+    // Move everything by a whole frame, in equal steps, so what is drawn is never a fraction of a step behind.
     void advance(std::vector<Vehicle *> &all, float dt) {
-        spare += std::min(dt, .1f);
-        while (spare >= tick) {
-            spare -= tick;
-            step(all);
-        }
+        dt = std::min(dt, .1f);
+        int steps = std::max(1, int(ceilf(dt * 240 - .01f)));
+        tick = dt / float(steps);
+        for (int i = 0; i < steps; ++i) step(all);
     }
     void step(std::vector<Vehicle *> &all) {
         contacts.clear();
@@ -167,7 +169,6 @@ class Physics {
     }
 
   private:
-    float spare = 0;
     struct Contact {
         Vehicle *a, *b; // b may be null for the fixed world
         V at, n;        // n points from b into a
@@ -182,10 +183,15 @@ class Physics {
         const Machine &m = *c.machine;
         V up = c.q.turn(V{0, 1, 0}), ahead = c.forward(), right = c.q.turn(V{1, 0, 0});
         float vf = simd_dot(c.v, ahead), speed = simd_length(c.v);
-        // Steering: less lock at speed, and the rack turns at a finite rate.
-        float limit = m.lock / (1 + powf(fabsf(vf) / 13.f, 1.5f)), want = std::clamp(c.steer, -1.f, 1.f) * limit + c.pull * std::min(1.f, speed / 8);
-        float rate = (fabsf(want) < fabsf(c.wheelAngle) ? 3.4f : 2.1f) / (1 + speed / 38);
-        c.wheelAngle += std::clamp(want - c.wheelAngle, -rate * tick, rate * tick);
+        // Steering, at the pace of a pair of hands: they get going, turn and slow down again. A full turn asks for a
+        // firm corner at this speed and no more. Let go, and the wheel runs back by itself as the car rolls.
+        const float base = m.hubs.back().at.z - m.hubs.front().at.z, firm = atanf(6.6f * base * (1 / std::max(1.f, vf * vf) + 1 / 1800.f));
+        float want = std::clamp(c.steer, -1.f, 1.f) * std::min(m.lock, firm) + c.pull * std::min(1.f, speed / 8);
+        const bool back = c.steer == 0 || want * c.wheelAngle < 0;
+        const float pace = back ? 6 : 5, most = (c.steer == 0 ? std::min(6.8f, 1.2f + .9f * speed) : 6.8f) / m.steering, start = 46 / m.steering;
+        c.wheelRate += std::clamp(pace * pace * (want - c.wheelAngle) - 2 * pace * c.wheelRate, -start, start) * tick;
+        c.wheelRate = std::clamp(c.wheelRate, -most, most);
+        c.wheelAngle = std::clamp(c.wheelAngle + c.wheelRate * tick, -m.lock, m.lock);
         // The pedal: brake while still rolling the other way, otherwise drive.
         bool braking = c.manualBrake ? c.brakeAsk > 0 : c.pedal * vf < 0 && fabsf(vf) > .5f;
         float drive = c.manualBrake ? c.pedal : braking ? 0 : c.pedal, brake = c.manualBrake ? c.brakeAsk : braking ? fabsf(c.pedal) : 0;
@@ -249,7 +255,7 @@ class Physics {
                 V s = simd_cross(f, normal[i]);
                 V u = c.velocity(at[i]);
                 float vx = simd_dot(u, f), vy = simd_dot(u, s), roll = fabsf(vx);
-                // Slip builds over a relaxation length, which also holds the car still on a slope.
+                // Slip builds over a relaxation length, which also carries a car that stands on a slope.
                 float relax = .18f, sweep = std::max(roll, 1.2f);
                 float sx = t.spin * h.radius - vx;
                 t.slipX += (sx - sweep * t.slipX) * tick / relax;
@@ -283,15 +289,19 @@ class Physics {
         }
         // Stability control: damp a yaw rate that the front wheels did not ask for.
         if (speed > 6 && !c.handbrake && c.wheels[0].grounded) {
-            float base = m.hubs.back().at.z - m.hubs.front().at.z;
             float ask = std::clamp(-vf * tanf(c.wheelAngle) / (base * (1 + vf * vf / 700)), -8.f / speed, 8.f / speed);
             float excess = yawRate - ask;
             if (fabsf(excess) > .12f) c.w -= up * (std::clamp(excess, -1.2f, 1.2f) * 2.2f * tick);
         }
         c.v -= c.v * (speed * m.drag * c.inverse * tick);
         c.w *= 1 - .12f * tick;
-        // Let a parked car rest.
-        if (speed < .12f && fabsf(drive) < .02f && simd_length(c.w) < .1f && up.y > .9f) { c.v.x *= .97f; c.v.z *= .97f; c.w *= .97f; }
+        // A car that has come to rest on its wheels stays exactly there until its driver or a blow moves it.
+        const float creep = std::max(fabsf(c.v.x), fabsf(c.v.z)), rock = simd_length(c.w);
+        if (creep < .12f && fabsf(drive) < .02f && rock < .1f && up.y > .9f) {
+            c.idle = creep < .05f && rock < .03f && c.wheels[0].grounded ? c.idle + tick : 0;
+            float left = c.idle > .5f ? 0 : .97f;
+            c.v.x *= left; c.v.z *= left; c.w *= left;
+        } else c.idle = 0;
     }
 
     // Contacts ------------------------------------------------------------------------------------
@@ -538,7 +548,7 @@ inline Machine coach(float length, float mass, float front, float rear) {
     m.hubs = {{{-1.05f, .48f, -front}, .48f, true, false}, {{1.05f, .48f, -front}, .48f, true, false}, {{-1.0f, .48f, rear}, .48f, false, true}, {{1.0f, .48f, rear}, .48f, false, true}};
     m.boxes = {{{0, 1.1f, 0}, {1.25f, .82f, length / 2}}, {{0, 2.4f, 0}, {1.2f, .62f, length / 2 - .15f}}};
     m.rate = mass * 17; m.damp = mass * 2.6f; m.sway = mass * 10;
-    m.lock = .78f; m.brakes = 7; m.drag = 2.9f; m.grip = .86f; m.final = 5.6f; m.power = 235000; m.torque = 1200;
+    m.lock = .78f; m.steering = 19; m.brakes = 7; m.drag = 2.9f; m.grip = .86f; m.final = 5.6f; m.power = 235000; m.torque = 1200;
     return m;
 }
 } // namespace street

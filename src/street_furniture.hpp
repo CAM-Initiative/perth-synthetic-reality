@@ -11,6 +11,8 @@ struct Furniture {
     Floor &floor;
     Obstacles &things;
     std::vector<simd_float4> lights;
+    std::vector<bool> driven; // where vehicles go, by the metre
+    int across_ = 0;          // metres in a row of it
 
     // True where the ground, or a deck other than the one given, lies within half a metre of a point.
     bool landing(V w, const Network::Deck *but) const {
@@ -180,15 +182,41 @@ struct Furniture {
         }
     }
 
+    // Where vehicles drive, a metre or so to either side of every lane and movement.
+    void markPaths() {
+        across_ = int(ceilf(ground.x1 - ground.x0));
+        driven.assign(size_t(across_) * size_t(ceilf(ground.z1 - ground.z0)), false);
+        auto mark = [&](const Network::Pose &q) {
+            for (float a : {-1.05f, 0.f, 1.05f})
+                for (float b : {-.5f, .5f}) {
+                    P n = leftOf(q.dir), p{q.at.x + n.x * a + q.dir.x * b, q.at.z + n.y * a + q.dir.y * b};
+                    if (ground.inside(p.x, p.y, 1)) driven[size_t(int(p.y - ground.z0)) * size_t(across_) + size_t(int(p.x - ground.x0))] = true;
+                }
+        };
+        for (auto &l : net.links) if (!(l.flags & Network::Tunnel)) for (int k = 0; k < l.lanes; ++k) for (float s = l.from; s <= l.end; s += 1) mark(net.lane(l, s, k));
+        for (auto &t : net.turns) if (t.kind != Network::Around) for (float s = 0; s <= t.length; s += 1) mark(net.through(t, s));
+    }
     template <class Skip> void markings(Mesh &out, Skip skip) const {
         V white{.93f, .93f, .90f};
+        // Lines run on past a side street, but stop at signals and where the street itself gives way.
+        auto runs = [&](const Network::Link &l, int joint) {
+            const auto &j = net.joints[size_t(joint)];
+            if (j.signal) return false;
+            int top = 0, alike = 0;
+            for (auto *list : {&j.in, &j.exits}) for (int k : *list) top = std::max(top, net.links[size_t(k)].rank);
+            if (l.rank < top) return false;
+            std::vector<int> seen;
+            for (auto *list : {&j.in, &j.exits}) for (int k : *list)
+                if (net.links[size_t(k)].rank == top && std::find(seen.begin(), seen.end(), net.links[size_t(k)].edge) == seen.end()) { seen.push_back(net.links[size_t(k)].edge); ++alike; }
+            return alike < 3;
+        };
         for (size_t id = 0; id < net.links.size(); ++id) {
             const auto &l = net.links[id];
             if ((l.flags & (Network::Tunnel | Network::Service)) || l.length < 6) continue;
-            const float step = l.flags & Network::Motorway ? 6.f : 2.f;
+            const float step = l.flags & Network::Motorway ? 6.f : 2.f, begin = runs(l, l.a) ? 0 : l.from, finish = l.signal < 0 && !l.yields && runs(l, l.b) ? l.length : l.end;
             auto line = [&](float side, float from, float to, float wide, float on, float gap, float worn) {
-                from = std::max(from, 0.f);
-                to = std::min(to, l.length);
+                from = std::max(from, begin);
+                to = std::min(to, finish);
                 for (float s = from; s < to; s += on + gap) {
                     float end = std::min(to, s + on);
                     if (gap <= 0) end = std::min(to, s + 6.f);
@@ -196,23 +224,23 @@ struct Furniture {
                     if (gap <= 0) s = end - on;
                 }
             };
-            float stop = l.stop, left = net.laneOffset(l, 0) + l.lane / 2, right = net.laneOffset(l, l.lanes - 1) - l.lane / 2;
+            float stop = l.signal < 0 && !l.yields ? finish : l.stop, left = net.laneOffset(l, 0) + l.lane / 2, right = net.laneOffset(l, l.lanes - 1) - l.lane / 2;
             bool major = l.rank >= 2, freeway = l.flags & Network::Motorway;
             for (int k = 0; k + 1 < l.lanes; ++k) {
                 float side = (net.laneOffset(l, k) + net.laneOffset(l, k + 1)) / 2, solid = l.signal >= 0 ? std::min(26.f, l.length * .4f) : 0;
-                line(side, .5f, stop - solid - 1, freeway ? .13f : .10f, 3, 9, .34f);
+                line(side, begin + .5f, stop - solid - 1, freeway ? .13f : .10f, 3, 9, .34f);
                 if (solid > 0) line(side, stop - solid, stop - .3f, .10f, 1, 0, .30f);
             }
             bool twoWay = l.twin >= 0 && !(l.flags & Network::OneWay);
             if (twoWay && int(id) < l.twin && (major || l.width > 7.2f)) {
                 float solid = l.signal >= 0 ? std::min(28.f, l.length * .45f) : 0;
-                if (l.rank >= 4) { line(.10f, .4f, l.length - .4f, .09f, 1, 0, .28f); line(-.10f, .4f, l.length - .4f, .09f, 1, 0, .28f); }
-                else { line(0, .5f, stop - solid - 1, .10f, 3, 6, .34f); if (solid > 0) line(0, stop - solid, stop, .10f, 1, 0, .30f); }
+                if (l.rank >= 4) { line(.10f, begin, stop, .09f, 1, 0, .28f); line(-.10f, begin, stop, .09f, 1, 0, .28f); }
+                else { line(0, begin + .5f, stop - solid - 1, .10f, 3, 6, .34f); if (solid > 0) line(0, stop - solid, stop, .10f, 1, 0, .30f); }
             }
             if (freeway) { line(left + .05f, 0, l.length, .13f, 1, 0, .24f); line(right - .05f, 0, l.length, .13f, 1, 0, .24f); }
             // Stop and holding lines.
             if (l.signal >= 0) across(out, l, stop - .2f, left - .1f, right + .1f, .32f, 99, 0, white, .22f, skip);
-            else if (l.yields && l.rank >= 1 && l.length > 14) across(out, l, l.length - .35f, left - .1f, right + .1f, .30f, .6f, .6f, white, .30f, skip);
+            else if (l.yields && l.rank >= 1 && l.length > 14) across(out, l, l.stop, left - .1f, right + .1f, .30f, .6f, .6f, white, .30f, skip);
             if (l.signal >= 0 && l.length > 24 && l.rank >= 2)
                 for (int k = 0; k < l.lanes; ++k) {
                     bool move[3] = {};
@@ -220,7 +248,7 @@ struct Furniture {
                     bool mixed = false;
                     for (int j = 0; j < l.lanes; ++j) mixed |= j != k;
                     if (mixed && (move[1] || move[2] || l.lanes > 2))
-                        for (float back : {9.f, 32.f}) if (stop - back > 6) arrow(out, l, net.laneOffset(l, k), stop - back, move, white, skip);
+                        for (float back : {9.f, 32.f}) if (stop - back > l.from + 4) arrow(out, l, net.laneOffset(l, k), stop - back, move, white, skip);
                 }
         }
         // Two lines mark where people cross at signals.
@@ -292,7 +320,7 @@ struct Furniture {
                     const auto &q = net.turns[size_t(t)];
                     if (q.kind != Network::Through) continue;
                     const auto &to = net.links[size_t(q.to)];
-                    auto far = net.on(to, .8f, net.laneOffset(to, 0) + to.lane / 2 + .75f);
+                    auto far = net.on(to, to.from + .8f, net.laneOffset(to, 0) + to.lane / 2 + .75f);
                     if (simd_distance(P{far.at.x, far.at.z}, P{near.at.x, near.at.z}) > 6) post(out, P{far.at.x, far.at.z}, dir, state, arrow && !median, 0, made, skip);
                     break;
                 }
@@ -314,7 +342,7 @@ struct Furniture {
         std::vector<P> done;
         for (auto &l : net.links) {
             if (l.rank < 1 || l.length < 30 || (l.flags & (Network::Motorway | Network::Service | Network::Bridge)) || net.names[size_t(l.name)].empty()) continue;
-            auto q = net.on(l, 4.5f, net.laneOffset(l, 0) + l.lane / 2 + 1.1f);
+            auto q = net.on(l, l.from + 3, net.laneOffset(l, 0) + l.lane / 2 + 1.1f);
             P p{q.at.x, q.at.z};
             if (skip(p.x, p.y) || !clearSpot(p, .3f)) continue;
             bool near = false;
@@ -346,7 +374,9 @@ struct Furniture {
                 return;
             }
     }
+    bool inTheWay(P p) const { return ground.inside(p.x, p.y, 1) && !driven.empty() && driven[size_t(int(p.y - ground.z0)) * size_t(across_) + size_t(int(p.x - ground.x0))]; }
     bool clearSpot(P p, float r) const {
+        if (inTheWay(p)) return false;
         if (ground.onRoad(p.x, p.y) || ground.onRoad(p.x + r, p.y) || ground.onRoad(p.x - r, p.y) || ground.onRoad(p.x, p.y + r) || ground.onRoad(p.x, p.y - r)) return false;
         return (ground.coverAt(p.x, p.y) & 31) != Ground::Void;
     }
@@ -404,7 +434,7 @@ struct Furniture {
         return false;
     }
     template <class Skip> void post(Mesh &out, P p, P travel, int state, bool arrow, float arm, std::vector<P> &made, Skip skip) {
-        if (skip(p.x, p.y) || ground.onRoad(p.x, p.y)) return;
+        if (skip(p.x, p.y) || ground.onRoad(p.x, p.y) || inTheWay(p)) return;
         float g = floor.height(p.x, p.y, ground.paving(p.x, p.y) + .3f);
         const size_t from = out.size();
         Builder m(out);
@@ -454,7 +484,7 @@ struct Furniture {
     }
     void walkLight(Mesh &out, P p, P look, int state, std::vector<P> &made) {
         float g = floor.height(p.x, p.y, ground.paving(p.x, p.y) + .3f);
-        if (ground.onRoad(p.x, p.y)) return;
+        if (ground.onRoad(p.x, p.y) || inTheWay(p)) return;
         const size_t from = out.size();
         Builder m(out);
         P travel = -look; // the lantern faces people on the far side

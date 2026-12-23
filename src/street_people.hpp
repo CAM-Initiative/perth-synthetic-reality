@@ -362,12 +362,13 @@ class Crowd {
             int stop = transit.nextStop(run);
             if (!a || stop < 0) continue;
             const auto &o = transit.stops[size_t(stop)];
-            // Those waiting go to the front door, one after another.
+            // Those waiting go to the front door, one after another. At the end of the route everybody gets off.
+            const bool last = transit.last(run);
             float after = .4f;
             for (auto &q : people)
-                if (q->stop == stop && q->state == Person::Standing && dice() < .8f) { q->state = Person::Boarding; q->bus = r.first; q->wait = after; after += dice.range(1.1f, 1.9f); ++run.boarded; }
+                if (!last && q->stop == stop && q->state == Person::Standing && dice() < .8f) { q->state = Person::Boarding; q->bus = r.first; q->wait = after; after += dice.range(1.1f, 1.9f); ++run.boarded; }
             // A few get off at the middle door and walk on.
-            int off = dice.below(4);
+            int off = last ? 3 + dice.below(5) : dice.below(4);
             V door = a->body.world(V{-1.75f, 0, -.07f});
             if (simd_distance(P{door.x, door.z}, viewer) < reach)
                 for (int k = 0; k < off; ++k) {

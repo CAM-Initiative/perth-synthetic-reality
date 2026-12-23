@@ -13,6 +13,7 @@ struct Signals {
     struct Signal { int joint; P at; std::vector<Approach> in; float cycle = 90, offset = 0; std::vector<float> green; int base = 0; bool midblock = false; };
     std::vector<Signal> list;
     std::vector<float> state; // Heads per approach, read by the traffic, the people and the shader
+    std::vector<float> left;  // seconds until an amber head turns red, else 0
     static constexpr float amber = 3.6f, clear = 1.8f, arrowTime = 9;
 
     explicit Signals(Network &net, const Pack &pack) {
@@ -24,7 +25,7 @@ struct Signals {
             for (int k : net.joints[j].in) {
                 auto &l = net.links[size_t(k)];
                 if (l.length < 6 && l.out.empty()) continue;
-                s.in.push_back({k, yawOf(net.on(l, l.length - .5f, 0).dir), 0, false, float(l.flow)});
+                s.in.push_back({k, yawOf(net.on(l, l.end, 0).dir), 0, false, float(l.flow)});
             }
             if (s.in.empty()) continue;
             plan(net, s);
@@ -58,12 +59,13 @@ struct Signals {
                 if (s.midblock && l.signal >= 0) continue;
                 l.signal = int(i);
                 l.approach = int(k);
-                if (!s.midblock) l.stop = std::max(l.length * .5f, l.length - 1.2f);
+                if (!s.midblock) l.stop = std::max((l.from + l.end) / 2, l.end - 1.2f);
             }
             // A wave runs along the terraces at about 45 km/h.
             s.offset = fmodf(fabsf(s.at.x * .93f + s.at.y * .37f) / 12.5f + float(i % 3) * 2, s.cycle);
         }
         state.assign(size_t(base), Red);
+        left.assign(size_t(base), 0);
         // Crossings take the signal of the junction or mid-block post they stand at.
         for (auto &c : net.crossings) {
             float best = 32;
@@ -85,12 +87,38 @@ struct Signals {
                 }
             }
         }
+        // Vehicles stop short of the people who cross in front of them.
+        for (auto &c : net.crossings) {
+            auto &l = net.links[size_t(c.link)];
+            if (c.signal < 0 || l.signal != c.signal || list[size_t(c.signal)].midblock || c.s < l.length / 2 || c.s < l.end - 18) continue;
+            l.stop = std::clamp(c.s - 2.9f, std::min(l.stop, l.from + (l.end - l.from) * .3f), l.stop);
+        }
         // At junctions without signals the smaller street gives way.
         for (auto &j : net.joints) {
             if (j.signal || j.in.size() < 2) continue;
             int top = 0;
             for (int k : j.in) top = std::max(top, net.links[size_t(k)].rank);
             for (int k : j.in) net.links[size_t(k)].yields = net.links[size_t(k)].rank < top;
+        }
+        // Whoever waits does so clear of the traffic that passes in front.
+        for (auto &l : net.links) {
+            if ((!l.yields || (l.flags & Network::Motorway)) && (l.signal < 0 || list[size_t(l.signal)].midblock)) continue;
+            std::vector<P> others;
+            for (int t : l.out)
+                for (auto &c : net.turns[size_t(t)].conflicts) {
+                    const auto &o = net.turns[size_t(c.turn)];
+                    for (float s = 0; s <= o.length; s += 1.5f) { auto q = net.through(o, s); others.push_back(P{q.at.x, q.at.z}); }
+                    const auto &m = net.links[size_t(o.from)];
+                    for (float s = o.leave; s > std::max(m.from, o.leave - 14); s -= 1.5f) { auto q = net.lane(m, s, o.la); others.push_back(P{q.at.x, q.at.z}); }
+                }
+            auto room = [&](float s) {
+                float near = 1e9f;
+                for (int k = 0; k < l.lanes; ++k) { auto q = net.lane(l, s, k); for (P p : others) near = std::min(near, simd_distance_squared(p, P{q.at.x, q.at.z})); }
+                return sqrtf(near);
+            };
+            float least = std::max(std::min(l.stop, l.from + 3), l.stop - 9), s = l.stop;
+            while (s > least && room(s) < 2.2f) s -= .5f;
+            if (room(s) > room(l.stop)) l.stop = s;
         }
     }
     void update(double clock) {
@@ -104,6 +132,7 @@ struct Signals {
                 float *h = &state[size_t(s.base) + k * Heads];
                 bool mine = s.in[k].stage == stage;
                 h[Main] = mine ? run : Red;
+                left[size_t(s.base) + k * Heads] = mine && run == Amber ? g + amber - t : 0;
                 h[Arrow] = s.in[k].arrow ? (mine && t < arrowTime ? Green : mine && t < arrowTime + amber ? Amber : Dark) : Dark;
                 // People cross this leg while its own traffic is held, with time to finish.
                 bool walk = !mine && t > .5f && t < g - 9 && g > 11;
@@ -112,6 +141,14 @@ struct Signals {
         }
     }
     float at(int signal, int approach, Head head) const { return state[size_t(list[size_t(signal)].base + approach * Heads + head)]; }
+    // Can a vehicle doing v metres a second, with its front `line` metres before the line, drive on?
+    bool pass(int signal, int approach, float v, float line) const {
+        float s = at(signal, approach, Main), need = v * v / (2 * std::max(.3f, line));
+        if (s < .5f) return true;
+        // On amber stop if that is comfortable. Otherwise go if there is time, and never brake as hard as in an emergency.
+        if (s < 1.5f) return need > 2.6f && (line < v * (left[size_t(list[size_t(signal)].base + approach * Heads)] + .4f) || need > 5);
+        return need > 6.5f && line < 3;
+    }
 
   private:
     void plan(Network &net, Signal &s) {

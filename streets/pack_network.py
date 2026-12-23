@@ -58,6 +58,19 @@ def edge(l):
     return p, [np.asarray(l["y"]) + l.get("tilt", np.zeros((len(q), 2)))[:, k] for k in (0, 1)]
 
 
+def short_of(l, baked):
+    """The deck to draw for a bridge: all of it, or only the ends that the baked bridge does not reach."""
+    if baked.mean() <= .4:
+        return [l]
+    out, s = [], np.r_[0, np.cumsum(np.hypot(*np.diff(np.asarray(l["q"]), axis=0).T))]
+    edge = np.flatnonzero(np.diff(np.r_[False, ~baked, False].astype(int)))
+    for a, b in zip(edge[::2], edge[1::2] - 1):
+        a, b = max(a - 1, 0), min(b + 1, len(s) - 1)
+        if l["kind"] == "road" and s[b] - s[a] > 3 and (a == 0 or b == len(s) - 1):
+            out.append(l | {n: np.asarray(l[n])[a:b + 1] for n in ("q", "y", "half", "tilt", "met", "lean") if n in l})
+    return out
+
+
 def barriers(rows, sides, levels):
     """Walls across the mouth of the gap between two carriageways, from the end of one parapet to the next."""
     streets = [shapely.LineString(l["q"]).buffer(l["w"] / 2 - .2, cap_style="flat") for l in levels if l["kind"] == "road" and not l["tunnel"]]
@@ -172,12 +185,10 @@ if __name__ == "__main__":
     mids_s = [(s,) for _, on in net["midblock"] for k, s in on]
     # Decks, ramps and stairs that need their own mesh: polylines with half widths, except the baked bridges.
     rows, line, drawn = [], [], []
-    for k, l in enumerate(levels):
-        if not l["bridge"]:
-            continue
+    pieces = [(k, l) for k, l in enumerate(levels) if l["bridge"]]
+    pieces = [(k, part) for k, l in pieces for part in (short_of(l, baked(np.asarray(l["q"]))[1]))]
+    for k, l in pieces:
         q, y = np.asarray(l["q"]), np.asarray(l["y"])
-        if baked(q)[1].mean() > .4:
-            continue
         rows.append((len(line), len(q), {"road": 0, "rail": 1, "walk": 2, "stairs": 3}[l["kind"]]))
         line += [(x, h, z, *w, *t) for (x, z), h, w, t in zip(q, y, halves(l), l.get("tilt", np.zeros((len(q), 2))))]
         drawn.append((k, l))
@@ -191,6 +202,7 @@ if __name__ == "__main__":
     size = write(out / "network.gz", dict(
         link=np.array(link, "i4"), dims=np.array(dims, "f4"), point=np.array(pts, "f4"), offset=np.array(off, "f4"),
         turn=np.array(turns, "i4"), ends=np.array(ends, "f4"), joint=np.array(joints, "i4"),
+        trim=np.array([(l["t0"], l["t1"]) for l in net["links"]], "f4"),
         place=np.array([(j["x"], j["z"]) for j in net["junctions"]], "f4"), cross=np.array(cross, "i4"), crossat=np.array(where, "f4"),
         mid=np.array(mids, "i4"), midat=np.array(mids_s, "f4"), deck=np.array(rows, "i4"), deckline=np.array(line, "f4"), deckside=sides,
         aloft=np.array(aloft, "u1"), name=blob, nameat=at))

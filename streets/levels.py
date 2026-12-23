@@ -185,7 +185,7 @@ def flat(y, at, first, member, fixed, much):
 
 
 @nb.njit(cache=True)
-def relax(y, dem, wd, start, neighbour, up, low, along, gap, ease, fixed, tied, share, at, first, member, rounds):
+def relax(y, dem, wd, start, neighbour, up, low, along, gap, ease, fixed, tied, share, at, first, member, bend, most, rounds):
     n = len(y)
     for r in range(rounds + 60):
         last = r >= rounds  # the street stays as it is while bridges, forks and junctions settle
@@ -209,6 +209,21 @@ def relax(y, dem, wd, start, neighbour, up, low, along, gap, ease, fixed, tied, 
                 y[b] += rise * u
                 y[i] -= drop * (1 - v)
                 y[j] -= drop * v
+        for c in range(len(bend)):  # crests and dips are long enough for the speed of the street
+            a, i, b = bend[c]
+            u = most[c, 1]
+            off = (1 - u) * y[a] + u * y[b] - y[i]
+            over = off - most[c, 0] if off > most[c, 0] else off + most[c, 0] if off < -most[c, 0] else 0.0
+            if over == 0.0:
+                continue
+            free = 0.0 if fixed[i] else 1.0
+            left, right = 0.0 if fixed[a] else 1 - u, 0.0 if fixed[b] else u
+            whole = free + left * (1 - u) + right * u
+            if whole > 0:
+                over /= whole
+                y[i] += over * free
+                y[a] -= over * left
+                y[b] -= over * right
         for c in range(len(tied)):  # side by side on one carriageway
             i, a, b = tied[c]
             u = share[c]
@@ -221,6 +236,41 @@ def relax(y, dem, wd, start, neighbour, up, low, along, gap, ease, fixed, tied, 
                 y[b] += d * u
         flat(y, at, first, member, fixed, .9 if last else .5)
     return y
+
+
+# Metres a second along each class of street, for the length of its crests and dips.
+PACE = {"motorway": 25, "trunk": 22, "motorway_link": 19, "trunk_link": 18, "primary": 17, "secondary": 17, "tertiary": 16, "service": 8, "rail": 25}
+
+
+def bends(lines, xy):
+    """Every three points in a row along a street, and on through its joints. Returns them with how far the middle one
+    may lie off the line between its neighbours, for 2 m/s2 at the pace of the street, and its share of that line."""
+    row, most, arms = [], [], defaultdict(list)
+
+    def add(a, i, b, pace):
+        p, q = np.hypot(*(xy[i] - xy[a])), np.hypot(*(xy[b] - xy[i]))
+        if p > .3 and q > .3:
+            row.append((a, i, b))
+            most.append((2 / pace ** 2 * p * q / 2, p / (p + q)))
+
+    for l in lines:
+        n, pace = l["nodes"], PACE.get(l["cls"], 14)
+        for a, i, b in zip(n, n[1:], n[2:]):
+            add(a, i, b, pace)
+        if not l["tunnel"]:
+            arms[l["kind"], n[0]].append((n[1], l["rank"], pace))
+            arms[l["kind"], n[-1]].append((n[-2], l["rank"], pace))
+    for (_, i), at in arms.items():
+        for k, (a, ra, pa) in enumerate(at):
+            best = None
+            for b, rb, pb in at[k + 1:]:
+                u, v = xy[a] - xy[i], xy[b] - xy[i]
+                c = -float(u @ v) / max(np.hypot(*u) * np.hypot(*v), 1e-6)
+                if c > .87 and (best is None or c > best[0]):
+                    best = (c, b, min(pa, pb))
+            if best:
+                add(a, i, best[1], best[2])
+    return np.array(row, np.int64), np.array(most)
 
 
 def siblings(lines, xy):
@@ -484,14 +534,35 @@ def solve(net, osm, terrain, river, baked, strip):
         start[i + 1] = len(ring)
     tied, share = siblings(lines, xy)
     first, member = junctions(lines, xy, near)
-    args = (dem, wd, start, np.array(ring, np.int64), np.array(up, np.int64), np.array(low, np.int64), np.array(along), np.array(gap), np.array(ease), fixed, tied, share, xy, first, member)
+    args = (dem, wd, start, np.array(ring, np.int64), np.array(up, np.int64), np.array(low, np.int64), np.array(along), np.array(gap), np.array(ease), fixed, tied, share, xy, first, member, *bends(lines, xy))
     y = relax(y, *args, 2500)
     y[~under] = np.maximum(y[~under], 1.2)
     lean(lines, xy, y, first, member)
     print(len(y), "height points", len(up), "crossings; bridge span heights", np.percentile((y - terrain(*xy.T))[aloft], [5, 50, 95]).round(1))
     for l in lines:
         l["y"] = y[l["nodes"]]
+        curve(l)
     return lines
+
+
+def curve(l, step=2.2):
+    """Put points between those of the solver, on a smooth curve through their heights."""
+    q, y = np.asarray(l["q"], float), np.asarray(l["y"], float)
+    h = np.hypot(*np.diff(q, axis=0).T)
+    if len(y) < 3 or h.min() < .05:
+        return
+    m = np.diff(y) / h
+    slope = np.r_[((2 * h[0] + h[1]) * m[0] - h[0] * m[1]) / (h[0] + h[1]), (h[1:] * m[:-1] + h[:-1] * m[1:]) / (h[:-1] + h[1:]),
+                  ((2 * h[-1] + h[-2]) * m[-1] - h[-1] * m[-2]) / (h[-1] + h[-2])]
+    at, out = [], []
+    for k, d in enumerate(h):
+        u = np.arange(max(1, int(np.ceil(d / step)))) / max(1, int(np.ceil(d / step)))
+        at.append(k + u)
+        out.append((1 + 2 * u) * (1 - u) ** 2 * y[k] + u * (1 - u) ** 2 * d * slope[k] + u * u * (3 - 2 * u) * y[k + 1] - u * u * (1 - u) * d * slope[k + 1])
+    at, n = np.r_[np.concatenate(at), len(y) - 1], np.arange(len(y))
+    l["q"], l["y"] = np.c_[np.interp(at, n, q[:, 0]), np.interp(at, n, q[:, 1])], np.r_[np.concatenate(out), y[-1]]
+    if "lean" in l:
+        l["lean"] = np.interp(at, n, l["lean"])
 
 
 def lean(lines, xy, y, first, member):

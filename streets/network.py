@@ -355,36 +355,74 @@ class Network:
             return False
         return (self.edges_[a["edge"]]["way"], self.edges_[b["edge"]]["way"]) not in self.banned[n] or n != m
 
+    def exits(self, j, a):
+        """The ways on from link a at junction j, as (angle, link), leftmost first."""
+        for strict in (True, False):
+            exits = []
+            for kb in j["out"]:
+                b = self.links[kb]
+                if a["twin"] == kb or a["edge"] == b["edge"] or b["ids"][0] not in self.reach.get(a["ids"][-1], ()):
+                    continue
+                if strict and not self.allowed(a, b):
+                    continue
+                ta, tb = self.at(a, a["len"] - a["t1"])[1], self.at(b, b["t0"])[1]
+                angle = turn(math.atan2(ta[0], ta[1]), math.atan2(tb[0], tb[1]))
+                if abs(angle) <= 2.75:
+                    exits.append((angle, kb))
+            if exits:
+                return sorted(exits, key=lambda q: -q[0])
+        return []
+
+    def weave(self, j):
+        """Lanes for two streams that merge into one street, or part from one: {(link, link): [(lane, lane), ...]}.
+        The stream on the left keeps the lanes on the left, and the one on the right those on the right."""
+        out = {}
+        if j["signal"]:
+            return out
+        ways = {k: [kb for angle, kb in self.exits(j, self.links[k]) if abs(angle) < .6] for k in j["into"]}
+        for kb in j["out"]:
+            b, near = self.links[kb], [k for k in j["into"] if kb in ways[k]]
+            if len(near) != 2 or b["lanes"] < 2:
+                continue
+            node, t = self.at(b, 0)
+            left = lambda k: float(np.dot(self.at(self.links[k], self.links[k]["len"] - 35)[0] - node, (t[1], -t[0])))
+            l, r = sorted(near, key=left, reverse=True)
+            if left(l) - left(r) < 2:
+                continue
+            m, nl, nr = b["lanes"], self.links[l]["lanes"], self.links[r]["lanes"]
+            out[l, kb] = [(i, min(i, m - 1)) for i in range(nl)]
+            out[r, kb] = [(i, max(m - nr + i, 0)) for i in range(nr)]
+            spare = range(nl, m - nr)  # lanes that begin here belong to the wider stream
+            out[(l, kb) if nl > nr else (r, kb)] += [(nl - 1 if nl > nr else 0, i) for i in spare]
+        for ka in j["into"]:
+            a, near = self.links[ka], ways[ka]
+            if len(near) != 2 or a["lanes"] < 2 or any((ka, kb) in out for kb in near):
+                continue
+            node, t = self.at(a, a["len"])
+            left = lambda k: float(np.dot(self.at(self.links[k], 35)[0] - node, (t[1], -t[0])))
+            l, r = sorted(near, key=left, reverse=True)
+            if left(l) - left(r) < 2:
+                continue
+            n, ml, mr = a["lanes"], self.links[l]["lanes"], self.links[r]["lanes"]
+            out[ka, l] = [(min(i, n - 1), i) for i in range(ml)]
+            out[ka, r] = [(max(n - mr + i, 0), i) for i in range(mr)]
+            spare = range(ml, n - mr)  # lanes that end here follow the wider way
+            out[(ka, l) if ml > mr else (ka, r)] += [(i, ml - 1 if ml > mr else 0) for i in spare]
+        return out
+
     def connect(self):
         for j in self.junctions:
+            weave = self.weave(j)
             for ka in j["into"]:
                 a = self.links[ka]
-                exits = []
-                for strict in (True, False):
-                    for kb in j["out"]:
-                        b = self.links[kb]
-                        if a["twin"] == kb or a["edge"] == b["edge"]:
-                            continue
-                        if b["ids"][0] not in self.reach.get(a["ids"][-1], ()):
-                            continue
-                        if strict and not self.allowed(a, b):
-                            continue
-                        pa, ta = self.at(a, a["len"] - a["t1"])
-                        pb, tb = self.at(b, b["t0"])
-                        angle = turn(math.atan2(ta[0], ta[1]), math.atan2(tb[0], tb[1]))
-                        if abs(angle) > 2.75:
-                            continue
-                        exits.append((angle, kb))
-                    if exits:
-                        break
+                exits = self.exits(j, a)
                 if not exits:
                     if a["twin"] is not None and len(j["out"]) == 1:
                         exits = [(math.pi, a["twin"])]  # a dead end: turn round
                     else:
                         continue
-                exits.sort(key=lambda q: -q[0])  # leftmost first
                 straight = min(exits, key=lambda q: abs(q[0]))[1]
-                n = a["lanes"]
+                n, used, first_of_a = a["lanes"], {}, len(self.connectors)
                 for angle, kb in exits:
                     b = self.links[kb]
                     m = b["lanes"]
@@ -393,7 +431,9 @@ class Network:
                         kind = "U"
                     lefts = [q for q in exits if q[0] > angle and q[1] != kb]
                     rights = [q for q in exits if q[0] < angle and q[1] != kb]
-                    if kind == "S":
+                    if (ka, kb) in weave:
+                        kind, pairs = "S", weave[ka, kb]
+                    elif kind == "S":
                         # Lanes carry straight on, less a turning lane where the road narrows.
                         spare = n - m
                         first = 1 if spare > 0 and lefts and n > 1 else 0
@@ -411,10 +451,21 @@ class Network:
                         k = 2 if n >= 3 and m >= 2 and not any(abs(q[0]) < .85 for q in exits) else 1
                         pairs = [(n - 1 - i, max(m - 1 - i, 0)) for i in range(min(k, n))]
                     for la, lb in dict.fromkeys(pairs):
+                        if kind == "S":
+                            used[la] = (kb, lb, float(angle), kind)
                         p0, t0 = self.at(a, a["len"] - a["t1"], a["off"][la])
                         p1, t1 = self.at(b, b["t0"], b["off"][lb])
                         self.connectors.append(dict(id=len(self.connectors), j=j["id"], a=ka, la=la, b=kb, lb=lb,
                                                     kind=kind, angle=float(angle), p0=p0, t0=t0, p1=p1, t1=t1))
+                # A lane that ends joins the one beside it.
+                have = {c["la"] for c in self.connectors[first_of_a:]}
+                for la in range(n) if used else ():
+                    if la not in have:
+                        kb, lb, angle, kind = used[min(used, key=lambda k: abs(k - la))]
+                        p0, t0 = self.at(a, a["len"] - a["t1"], a["off"][la])
+                        p1, t1 = self.at(self.links[kb], self.links[kb]["t0"], self.links[kb]["off"][lb])
+                        self.connectors.append(dict(id=len(self.connectors), j=j["id"], a=ka, la=la, b=kb, lb=lb,
+                                                    kind=kind, angle=angle, p0=p0, t0=t0, p1=p1, t1=t1))
 
     def cross(self):
         """Mapped pedestrian crossings, as (link, distance, node, signalised)."""

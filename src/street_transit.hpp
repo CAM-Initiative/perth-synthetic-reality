@@ -35,6 +35,8 @@ class Transit {
     std::vector<int> colours;
     std::vector<Stop> stops;
     std::map<int, Run> runs;       // by agent id
+    int ridden = 0;                // agent id of the bus that carries the player
+    int empty = 0;                 // what the boards of a bus without a route say
     double now = 0;                // Unix time on the street clock
     int services = 0, days = 0, day = -1, secondOfDay = 0, longest = 0;
     bool stale = false;            // the date is past the end of the timetable
@@ -55,13 +57,15 @@ class Transit {
         for (size_t i = 0; i < c.rows; ++i) { trips.push_back({c[i][0], c[i][1], c[i][2], c[i][3], c[i][4], c[i][5]}); longest = std::max(longest, spans[size_t(c[i][1])]); }
         colours.assign(u.data, u.data + u.size());
         for (size_t i = 0; i + 1 < p.get<int32_t>("numberat").rows; ++i) { numbers.push_back(p.text("number", "numberat", i)); heads.push_back(p.text("head", "headat", i)); }
+        empty = int(numbers.size());
+        numbers.push_back("Not in service"); heads.push_back("");
         for (size_t i = 0; i < w.rows; ++i) { Stop o; o.at = P{w[i][0], w[i][1]}; o.name = p.text("stopname", "stopnameat", i); stops.push_back(o); }
         active.assign(m.data, m.data + m.size());
         services = int(m.rows); days = int(m.columns);
         // Days since 1970 of the first service day.
         first = civil(h.data[0], h.data[1], h.data[2]);
         locate();
-        traffic.choose = [this](Agent &a) { return choose(a); };
+        traffic.choose = [this](Agent &a, int on, int lane) { return choose(a, on, lane); };
         traffic.hold = [this](Agent &a, float dt) { return hold(a, dt); };
         traffic.keepTo = [this](Agent &a) { return lane(a); };
     }
@@ -87,12 +91,13 @@ class Transit {
         }
     }
     void update(float dt) {
-        // Retire buses that finished or fell far out of view.
+        // After its last stop a bus drives on with the traffic, out of service. Those far out of view are taken off the road.
         std::set<int> live, gone;
         for (auto &a : traffic.agents) if (a->trip >= 0) {
             auto it = runs.find(a->id);
             float d = simd_distance(P{a->body.p.x, a->body.p.z}, traffic.viewer);
-            if (it == runs.end() || it->second.done || d > traffic.reach + 170) gone.insert(a->id);
+            if (it != runs.end() && it->second.done && !it->second.open && it->second.door <= 0 && a->id != ridden) { finished[it->second.trip] = now; a->trip = a->next = a->later = -1; continue; }
+            if (it == runs.end() || d > traffic.reach + 170) gone.insert(a->id);
             else live.insert(a->id);
         }
         if (!gone.empty()) std::erase_if(traffic.agents, [&](const auto &a) { return gone.count(a->id) > 0; });
@@ -173,7 +178,13 @@ class Transit {
         return out;
     }
     Run *runOf(int agent) { auto it = runs.find(agent); return it == runs.end() ? nullptr : &it->second; }
+    const Run *runOf(int agent) const { auto it = runs.find(agent); return it == runs.end() ? nullptr : &it->second; }
     int nextStop(const Run &r) const { const Pattern &p = patterns[size_t(trips[size_t(r.trip)].pattern)]; return r.next < p.count ? calls[size_t(p.first + r.next)].first : -1; }
+    // At the end of its route, and not just at the last stop on the map.
+    bool last(const Run &r) const {
+        const Pattern &p = patterns[size_t(trips[size_t(r.trip)].pattern)];
+        return r.next + 1 == p.count && length(pathOf(r)) - calls[size_t(p.first + r.next)].second < 60;
+    }
     // Seconds behind the timetable at the next stop; negative is early.
     double late(const Run &r) const {
         const Trip &t = trips[size_t(r.trip)];
@@ -246,12 +257,9 @@ class Transit {
         // Longer vehicles run the busiest trunk routes.
         const std::string &no = numbers[size_t(t.head)];
         int type = no == "950" || no == "960" || no == "910" || (no.size() == 3 && no[0] == '9' && trip % 3 == 0) ? Bendy : BusClass;
-        s = std::clamp(s, 7.f, std::max(7.f, l.length - 4));
-        for (auto &a : traffic.agents) {
-            P d = P{a->body.p.x, a->body.p.z};
-            auto pose = net.on(l, s, net.laneOffset(l, 0));
-            if (simd_distance(d, P{pose.at.x, pose.at.z}) < 12) return; // wait for the space
-        }
+        s = std::clamp(s, l.from, std::max(l.from, l.stop - 9));
+        auto pose = net.on(l, s, net.laneOffset(l, 0));
+        if (!traffic.room(P{pose.at.x, pose.at.z}, pose.dir, type == Bendy ? 9.2f : fleet()[size_t(type)].length / 2)) return; // wait for the space
         Agent *a = traffic.add(type, link, 0, s);
         a->trip = trip;
         a->leg = leg;
@@ -275,38 +283,55 @@ class Transit {
         while (r.leg < a.leg && r.leg + 1 < size_t(p.legs)) { r.before += net.links[size_t(legs[size_t(p.leg) + r.leg])].length; ++r.leg; }
         a.leg = r.leg;
     }
-    int choose(Agent &a) {
+    // The movement at the end of the street some legs on that keeps a bus on its route.
+    int choose(Agent &a, int on, int lane) {
         Run *r = runOf(a.id);
         if (!r) return -1;
         follow(a, *r);
         const Path &p = pathOf(*r);
-        if (r->leg + 1 >= size_t(p.legs)) { r->done = true; return -1; }
-        int to = legs[size_t(p.leg) + r->leg + 1];
-        const auto &l = net.links[size_t(a.link)];
-        int best = -1;
-        float score = 1e9f;
+        const size_t leg = r->leg + size_t(on);
+        if (leg + 1 >= size_t(p.legs)) { r->done |= on == 0 && r->next >= patterns[size_t(trips[size_t(r->trip)].pattern)].count; return -1; }
+        const auto &l = net.links[size_t(legs[size_t(p.leg) + leg])];
+        int to = legs[size_t(p.leg) + leg + 1], best = -1;
+        float score = 1e9f, after = r->before + l.length;
+        for (size_t i = r->leg; i < leg; ++i) after += net.links[size_t(legs[size_t(p.leg) + i])].length;
         bool stopNext = false;
-        float after = r->before + l.length;
         int i = r->next;
         const Pattern &q = patterns[size_t(trips[size_t(r->trip)].pattern)];
         if (i < q.count) { float s = calls[size_t(q.first + i)].second; stopNext = s > after - 5 && s < after + net.links[size_t(to)].length + 40; }
         for (int t : l.out) {
             const auto &m = net.turns[size_t(t)];
             if (m.to != to) continue;
-            float c = fabsf(float(m.la - a.lane)) * 1.5f + (stopNext ? m.lb * 2.f : 0);
+            float c = fabsf(float(m.la - lane)) * 1.5f + (stopNext ? m.lb * 2.f : 0);
             if (c < score) { score = c; best = t; }
         }
-        if (best < 0) r->done = true;
+        if (best < 0) r->done |= on == 0;
         return best;
     }
     // Distance to where the front of the bus should wait, or a large number.
     float hold(Agent &a, float) {
         Run *r = runOf(a.id);
-        if (!r || a.turn >= 0) return 1e4f;
+        if (!r) return 1e4f;
         follow(a, *r);
         const Pattern &p = patterns[size_t(trips[size_t(r->trip)].pattern)];
-        if (r->next >= p.count) return 1e4f;
-        float d = calls[size_t(p.first + r->next)].second - r->before - a.s - a.machine().length / 2 + 1.0f;
+        if (!r->open && r->door > 0) return .02f; // the doors are closing
+        if (r->next >= p.count) { // off the map: a passenger who is still on board gets out where the street ends
+            if (r->done && r->agent == ridden && a.turn < 0 && a.v < .2f && net.links[size_t(a.link)].end - a.s < a.machine().length) r->open = true;
+            return r->open ? .02f : 1e4f;
+        }
+        const float nose = a.machine().length / 2;
+        float s = calls[size_t(p.first + r->next)].second - r->before, from = a.s; // the stop, and the bus, along the same street
+        int k = a.turn >= 0 ? a.turn : a.next;
+        const auto *l = &net.links[size_t(a.link)];
+        if (a.turn >= 0 || (s > l->length && k >= 0)) { // it is round the corner
+            const auto &t = net.turns[size_t(k)];
+            s -= l->length;
+            from = t.into - t.length - (a.turn >= 0 ? -a.s : t.leave - a.s);
+            l = &net.links[size_t(t.to)];
+        }
+        // Every stop is clear of the junctions at either end.
+        if (s <= l->length) s = std::clamp(s, std::min(l->from + nose + 2, l->stop - .6f), l->stop - .6f);
+        float d = s - from - nose + 1.0f;
         if (d < -9) { ++r->next; return 1e4f; } // missed it
         if (d > 90) return 1e4f;
         if (r->open || (a.v < .25f && d < 3.2f)) { // drivers leave a little space at a standstill
@@ -334,11 +359,15 @@ class Transit {
             // Leave on time, once people have had a chance to board. Late buses wait less.
             double behind = late(r);
             float least = 7 + float(mix32(uint32_t(r.trip * 31 + r.next)) % 8);
-            if (r.dwell > least + r.boarded * 1.2f && (behind > -2 || r.dwell > 150)) { r.open = r.served = false; r.dwell = 0; r.boarded = 0; ++r.next; }
+            if (r.dwell > least + r.boarded * 1.2f && (behind > -2 || r.dwell > 150)) {
+                r.done |= last(r);
+                if (r.done && r.agent == ridden) return; // everybody has to get off here
+                r.open = r.served = false;
+                r.dwell = 0;
+                r.boarded = 0;
+                ++r.next;
+            }
         } else r.door = std::max(0.f, r.door - dt / 1.1f);
-        if (r.next >= p.count && !r.open && p.count) {
-            // Last stop: carry on out of view if the path continues, else leave the street.
-        }
     }
 };
 } // namespace street

@@ -97,7 +97,7 @@ If an extracted ZIP lost its executable permissions, run `chmod +x ./*.sh ./*.co
 
 The [street layer](streets/README.md) covers 6.2 by 5.1 km of the CBD, Northbridge, West Perth, Kings Park and South Perth.
 
-- **Streets and buildings.** Kerbs, medians, footpaths and crossings follow the map and the City's kerb survey. 14,061 buildings have windows with depth, shopfronts and roofs. The Town Hall, both cathedrals, His Majesty's Theatre, the State Buildings, London Court, the Barracks Arch, the museum, Parliament House, the WACA Ground and others were shaped by hand from [photographs](references/street-photos.json). Bridges, ramps and stairs meet the streets around them.
+- **Streets and buildings.** Kerbs, medians, footpaths and crossings follow the map and the City's kerb survey. 14,064 buildings have windows with depth, shopfronts and roofs. The Town Hall, both cathedrals, His Majesty's Theatre, the State Buildings, London Court, the Barracks Arch, the museum, Parliament House, the WACA Ground and others were shaped by hand from [photographs](references/street-photos.json). Bridges, ramps and stairs meet the streets around them.
 - **Physics.** Every wheel has its own suspension and tyre. The car leans, slides, dents, sheds glass and knocks down light poles, and other vehicles have mass too.
 - **Buses.** Transperth services follow their real routes at the published times for the day and hour. Wait at a stop, board through the front door and take a seat by the window.
 - **Traffic and people.** 174 signalised junctions control cars, buses and pedestrians. Volumes start from Main Roads traffic counts.

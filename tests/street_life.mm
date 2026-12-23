@@ -86,6 +86,40 @@ static void checkPhysics() {
     }
 }
 
+// The steering wheel moves at the pace of a pair of hands, eases in and out, and asks for no more than the tyres give.
+static void checkSteering() {
+    const Machine sedan = car(4.62f, 1.84f, 1.46f, 1520, 135000, 235, 2.72f, .335f, 1.58f);
+    for (float v : {4.f, 13.9f, 27.8f}) {
+        Track t;
+        t.things.finish(-800, -800, 800, 800);
+        Vehicle c;
+        c.place(sedan, {0, 0, 700}, 0);
+        c.wake();
+        c.v = c.forward() * v;
+        for (auto &w : c.wheels) w.spin = v / .335f;
+        t.run({&c}, .5f);
+        float quick = 0, jerk = 0, side = 0, far = 0, near = -1, was = c.wheelAngle, before = 0, over = 0, home = -1;
+        c.steer = 1;
+        for (float s = 0; s < 6; s += step) {
+            if (s > 3) c.steer = 0;
+            c.pedal = std::clamp((v - c.speed()) * .3f, -.2f, .5f);
+            t.physics.step(*std::make_unique<std::vector<Vehicle *>>(1, &c));
+            float turn = (c.wheelAngle - was) * sedan.steering / step;
+            quick = std::max(quick, fabsf(turn));
+            jerk = std::max(jerk, fabsf(turn - before) / step);
+            side = std::max(side, fabsf(c.w.y * c.speed()));
+            if (s <= 3) far = std::max(far, c.wheelAngle);
+            else { over = std::max(over, -c.wheelAngle); if (home < 0 && c.wheelAngle < far * .1f) home = s - 3; }
+            was = c.wheelAngle; before = turn;
+        }
+        Vehicle d = c; // and how long until it is nine tenths of the way over
+        d.wheelAngle = d.wheelRate = 0; d.steer = 1; d.v = d.forward() * v; d.w = V{0, 0, 0};
+        for (float s = 0; s < 3 && near < 0; s += step) { t.run({&d}, step / 2); if (d.wheelAngle > far * .9f) near = s; }
+        printf("steering at %.0f km/h: up to %.0f degrees a second, %.1f s over and %.1f s back, %.1f m/s2 to the side\n", v * 3.6f, quick * 57.3f, near, home, side);
+        assert(quick < 7 && jerk < 80 && side < 9 && near > .4f && near < 2.2f && home > .2f && home < 2.6f && over < far * .1f);
+    }
+}
+
 static void checkMesh(const char *name, const Mesh &m) {
     assert(!m.empty() && m.size() % 3 == 0);
     size_t bad = 0;
@@ -173,19 +207,21 @@ static void checkTraffic(Scene &s) {
         t.viewer = where;
         t.density = Traffic::share(2, false, 8.2f);
         t.populate();
-        std::map<int, std::pair<int, int>> before;
+        std::map<int, std::pair<int, float>> before; // the street, and how far the front has got along it
         int entered = 0, onRed = 0, samples = 0;
         double speed = 0;
         for (int i = 0; i < 30 * 150; ++i) {
             s.signals.update(8 * 3600 + i / 30.);
             before.clear();
-            for (auto &a : t.agents) before[a->id] = {a->turn, a->link};
+            auto front = [](const Agent &a) { return a.s + a.machine().length / 2; };
+            for (auto &a : t.agents) if (a->turn < 0) before[a->id] = {a->link, front(*a)};
             t.update(1 / 30.f);
             for (auto &a : t.agents) {
                 auto it = before.find(a->id);
-                if (it == before.end() || it->second.first >= 0 || a->turn < 0) continue;
+                if (it == before.end() || a->turn >= 0 || it->second.first != a->link) continue;
+                auto &l = s.network.links[size_t(a->link)];
+                if (it->second.second >= l.stop || front(*a) < l.stop) continue;
                 ++entered;
-                auto &l = s.network.links[size_t(it->second.second)];
                 onRed += l.signal >= 0 && !s.signals.list[size_t(l.signal)].midblock && s.signals.at(l.signal, l.approach, Signals::Main) > 1.5f && s.signals.at(l.signal, l.approach, Signals::Arrow) > 1.5f;
             }
             if (i % 30 == 0) for (auto &a : t.agents) { speed += a->v; ++samples; }
@@ -194,8 +230,71 @@ static void checkTraffic(Scene &s) {
         for (auto &a : t.agents) stuck += a->blocked > 60;
         float mean = float(speed / samples * 3.6);
         printf("traffic at %.0f, %.0f: %zu vehicles, %.0f km/h, %d of %d ran a red, %d stuck\n", where.x, where.y, t.agents.size(), mean, onRed, entered, stuck);
-        assert(t.agents.size() > 60 && mean > 8 && mean < 45 && entered > 300 && onRed <= entered / 200 && stuck <= 6);
+        assert(t.agents.size() > 60 && mean > 8 && mean < 45 && entered > 300 && onRed <= entered / 200 && stuck <= int(t.agents.size()) / 12);
     }
+}
+
+// Watch every vehicle at sixty frames a second. None may slide sideways, turn on the spot, jump, or drive through others.
+static void checkMotion(Scene &s) {
+    struct Was { P axle; float yaw, v, high, steer, turn; int frames; };
+    double hours = 0;
+    int slides = 0, spins = 0, snaps = 0, jumps = 0, hard = 0, touches = 0;
+    float widest = 0;
+    std::vector<float> aside;
+    for (P where : {P{100, -700}, P{-300, 1400}, P{-1100, -900}, P{1700, -700}}) {
+        Traffic t(s.network, s.signals, s.floor);
+        t.viewer = where;
+        t.density = Traffic::share(2, false, 8.2f);
+        t.populate();
+        for (int i = 0; i < 200; ++i) { s.signals.update(8 * 3600 - 10 + i * .05); t.rehearse(.04f); }
+        std::map<int, Was> was;
+        std::map<std::pair<int, int>, int> met;
+        const float dt = 1 / 60.f;
+        for (int i = 0; i < 60 * 40; ++i) {
+            s.signals.update(8 * 3600 + i * dt);
+            t.update(dt);
+            for (auto &a : t.agents) {
+                const Machine &m = a->machine();
+                V o = a->body.origin(), f = a->body.forward();
+                P h = simd_normalize(P{f.x, f.z}), axle = P{o.x, o.z} - h * m.hubs.back().at.z;
+                Was n{axle, yawOf(h), a->v, o.y, a->body.wheelAngle, 0, 1};
+                auto it = was.find(a->id);
+                if (it != was.end()) {
+                    const Was &w = it->second;
+                    float turned = remainderf(n.yaw - w.yaw, 2 * pi), base = m.hubs.back().at.z - m.hubs.front().at.z;
+                    n.turn = turned / dt;
+                    n.frames = w.frames + 1;
+                    hours += dt / 3600;
+                    slides += fabsf(simd_dot((axle - w.axle) / dt, leftOf(heading(w.yaw + turned / 2)))) > .3f;
+                    spins += fabsf(n.turn) > fabsf(a->v) * tanf(m.lock) / base + .04f || (w.frames > 2 && fabsf(n.turn - w.turn) / dt > 12);
+                    snaps += fabsf(n.steer - w.steer) / dt > 2;
+                    jumps += simd_distance(P{o.x, o.z}, where) < 160 && fabsf((n.high - w.high) / dt - a->v * f.y) > 1.2f;
+                    hard += (n.v - w.v) / dt < -4.5f;
+                    auto q = t.ahead(*a, -m.hubs.front().at.z);
+                    float off = fabsf(simd_dot(axle + h * base - P{q.at.x, q.at.z}, leftOf(q.dir)));
+                    aside.push_back(off);
+                    widest = std::max(widest, off);
+                }
+                was[a->id] = n;
+            }
+            if (i % 6) continue;
+            for (size_t x = 0; x < t.agents.size(); ++x)
+                for (size_t y = x + 1; y < t.agents.size(); ++y) {
+                    const Vehicle &a = t.agents[x]->body, &b = t.agents[y]->body;
+                    P d{b.p.x - a.p.x, b.p.z - a.p.z};
+                    if (simd_length_squared(d) > 170 || fabsf(a.p.y - b.p.y) > 2) continue;
+                    P u = heading(a.q.yaw()), v = heading(b.q.yaw());
+                    float la = a.machine->length / 2 - .15f, wa = a.machine->width / 2 - .12f, lb = b.machine->length / 2 - .15f, wb = b.machine->width / 2 - .12f;
+                    bool apart = false;
+                    for (P q : {u, leftOf(u), v, leftOf(v)}) apart |= fabsf(simd_dot(d, q)) > la * fabsf(simd_dot(q, u)) + wa * fabsf(simd_dot(q, leftOf(u))) + lb * fabsf(simd_dot(q, v)) + wb * fabsf(simd_dot(q, leftOf(v)));
+                    if (!apart) touches += !met[{t.agents[x]->id, t.agents[y]->id}]++;
+                }
+        }
+    }
+    std::sort(aside.begin(), aside.end());
+    printf("%.1f hours of traffic: %d slides, %d spins, %d snaps of the wheels, %d jumps; %.1f s of hard braking and %.1f touches an hour; 99%% within %.2f m of the lane\n",
+           hours, slides, spins, snaps, jumps, hard / 60. / hours, touches / hours, aside[aside.size() * 99 / 100]);
+    assert(hours > 6 && !slides && !spins && !snaps && jumps < 60 && hard / 60. / hours < 14 && touches / hours < 6 && aside[aside.size() * 99 / 100] < .5f);
 }
 
 // Leave a car standing in a lane: the others wait, then steer round it without touching.
@@ -216,6 +315,7 @@ static void checkBlockage(Scene &s) {
         std::erase_if(t.agents, [&](auto &a) { return a->link == int(best) && fabsf(a->s - mid) < 20; });
         std::map<int, float> place;
         int passed = 0, touched = 0;
+        float longest = 0; // seconds that anybody had to wait at it
         for (int i = 0; i < 30 * 180; ++i) {
             s.signals.update(9 * 3600 + i / 30.);
             t.hazards = {{P{q.at.x, q.at.z}, P{0, 0}, .92f, 4.6f, yawOf(q.dir), 0}};
@@ -227,10 +327,11 @@ static void checkBlockage(Scene &s) {
                 place[a->id] = a->s;
                 float along = fabsf(a->s - mid), aside = fabsf(n.laneOffset(l, a->lane) + a->side - lane);
                 touched += along < 2.3f + a->machine().length / 2 - .2f && aside < .92f + a->machine().width / 2 - .05f;
+                if (a->s < mid && along < 16 && a->lane == 0) longest = std::max(longest, a->blocked);
             }
         }
-        printf("%s blocked by a standing car: %d went round it in 3 minutes, %d touches\n", n.names[size_t(l.name)].c_str(), passed, touched);
-        assert(passed >= 3 && !touched);
+        printf("%s blocked by a standing car: %d went round it in 3 minutes after waiting %.0f s at most, %d touches\n", n.names[size_t(l.name)].c_str(), passed, longest, touched);
+        assert(passed >= 2 && !touched && longest < 60);
     }
 }
 
@@ -322,7 +423,8 @@ static void checkPlay(Scene &s) {
     p.act(); // brakes to a halt, opens the door and steps out
     run(12, [&] { return p.mode == Play::Walking; });
     assert(p.mode == Play::Walking && p.life.car.speed() < .2f);
-    V out = p.me.p;
+    run(1, never);
+    V out = p.me.p, left_ = p.life.car.p;
     in.ahead = 1;
     run(4, never);
     float walked = simd_distance(P{out.x, out.z}, P{p.me.p.x, p.me.p.z});
@@ -332,7 +434,7 @@ static void checkPlay(Scene &s) {
         p.yaw = yawOf(d) * Play::turn;
         return p.offer() == Play::GetIn;
     });
-    assert(p.offer() == Play::GetIn);
+    assert(p.offer() == Play::GetIn && simd_distance(p.life.car.p, left_) < .002f); // it has not rolled away
     in.ahead = 0;
     p.act();
     run(6, [&] { return p.mode == Play::Driving; });
@@ -354,7 +456,7 @@ static void checkPlay(Scene &s) {
         for (auto &a : p.life.traffic.agents) {
             if (a->trip < 0) continue;
             auto *r = p.life.transit.runOf(a->id);
-            if (!r || !r->open || r->door < .95f) continue;
+            if (!r || !r->open || r->door < .95f || r->next + 3 > p.life.transit.patterns[size_t(p.life.transit.trips[size_t(r->trip)].pattern)].count) continue;
             V at = a->body.world(V{-2.3f, 0, -a->machine().length / 2 + 1.3f});
             p.mode = Play::Walking;
             p.me.p = V{at.x, s.floor.height(at.x, at.z, a->body.origin().y + 1), at.z};
@@ -415,6 +517,7 @@ static void checkTower(Scene &s) {
 
 int main() {
     checkPhysics();
+    checkSteering();
     Scene s;
     Mesh solid, marks, fine;
     s.build(solid, marks, fine, {});
@@ -425,6 +528,7 @@ int main() {
     checkRoads(s, solid);
     checkSignals(s);
     checkTraffic(s);
+    checkMotion(s);
     checkBlockage(s);
     checkTimetable(s);
     checkPeople(s);

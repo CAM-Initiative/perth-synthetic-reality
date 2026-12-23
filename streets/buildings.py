@@ -19,7 +19,7 @@ from pathlib import Path
 
 import numpy as np
 import shapely
-from shapely.geometry import Point, Polygon, box
+from shapely.geometry import LineString, Point, Polygon, box
 
 sys.path.insert(0, str(Path(__file__).parent))
 from ground import PARK, URBAN  # noqa: E402
@@ -152,6 +152,51 @@ def classify(t, a, x, z, h, floors, rng):
     return "civic" if b in ("commercial", "office", "retail") else "walkup" if h > 6 and a < 1500 else "warehouse" if a > 2500 else "shop" if b == "retail" else "civic"
 
 
+def keep_streets_open(items, links):
+    """Lift buildings that span a street clear of the traffic, leave a passage where a lane runs through one, and cut
+    back those that only reach into the road."""
+    ways = [(LineString(l["p"]), l) for l in links if not l["tunnel"] and l["len"] > 3]
+    strips = [w.buffer(max(l["w"] / 2, 1.6) + .35, cap_style="flat") for w, l in ways]
+    tree = shapely.STRtree(strips)
+    count, out = Counter(), []
+    for q in items:
+        out.append(q)
+        through, cut, fast = 0, [], False
+        for n in tree.query(q["g"], predicate="intersects") if q["low"] < 3 else ():
+            line, l = ways[n]
+            if strips[n].intersection(q["g"]).area < 1 or l["bridge"] and q["h"] < 8:
+                continue
+            lane = l["cls"] == "service"
+            if lane and (q["g"].contains(Point(l["p"][0])) or q["g"].contains(Point(l["p"][-1]))):
+                continue  # the way into its own garage
+            through = max(through, line.intersection(q["g"]).length * (.5 if lane else 1))
+            fast |= l["cls"].startswith("motorway")
+            cut.append(strips[n])
+        if not cut:
+            continue
+        g, taken = q["g"], shapely.union_all(cut)
+        share = taken.intersection(g).area / g.area
+        rest = sorted((r for r in shapely.get_parts(g.difference(taken)) if r.geom_type == "Polygon"), key=lambda r: -r.area)
+        if fast and share > .5 and not q["bridge"]:
+            out.pop()
+            count["left out"] += 1
+        elif q["h"] > 7.4 and (q["bridge"] or g.area > 400 and through > 5 and (share > .45 or rest[0].area < .8 * g.area)):
+            q["low"] = 5.4
+            count["lifted"] += 1
+            if share <= .45 and not q["bridge"]:  # the ground floor stays beside the passage
+                for k, r in enumerate(r for r in rest if not r.buffer(-4).is_empty):
+                    out.append(q | dict(id=q["id"] + 10 ** 14 * (k + 1), g=shapely.orient_polygons(Polygon(r.exterior)), h=5.5, low=0.0, roof="flat", wings=[], name=""))
+                    count["ground floors"] += 1
+        elif rest and rest[0].area > max(12, .35 * g.area):
+            q["g"] = shapely.orient_polygons(Polygon(rest[0].exterior))
+            if q["wings"]:
+                q["wings"] = rectangles(q["g"])
+                q["roof"] = q["roof"] if q["wings"] else "flat"
+            count["cut back"] += 1
+    items[:] = out
+    print("beside and over streets:", dict(count))
+
+
 def main(build, geo):
     feat = pickle.loads((geo / "features.pkl").read_bytes())
     ms = json.loads((geo / "ms_heights.json").read_text())
@@ -260,9 +305,10 @@ def main(build, geo):
         if kind == "house" and roof == "flat" and rng.random() < .5 and a < 260:
             kind = "shed" if h < 3.4 and a < 60 else "house"
         items.append(dict(id=uid, g=s, h=float(h), low=float(low), kind=kind, roof=roof, wings=wings, floors=int(round(floors)) or 0,
-                          name=t.get("name", ""), x=x, z=z, own=own, seed=rng.randrange(256), urban=urban, area=a))
+                          bridge=b == "bridge" or bool(t.get("bridge")), name=t.get("name", ""), x=x, z=z, own=own, seed=rng.randrange(256), urban=urban, area=a))
         count[kind] += 1
     print(len(items), "buildings", dict(count))
+    keep_streets_open(items, pickle.loads((build / "network.pkl").read_bytes())["links"])
     # Neighbours and frontages, wall by wall.
     geoms = [i["g"] for i in items]
     tree = shapely.STRtree(geoms)

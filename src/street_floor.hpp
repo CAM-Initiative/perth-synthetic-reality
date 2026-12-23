@@ -76,6 +76,17 @@ class Floor {
         }
         return h;
     }
+    // The surface nearest to a height, no further from it than `reach`.
+    Hit near(float x, float z, float y, float reach) const {
+        Hit best{y, {0, 1, 0}, false};
+        for (float top = y + reach; top > y - reach;) {
+            Hit h = under(x, z, top, 0);
+            if (!h.found || h.y < y - reach || (best.found && fabsf(h.y - y) > fabsf(best.y - y))) break;
+            best = h;
+            top = h.y - .01f;
+        }
+        return best;
+    }
     float height(float x, float z, float from) const {
         Hit h = under(x, z, from);
         return h.found ? h.y : from;

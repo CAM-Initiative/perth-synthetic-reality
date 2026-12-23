@@ -392,7 +392,7 @@ void prepareLive(const LiveView &view, float clock) {
     auto &state = streets->signals.state;
     lamps = shared(state.data(), state.size() * sizeof(float));
     const auto &car = life->car;
-    globals.controls = {car.wheelAngle, car.speed(), view.pitch, float(life->braking)};
+    globals.controls = {car.wheelAngle * car.machine->steering, car.speed(), view.pitch, float(life->braking)};
     globals.instruments = {car.rpm / 8000.f, fabsf(car.speed()) / 50.f, 0, 0};
     globals.driver = vec(view.focus, view.yaw);
     globals.pose = {view.roll, view.nearest, 0, 0};

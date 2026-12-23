@@ -670,7 +670,7 @@ inline void arrow(CGContextRef ctx, CGFloat x, CGFloat y, CGFloat yaw) {
             box(NSMakeRect(x, 86, 320, 86), 13, ink(ocean, .88), ink(snow, .16));
             text(str(transit.numbers[size_t(head)]), x + 16, 111, 20, ink(0x7de3a8), 0, NSFontWeightBold);
             text(str(transit.heads[size_t(head)]), x + 304, 111, 14, white, 1, NSFontWeightSemibold);
-            text(next >= 0 ? [@"Next   " stringByAppendingString:str(transit.stops[size_t(next)].name)] : @"Leaving the map soon", x + 16, 136, 12.5, muted);
+            text(next >= 0 ? [(transit.last(*r) ? @"Last stop   " : @"Next   ") stringByAppendingString:str(transit.stops[size_t(next)].name)] : @"Leaving the map soon", x + 16, 136, 12.5, muted);
             int late = int(std::round(transit.late(*r) / 60));
             text(late > 1 ? [NSString stringWithFormat:@"%d min late", late] : late < -1 ? [NSString stringWithFormat:@"%d min early", -late] : @"On time", x + 16, 156, 12, late > 1 ? accent : ink(0x7de3a8));
         }

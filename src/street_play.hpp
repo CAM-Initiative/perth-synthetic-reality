@@ -70,7 +70,7 @@ class Play {
             if (reachCar() < 1.7f && life.car.q.turn(V{0, 1, 0}).y > .6f) return GetIn;
             return nearbyBus() ? Board : None;
         }
-        if (mode == Riding) { auto *a = agent(bus); return a && doorOpen(*a) ? StepOff : None; }
+        if (mode == Riding) { auto *a = agent(bus); return a && (doorOpen(*a) || (a->wrecked && a->v < .5f)) ? StepOff : None; }
         return mode == Flying ? Land : None;
     }
     void act() {
@@ -127,7 +127,10 @@ class Play {
         bool driving = mode == Driving;
         if (cruising() && (fabsf(in.pedal) > .1f || fabsf(in.steer) > .1f || in.handbrake)) life.release();
         life.occupied = driving || mode == Leaving || mode == Entering;
-        car.pedal = driving && !stopFirst ? in.pedal : 0;
+        // A foot on the pedal: quick to touch, slower to press right down, and quick to let go.
+        float ask = driving && !stopFirst ? in.pedal : 0, press = ask * foot < 0 || fabsf(ask) < fabsf(foot) ? 7.f : fabsf(foot) < .5f ? 4.f : 1.4f;
+        foot = driving ? foot + std::clamp(ask - foot, -press * dt, press * dt) : 0;
+        car.pedal = foot;
         car.steer = driving ? in.steer : 0;
         car.handbrake = driving ? in.handbrake || stopFirst : true;
         if (!cruising()) life.braking = driving && (car.handbrake || in.pedal * car.speed() < -.1f);
@@ -135,7 +138,11 @@ class Play {
         if (mode == Leaving || mode == Entering) door(dt);
         if (mode == Walking) walk(dt, in);
         if (mode == Flying) fly(dt, in);
-        if (mode == Riding) ride();
+        if (mode == Riding) {
+            ride();
+            auto *r = life.transit.runOf(bus);
+            if (r && r->done && r->open && r->dwell > 45) stepOff(); // the end of the route, and the driver has to go
+        }
         Camera view = camera();
         P at{view.position.x, view.position.z}, ahead = heading(view.yaw / turn);
         if (mode == Flying) {
@@ -214,7 +221,7 @@ class Play {
 
     Agent *nearbyBus() const {
         for (auto &a : life.traffic.agents) {
-            if (a->trip < 0 || !doorOpen(*a)) continue;
+            if (a->trip < 0 || !doorOpen(*a) || life.transit.last(*life.transit.runOf(a->id))) continue;
             V l = a->body.local(me.p);
             float hz = a->machine().length / 2;
             if (l.x > -4.2f && l.x < -.9f && l.z > -hz - 1 && l.z < hz * .5f) return a.get();
@@ -223,7 +230,7 @@ class Play {
     }
 
   private:
-    float noticed = 0;
+    float noticed = 0, foot = 0;
     void notice() {
         const auto &net = life.scene.network;
         V at = mode == Driving ? life.car.p : mode == Flying ? drone.position : me.p;

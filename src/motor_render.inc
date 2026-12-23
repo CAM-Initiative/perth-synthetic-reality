@@ -73,7 +73,7 @@ void prepareDrive(bool cockpit, float brake, float pitch) {
     }
     globals.driveInfo = {2, 0, float(cockpit), 0};
     float roadWheel = player.wheel;
-    globals.controls = {roadWheel, player.speed, pitch, brake};
+    globals.controls = {roadWheel * 11, player.speed, pitch, brake}; // the angle of the steering wheel first
     globals.instruments = {player.rpm / 8000.f, fabsf(player.speed) / 50.f, 0, 0};
     globals.driver = {player.x, world->carHeight(player, player.x, player.z), player.z, player.yaw};
     // The closest fixtures illuminate the road and clearcoat at dusk.

@@ -67,6 +67,7 @@ class Life {
         hazards(true);
         transit.update(0);
         traffic.populate();
+        traffic.rehearse(9);
         crowd.viewer = traffic.viewer;
         crowd.look = traffic.look;
         crowd.clear();
@@ -130,7 +131,7 @@ class Life {
         car.health = 1;
         car.pull = 0;
         car.gear = 1;
-        car.wheelAngle = car.steer = car.pedal = 0;
+        car.wheelAngle = car.wheelRate = car.steer = car.pedal = 0;
         car.handbrake = false;
     }
     void addParked(P at, float yaw, int seed) {
@@ -151,6 +152,7 @@ class Life {
         traffic.viewer = viewer;
         traffic.look = look;
         hazards(occupied);
+        transit.ridden = ridden;
         transit.update(dt);
         traffic.update(dt);
         follow();
@@ -327,7 +329,7 @@ class Life {
         for (auto &a : traffic.agents) {
             if (a->own) continue;
             float seed = float(mix32(uint32_t(a->id)) & 0xffff) / 65536;
-            int f = lamps(dark, a->braking, a->signalling, false);
+            int f = lamps(dark, a->braking, a->signalling, a->v < 0);
             V paint = carPaint(a->paint), accent{1, 1, 1};
             simd_float4 open{0, 0, 0, 0};
             int board = -1;
@@ -337,6 +339,7 @@ class Life {
                 accent = V{.05f, .60f, .33f};
                 if (a->paint) { paint = V{float(a->paint >> 16 & 255), float(a->paint >> 8 & 255), float(a->paint & 255)} / 255; accent = V{.93f, .93f, .93f}; }
                 if (a->id == ridden) f |= Boarded;
+                board = transit.empty;
                 if (auto *r = transit.runOf(a->id)) { open.z = open.w = smooth01(r->door); board = transit.trips[size_t(r->trip)].head; }
             } else if (a->type == Truck) paint = seed < .7f ? V{.93f, .93f, .92f} : carPaint(a->paint);
             add(a->body, a->type, paint, accent, seed, f, open, board);
@@ -367,7 +370,7 @@ class Life {
         a.turn = simd_float4{v.q.x, v.q.y, v.q.z, v.q.w};
         a.paint = simd_float4{paint.x, paint.y, paint.z, float(flags)};
         a.accent = simd_float4{accent.x, accent.y, accent.z, seed};
-        for (size_t i = 0; i < std::min<size_t>(4, v.wheels.size()); ++i) { a.spin[int(i)] = v.wheels[i].angle; a.drop[int(i)] = v.dynamic ? v.wheels[i].squash : 0; }
+        for (size_t i = 0; i < std::min<size_t>(4, v.wheels.size()); ++i) { a.spin[int(i)] = v.wheels[i].angle; a.drop[int(i)] = v.wheels[i].squash; }
         a.open = open;
         for (size_t i = 0; i < std::min<size_t>(4, v.dents.size()); ++i) {
             const Dent &d = v.dents[i];
@@ -398,8 +401,21 @@ class Life {
         a->v = std::max(0.f, car.speed());
         a->side = n.side - scene.network.laneOffset(l, lane);
         a->body.wheels = car.wheels;
+        // Take over exactly where and how the car is, and ease onto the lane from there.
+        const Machine &m = *car.machine;
+        V rear = car.world(V{0, 0, m.hubs.back().at.z}), at = car.origin();
+        a->axle = P{rear.x, rear.z};
+        a->yaw = yaw;
+        a->slope = std::clamp(tanf(remainderf(yawOf(scene.network.on(l, n.s, 0).dir) - yaw, 2 * pi)), -.8f, .8f);
+        a->spin = -car.w.y;
+        a->body.wheelAngle = car.wheelAngle;
+        a->body.travelled = car.travelled;
+        a->high = {at.y, car.v.y};
+        a->nose = {car.q.pitch(), 0};
+        a->lean = {car.q.roll(), 0};
+        a->placed = a->standing = true;
         pilot = a->id;
-        traffic.settleIn(*a);
+        traffic.plan(*a);
         return true;
     }
     void release() {
@@ -408,7 +424,6 @@ class Life {
         pilot = 0;
         car.dynamic = false;
         car.wake();
-        car.w = V{0, 0, 0};
         car.gear = std::clamp(int(car.speed() / 7) + 1, 1, 6);
     }
     Agent *driver() const { for (auto &a : traffic.agents) if (a->own) return a.get(); return nullptr; }
@@ -421,8 +436,9 @@ class Life {
         auto wheels = a->body.wheels;
         car.p = a->body.p; car.q = a->body.q; car.v = a->body.v; car.w = a->body.w;
         car.wheels = wheels;
-        for (auto &w : car.wheels) { w.squash = 0; w.grounded = true; w.skid = 0; }
+        for (auto &w : car.wheels) { w.grounded = true; w.skid = 0; }
         car.wheelAngle = a->body.wheelAngle;
+        car.wheelRate = 0;
         car.travelled = a->body.travelled;
         car.dynamic = false;
         car.inverse = 0;
