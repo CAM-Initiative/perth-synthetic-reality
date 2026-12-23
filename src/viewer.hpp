@@ -143,6 +143,9 @@ static void viewer(bool test) {
     layer.device = engine.dev;
     layer.pixelFormat = MTLPixelFormatBGRA8Unorm;
     layer.framebufferOnly = NO;
+    CGColorSpaceRef srgb = CGColorSpaceCreateWithName(kCGColorSpaceSRGB); // or a wide-gamut display oversaturates
+    layer.colorspace = srgb;
+    CGColorSpaceRelease(srgb);
     surface.layer = layer;
     surface.wantsLayer = YES;
     [host addSubview:surface];

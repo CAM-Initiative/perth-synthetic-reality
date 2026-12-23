@@ -11,7 +11,7 @@ struct Masonry {
     std::vector<float> &out;
     V origin, front, up{0, 1, 0}, right = simd_cross(up, front);
     V cream{.88f, .821f, .691f}, ink{.067f, .081f, .083f}, stone{.683f, .588f, .475f};
-    V bronze{.70f, .487f, .205f}, pane{.12f, .158f, .189f}, tiles{.636f, .257f, .144f};
+    V bronze{.70f, .487f, .205f}, pane{.12f, .158f, .189f}, tiles{.43f, .185f, .115f};
     int glazing = 3;
     V at(float x, float y, float z) { return origin + right * x + up * y + front * z; }
     void quad(V a, V b, V c, V d, V facing, V color, int mat = 0) {
@@ -157,15 +157,20 @@ inline void heritage(std::vector<float> &mesh, const World &world, int style, V 
     // Independent ground samples keep each mapped segment level on sloping streets.
     V foot = a;
     foot.y = .5f * (world.height(a.x, a.z) + world.height(b.x, b.z));
+    // Parliament House keeps one floor level along its whole front, and one storey in the middle of it.
+    // street_landmarks.hpp has the upper floor, which stands back, and the rest of the building.
+    const bool loggia = style == 3 && w > 40;
+    if (style == 3)
+        foot.y = world.height(-776.6f, -937.6f);
     Masonry m{mesh, foot, normal};
     V pale = m.cream, red{.555f, .224f, .145f}, iron{.082f, .103f, .103f};
-    float H = style == 2 ? 9.25f : style == 3 ? 11.55f : style == 4 ? 11.95f : 11.45f;
+    float H = style == 2 ? 9.25f : loggia ? 6.9f : style == 3 ? 11.55f : style == 4 ? 11.95f : 11.45f;
     V facade = style == 2   ? red
                : style == 3 ? V{.75f, .708f, .63f}
                : style == 4 ? V{.787f, .66f, .493f}
                             : red * 1.03f;
     m.box(mid, -1.34f, .094f, w, H + 1.34f, .16f, facade, 25);
-    m.box(mid, -1.6f, .176f, w, 2.f, .221f, facade * .68f, 25);
+    m.box(mid, style == 3 ? -4.2f : -1.6f, .176f, w, style == 3 ? 4.6f : 2.f, .221f, facade * .68f, 25);
     m.box(mid, H - .35f, .45f, w + .08f, .35f, .63f, pale);
     auto bays = [&](float pitch) { return std::max(1, int(std::round(w / pitch))); };
     auto ground = [&](float x, float z) {
@@ -267,10 +272,13 @@ inline void heritage(std::vector<float> &mesh, const World &world, int style, V 
         m.pane = {.091f, .143f, .169f};
         int n = bays(w > 40 ? 4.1f : 3.52f);
         m.box(mid, 5.48f, .49f, w, .44f, .56f, pale);
-        m.box(mid, H - .77f, .30f, w, .17f, .34f, pale);
+        if (!loggia)
+            m.box(mid, H - .77f, .30f, w, .17f, .34f, pale);
         for (int j = 0; j < n; j++) {
             float x = (j + .5f) * w / n;
             m.window(x, .51f, w > 40 ? 1.32f : .89f, 3.05f, .17f, pale);
+            if (loggia)
+                continue;
             m.window(x, 6.48f, .658f, 3.05f, .18f, pale, false);
             m.box(x, 9.72f, .462f, 2.11f, .22f, .37f, pale);
             for (float f : {-.32f, .32f})
@@ -310,8 +318,8 @@ inline void heritage(std::vector<float> &mesh, const World &world, int style, V 
             for (int i = 0; i <= n; i++)
                 m.box(i * w / n, 5.92f, .29f, .41f, H - 6.25f, .29f, pale);
         }
-        if (w > 13) {
-            m.eaves(w, H + .07f, 5.5f, m.tiles * .74f);
+        if (w > 13 && !loggia) {
+            m.eaves(w, H + .07f, 5.5f, m.tiles * .9f);
             m.box(mid, H + .048f, .12f, w, .92f, .32f, m.stone, 25);
             for (float x : {1.1f, w - 1.1f})
                 m.box(x, H, -2.f, 1.13f, 3.15f, 1.2f, m.stone, 25);
@@ -531,9 +539,10 @@ inline void heritage(std::vector<float> &mesh, const World &world, int style, V 
 inline void memorial(std::vector<float> &mesh, const World &world) {
     V origin{-977.523f, 0, 93.355f}, front = simd_normalize(V{-15.016f, 0, -4.7793f});
     V approach = origin + front * 7.66f;
-    origin.y = world.height(approach.x, approach.z);
+    origin.y = world.general(approach.x, approach.z) ? world.streets->ground.surface(approach.x, approach.z) - .02f
+                                                     : world.height(approach.x, approach.z);
     Masonry m{mesh, origin, front};
-    const V granite{.483f, .476f, .466f}, dressed{.667f, .665f, .639f}, white{1.125f, 1.132f, 1.109f};
+    const V granite{.655f, .643f, .607f}, dressed{.752f, .744f, .708f}, white{1.125f, 1.132f, 1.109f};
     m.box(0, -7.5f, 4.75f, 14.2f, 8.96f, 12.46f, granite, 25);
     for (int i = 0; i < 7; i++) {
         float top = .26f + .2f * i;

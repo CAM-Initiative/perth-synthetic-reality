@@ -318,7 +318,8 @@ inline void forecourt(Masonry &m, const World &world) {
     Masonry sign{m.out, paving(131.5f, -5.8f), simd_normalize(m.front * .66f + m.right)};
     sign.box(0, -.34f, .16f, 1.33f, 5.96f, .317f, green);
     sign.panel(0, 4.054f, .172f, 1.31f, .043f, white);
-    sign.inscription(@"Transperth", 0, 4.45f, .182f, 1.07f, .117f, white);
+    // The operator's name stays off the model: the timetable's terms keep it out of products that use the data.
+    sign.inscription(@"Trains", 0, 4.45f, .182f, 1.07f, .117f, white);
     Masonry vert{m.out, sign.at(.43f, 2.f, .177f), sign.front, -sign.right};
     vert.inscription(@"Elizabeth Quay", 0, 0, 0, 3.22f, .235f, white);
     vert.inscription(@"Yanchep / Mandurah Lines", 0, -.196f, 0, 3.22f, .112f, white);

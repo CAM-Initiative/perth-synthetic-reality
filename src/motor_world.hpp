@@ -3,6 +3,7 @@
 #import <Foundation/Foundation.h>
 #include "drive.hpp"
 #include "motor_signals.hpp"
+#include "street_scene.hpp"
 #include <zlib.h>
 #include <cstdint>
 #include <memory>
@@ -75,6 +76,8 @@ struct Car {
 };
 
 struct World {
+    // The general street layer, once loaded. It sets levels outside the foreshore strip.
+    const street::Scene *streets = nullptr;
     friend struct Foreshore;
     Car player;
     Signals signals;
@@ -998,6 +1001,8 @@ struct World {
         return h;
     }
     float roadHeight(float x, float z, bool deck) const {
+        if (!deck && general(x, z))
+            return streets->ground.road(x, z);
         if (riverside(x, z))
             return drive::surface;
         float y = terrain(x, z);
@@ -1012,10 +1017,16 @@ struct World {
         }
         return joinSurface(x, z, y + .085f);
     }
+    // Outside the foreshore strip the general street layer sets every level.
+    bool general(float x, float z) const {
+        return streets && streets->ground.inside(x, z, 4) && !streets->corridor(x, z);
+    }
     float height(float x, float z) const {
         return roadHeight(x, z, narrows(x, z) && deckOffset(x, z) < 11.5f);
     }
     float carHeight(const Car &car, float x, float z) const {
+        if (car.stationary && general(x, z))
+            return streets->ground.surface(x, z) + .012f;
         return car.stationary ? terrain(x, z) + .012f : roadHeight(x, z, car.onDeck);
     }
 

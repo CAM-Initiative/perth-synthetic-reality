@@ -1,2 +1,2 @@
 #!/bin/bash
-exec "$(dirname "$0")/Perth.command" flight
+exec "$(dirname "$0")/Perth.command" aerial

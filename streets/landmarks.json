@@ -1,0 +1,414 @@
+{
+ "drop": [
+  1135922319,
+  1576356673
+ ],
+ "styles": {
+  "25560004": {
+   "custom": true,
+   "h": 17
+  },
+  "17368390": {
+   "kind": "heritage",
+   "style": "treasury",
+   "h": 15.5,
+   "roof": "flat"
+  },
+  "48439640": {
+   "kind": "grid",
+   "style": "council",
+   "h": 49
+  },
+  "148801420": {
+   "kind": "heritage",
+   "style": "gpo",
+   "h": 35,
+   "roof": "flat"
+  },
+  "47027342": {
+   "kind": "heritage",
+   "style": "gpo",
+   "h": 30,
+   "roof": "flat"
+  },
+  "147743499": {
+   "kind": "heritage",
+   "style": "classical",
+   "h": 21,
+   "roof": "flat"
+  },
+  "147180920": {
+   "kind": "church",
+   "h": 13,
+   "slate": true
+  },
+  "147068709": {
+   "kind": "church",
+   "h": 15,
+   "slate": true
+  },
+  "146999979": {
+   "custom": true,
+   "h": 21
+  },
+  "219386985": {
+   "kind": "church",
+   "h": 16
+  },
+  "147035268": {
+   "kind": "heritage",
+   "style": "heritageBrick",
+   "h": 9.5,
+   "roof": "gable",
+   "slate": true
+  },
+  "147035269": {
+   "kind": "grid",
+   "style": "piersDark",
+   "h": 29
+  },
+  "68874563": {
+   "kind": "heritage",
+   "style": "heritageBrick",
+   "h": 10.4,
+   "roof": "flat",
+   "slate": true
+  },
+  "5646687": {
+   "kind": "heritage",
+   "style": "classical",
+   "h": 13,
+   "roof": "flat"
+  },
+  "147036009": {
+   "kind": "heritage",
+   "style": "classical",
+   "h": 5.6,
+   "roof": "gable"
+  },
+  "147036007": {
+   "custom": true,
+   "h": 21
+  },
+  "48446878": {
+   "custom": true,
+   "h": 17.6
+  },
+  "52054712": {
+   "custom": true,
+   "h": 10
+  },
+  "30736563": {
+   "kind": "civic",
+   "style": "gallery",
+   "h": 16,
+   "roof": "flat"
+  },
+  "147039323": {
+   "kind": "heritage",
+   "style": "heritageBrick",
+   "h": 17,
+   "roof": "flat"
+  },
+  "14256203": {
+   "custom": true,
+   "h": 24
+  },
+  "42506693": {
+   "kind": "civic",
+   "style": "civicConcrete",
+   "h": 23,
+   "roof": "flat"
+  },
+  "194941644": {
+   "kind": "grid",
+   "style": "piersDark",
+   "h": 21
+  },
+  "147180932": {
+   "kind": "heritage",
+   "style": "heritageStone",
+   "h": 29,
+   "roof": "flat"
+  },
+  "147041773": {
+   "kind": "heritage",
+   "style": "heritageCream",
+   "h": 38,
+   "roof": "flat"
+  },
+  "147041772": {
+   "kind": "heritage",
+   "style": "heritageBrick",
+   "h": 22
+  },
+  "147041777": {
+   "kind": "heritage",
+   "style": "classical",
+   "h": 16,
+   "roof": "flat"
+  },
+  "47027180": {
+   "kind": "shop",
+   "style": "shopModern",
+   "h": 17
+  },
+  "675910311": {
+   "kind": "heritage",
+   "style": "heritageCream",
+   "h": 13,
+   "roof": "flat"
+  },
+  "147108893": {
+   "kind": "heritage",
+   "style": "heritageStone",
+   "h": 11,
+   "roof": "hip",
+   "slate": true
+  },
+  "147754482": {
+   "kind": "heritage",
+   "style": "heritageBrick",
+   "h": 11.5,
+   "roof": "gable"
+  },
+  "44038962": {
+   "kind": "grid",
+   "style": "dumas",
+   "h": 55
+  },
+  "150405797": {
+   "kind": "grid",
+   "style": "arena",
+   "h": 31
+  },
+  "44038961": {
+   "kind": "heritage",
+   "style": "heritageBrick",
+   "h": 9,
+   "roof": "hip"
+  },
+  "167089596": {
+   "kind": "heritage",
+   "style": "heritageBrick",
+   "h": 6,
+   "roof": "hip"
+  },
+  "167089595": {
+   "kind": "heritage",
+   "style": "heritageCream",
+   "h": 10.5,
+   "roof": "flat"
+  },
+  "167098738": {
+   "kind": "house",
+   "style": "houseBrick",
+   "h": 5.4,
+   "roof": "hip"
+  },
+  "167089592": {
+   "kind": "heritage",
+   "style": "heritageCream",
+   "h": 8.5,
+   "roof": "gable"
+  },
+  "4990183": {
+   "kind": "heritage",
+   "style": "heritageBrick",
+   "h": 13,
+   "roof": "flat"
+  },
+  "147197855": {
+   "kind": "heritage",
+   "style": "heritageBrick",
+   "h": 12,
+   "roof": "hip"
+  },
+  "147198208": {
+   "kind": "heritage",
+   "style": "heritageBrick",
+   "h": 11.6,
+   "roof": "hip"
+  },
+  "146772925": {
+   "kind": "heritage",
+   "style": "heritageCream",
+   "h": 16,
+   "roof": "flat"
+  },
+  "147351039": {
+   "kind": "heritage",
+   "style": "heritageBrick",
+   "h": 11,
+   "roof": "hip"
+  },
+  "147048595": {
+   "kind": "heritage",
+   "style": "heritageCream",
+   "h": 12,
+   "roof": "flat"
+  },
+  "147054137": {
+   "kind": "heritage",
+   "style": "heritageCream",
+   "h": 14,
+   "roof": "flat"
+  },
+  "1284541085": {
+   "kind": "heritage",
+   "style": "heritageCream",
+   "h": 10.5,
+   "roof": "flat"
+  },
+  "147917359": {
+   "kind": "heritage",
+   "style": "heritageCream",
+   "h": 9.5,
+   "roof": "flat"
+  },
+  "149028015": {
+   "kind": "heritage",
+   "style": "heritageCream",
+   "h": 9.5,
+   "roof": "flat"
+  },
+  "148117750": {
+   "kind": "heritage",
+   "style": "heritageBrick",
+   "h": 8.5,
+   "roof": "flat"
+  },
+  "25559288": {
+   "kind": "grid",
+   "style": "civicConcrete",
+   "h": 52
+  },
+  "147109113": {
+   "kind": "heritage",
+   "style": "tudor",
+   "h": 11,
+   "roof": "gable"
+  },
+  "147109109": {
+   "kind": "heritage",
+   "style": "tudor",
+   "h": 11,
+   "roof": "gable"
+  },
+  "147109110": {
+   "kind": "heritage",
+   "style": "tudor",
+   "h": 11,
+   "roof": "flat"
+  },
+  "147180922": {
+   "kind": "heritage",
+   "style": "tudor",
+   "h": 11,
+   "roof": "gable"
+  },
+  "147397535": {
+   "kind": "grid",
+   "style": "gridStone"
+  },
+  "554590823": {
+   "kind": "ribbon",
+   "style": "ribbonWhite"
+  },
+  "121661805": {
+   "kind": "shop",
+   "style": "shopModern",
+   "h": 16
+  },
+  "21814172": {
+   "kind": "shop",
+   "style": "shopModern",
+   "h": 15
+  },
+  "147032846": {
+   "kind": "shop",
+   "style": "shopModern",
+   "h": 18
+  },
+  "147109111": {
+   "kind": "heritage",
+   "style": "tudor",
+   "h": 11.6,
+   "min": 5.4,
+   "roof": "flat"
+  },
+  "1274392791": {
+   "custom": true,
+   "h": 15,
+   "min": 14.9
+  },
+  "51138412": {
+   "custom": true,
+   "h": 3.7
+  },
+  "16029583": {
+   "kind": "shed",
+   "style": "plain",
+   "h": 2.6,
+   "roof": "flat"
+  },
+  "1994658": {
+   "custom": true,
+   "h": 17
+  },
+  "147657144": {
+   "custom": true,
+   "h": 11
+  },
+  "1981184": {
+   "custom": true,
+   "h": 6
+  },
+  "554585576": {
+   "custom": true,
+   "kind": "canopy",
+   "h": 8
+  },
+  "494859637": {
+   "custom": true,
+   "kind": "canopy",
+   "h": 6
+  },
+  "147191759": {
+   "kind": "civic",
+   "style": "hospital",
+   "h": 37,
+   "roof": "flat"
+  },
+  "1573741318": {
+   "kind": "civic",
+   "style": "hospital",
+   "h": 37,
+   "roof": "flat"
+  },
+  "147197861": {
+   "kind": "civic",
+   "style": "schoolBrick",
+   "h": 11.5,
+   "roof": "flat"
+  },
+  "147060172": {
+   "h": 11
+  },
+  "1576356674": {
+   "kind": "curtain",
+   "style": "ecu",
+   "h": 49
+  },
+  "1576356675": {
+   "kind": "curtain",
+   "style": "ecu",
+   "h": 45
+  },
+  "1576356672": {
+   "kind": "curtain",
+   "style": "ecu",
+   "h": 30
+  }
+ }
+}

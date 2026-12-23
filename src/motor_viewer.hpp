@@ -2,6 +2,7 @@
 #include "motor_hud.hpp"
 #include "motor_sound.hpp"
 #include "motor_ride.hpp"
+#include "street_sound.hpp"
 
 // Google Maps URLs select the closest available panorama on the user's
 // device. Send the active camera pose only on explicit request. A landmark
@@ -40,12 +41,15 @@ struct Ride {
         hud.routeFinished = NO;
     }
     double cruiseTime = 0;
+    double date = 0; // Unix time on the street clock. Zero keeps the filmed golden hour.
     float gas = 0;
     World world;
     MotorHUD *hud;
     CabinPose cabin;
     float clock = 0, yaw = 0, look = 0, tilt = 0, braking = 0, targetNight = 0;
     Camera vista{};
+    std::unique_ptr<street::Play> play; // the live streets; empty for the filmed drives and their tests
+    double shift = 0;                   // seconds between the street clock and the real one
     bool photo = false, returnToCabin = false, mapClick = false;
     bool running = true, fullscreen = false;
 
@@ -82,9 +86,181 @@ struct Ride {
         hud.cockpit = YES;
         hud.paused = hud.mapOpen = hud.help = NO;
     }
+    // Live streets ----------------------------------------------------------------------------------
+    double streetTime() const { return NSDate.date.timeIntervalSince1970 + shift; }
+    void openStreets(Engine &engine, bool aerial) {
+        play = std::make_unique<street::Play>(*engine.streets);
+        engine.life = &play->life;
+        engine.effects = &play->effects;
+        int seed = 0;
+        for (auto *list : {&world.parked, &world.kerbside})
+            for (auto &c : *list)
+                play->life.addParked(street::P{c.x, c.z}, c.yaw, seed++);
+        world.traffic.clear();
+        hud.play = play.get();
+        hud.land = [this](float x, float z, float facing) { return land(x, z, facing); };
+        play->life.setClock(streetTime());
+        settle();
+        if (aerial) {
+            play->takeOff();
+            play->drone = pathAt(play->tourAt = 14);
+            play->yaw = play->drone.yaw;
+            play->pitch = play->drone.pitch;
+            play->tour = true;
+        }
+    }
+    // Start from the place the older world has chosen for the car.
+    void settle() {
+        world.traffic.clear();
+        auto &p = world.player;
+        play->begin(V{p.x, world.carHeight(p, p.x, p.z), p.z}, p.yaw);
+        mirror();
+    }
+    // Or from the free lane nearest to a point. False when no street is near.
+    bool land(float x, float z, float facing) {
+        V at;
+        float way;
+        if (!play->life.spot(street::P{x, z}, facing, at, way))
+            return false;
+        play->begin(at, way);
+        mirror();
+        return true;
+    }
+    // The map, gauges and sound read the older world's car.
+    void mirror() {
+        auto &p = world.player;
+        const auto &car = play->life.car;
+        V at = play->mode == street::Play::Driving ? car.origin() : play->mode == street::Play::Flying ? play->drone.position : play->me.p;
+        float turn = play->mode == street::Play::Driving ? car.q.yaw() : play->yaw * rad;
+        p.x = at.x;
+        p.z = at.z;
+        p.yaw = turn;
+        p.speed = play->mode == street::Play::Driving ? car.speed() : 0;
+        p.wheel = car.wheelAngle;
+        p.steer = car.steer;
+        p.rpm = car.rpm;
+        p.travel = car.travelled;
+        p.lateral = simd_dot(car.v, car.q.turn(V{1, 0, 0}));
+        hud.cockpit = play->cockpit;
+    }
+    void liveKey(SDL_Keycode key) {
+        auto &s = *play;
+        switch (key) {
+        case SDLK_e:
+            leavePhoto();
+            s.act();
+            break;
+        case SDLK_c:
+            if (photo)
+                leavePhoto();
+            else if (s.mode == street::Play::Driving)
+                s.cockpit = !s.cockpit;
+            else if (s.mode == street::Play::Walking)
+                s.eyes = !s.eyes;
+            s.look = s.tilt = 0;
+            break;
+        case SDLK_t:
+        case SDLK_RETURN:
+            leavePhoto();
+            if (!s.aerial())
+                s.takeOff();
+            else if (key == SDLK_t)
+                s.comeDown();
+            else { // set the car down on the street below the camera
+                float a = s.drone.yaw * rad;
+                land(s.drone.position.x + 40 * sin(a), s.drone.position.z - 40 * cos(a), a);
+            }
+            break;
+        case SDLK_r:
+            leavePhoto();
+            if (s.mode == street::Play::Driving)
+                s.recover();
+            break;
+        case SDLK_v:
+            s.cruise();
+            break;
+        case SDLK_n: // now, then the next midday, golden hour and night
+            hour = (hour + 1) % 4;
+            setHour(hour == 0 ? -1 : hour == 1 ? 12.2f : hour == 2 ? 18.85f : 21.f);
+            break;
+        case SDLK_LEFTBRACKET:
+            shift -= 900;
+            break;
+        case SDLK_RIGHTBRACKET:
+            shift += 900;
+            break;
+        case SDLK_b:
+            world.approachJetty();
+            settle();
+            break;
+        }
+    }
+    int hour = 0;
+    void setHour(float want) {
+        double now = NSDate.date.timeIntervalSince1970;
+        if (want < 0)
+            shift = 0;
+        else {
+            double local = fmod(now + 8 * 3600, 86400);
+            shift = want * 3600 - local;
+            if (shift < -43200)
+                shift += 86400;
+        }
+        restock();
+    }
+    // A jump in time changes the traffic, so fill the streets again.
+    void restock() {
+        play->life.setClock(streetTime());
+        play->life.traffic.clear();
+        play->life.transit.runs.clear();
+        play->life.transit.restart();
+        play->life.transit.update(0);
+        play->life.traffic.populate();
+    }
+    street::Play::Input controls;
+    void liveTick(float dt) {
+        auto &s = *play;
+        if (photo && (controls.pedal != 0 || controls.steer != 0 || controls.ahead != 0 || controls.across != 0))
+            leavePhoto();
+        double t = streetTime();
+        if (fabs(t - s.life.now) > 120)
+            restock();
+        s.life.setClock(t);
+        s.tick(dt, controls);
+        gas = controls.pedal;
+        clock += dt;
+        braking = s.life.braking;
+        hud.night = s.life.night;
+        mirror();
+    }
+    // Free look with the pointer hidden, on foot and in the air.
+    bool pointing() const {
+        return play && !stopped() && !photo && (play->mode == street::Play::Walking || play->mode == street::Play::Flying || play->mode == street::Play::Riding);
+    }
     void input(SDL_Event e) {
         if (e.type == SDL_QUIT)
             running = false;
+        if (play && e.type == SDL_KEYDOWN && !e.key.repeat && !(e.key.keysym.mod & (KMOD_GUI | KMOD_CTRL | KMOD_ALT))) {
+            switch (e.key.keysym.sym) {
+            case SDLK_e: case SDLK_c: case SDLK_t: case SDLK_RETURN: case SDLK_r: case SDLK_v: case SDLK_n: case SDLK_b:
+            case SDLK_LEFTBRACKET: case SDLK_RIGHTBRACKET:
+                hud.paused = hud.mapOpen = hud.help = NO;
+                liveKey(e.key.keysym.sym);
+                return;
+            }
+        }
+        if (play && pointing() && e.type == SDL_MOUSEMOTION) {
+            if (play->mode == street::Play::Riding) {
+                play->look = clamp(play->look + e.motion.xrel * .13f, -150.f, 150.f);
+                play->tilt = clamp(play->tilt - e.motion.yrel * .12f, -40.f, 45.f);
+            } else {
+                play->yaw += e.motion.xrel * .13f;
+                play->pitch = clamp(play->pitch - e.motion.yrel * .12f, -86.f, 80.f);
+            }
+            return;
+        }
+        if (play && e.type == SDL_MOUSEWHEEL && play->aerial())
+            play->drone.fov = clamp(play->drone.fov - 2.f * e.wheel.y, 22.f, 95.f);
         if (e.type == SDL_WINDOWEVENT && e.window.event == SDL_WINDOWEVENT_FOCUS_LOST)
             hud.paused = YES;
         if (e.type == SDL_KEYDOWN && !e.key.repeat) {
@@ -179,11 +355,17 @@ struct Ride {
             look =
                 clamp(look + e.motion.xrel * .23f, hud.cockpit ? -103.f : -180.f, hud.cockpit ? 103.f : 180.f);
             tilt = clamp(tilt - e.motion.yrel * .16f, hud.cockpit ? -30.f : -14.f, hud.cockpit ? 55.f : 22.f);
+            if (play) {
+                play->look = look;
+                play->tilt = tilt;
+            }
         }
         if (e.type == SDL_MOUSEBUTTONUP && e.button.button == SDL_BUTTON_LEFT) {
             if (!mapClick) {
                 leavePhoto();
                 look = tilt = 0;
+                if (play && play->mode == street::Play::Driving)
+                    play->look = play->tilt = 0;
             }
             mapClick = false;
         }
@@ -191,6 +373,8 @@ struct Ride {
     void tick(float dt, float throttle, float steer, bool handbrake) {
         if (stopped())
             return;
+        if (play)
+            return liveTick(dt);
         auto &p = world.player;
         if (throttle != 0 || steer != 0 || handbrake) {
             cancelCruise();
@@ -240,6 +424,8 @@ struct Ride {
             site.pitch += tilt;
             return site;
         }
+        if (play)
+            return play->camera();
         if (hud.cockpit) {
             origin.y = cabin.height;
             Camera car{origin, heading, cabin.pitch / rad, 0, 87};
@@ -270,8 +456,44 @@ struct Ride {
     }
     void draw(Engine &engine, Cmd cmd, Tex target, int samples = 1) {
         engine.fast = !hud.quality;
-        engine.setSun(hud.night);
-        engine.driveFrame(cmd, camera(), clock, hud.night, braking, cabin.pitch, cabin.height, hud.cockpit, samples);
+        if (play) {
+            Engine::LiveView view{camera()};
+            engine.shadowReach = clamp(420 + (view.camera.position.y - 60) * 4.5f, 420.f, 1500.f);
+            engine.setClock(play->life.now);
+            auto &s = *play;
+            view.cockpit = s.seated() && !photo;
+            if (view.cockpit) {
+                const auto &car = s.life.car;
+                view.focus = car.origin();
+                view.yaw = car.q.yaw();
+                view.pitch = car.q.pitch();
+                view.roll = car.q.roll();
+            } else {
+                view.focus = photo || s.aerial() ? view.camera.position : s.mode == street::Play::Driving ? s.life.car.origin() : s.me.p;
+                view.yaw = view.camera.yaw * rad;
+                view.nearest = photo || s.aerial() ? .5f : s.mode == street::Play::Driving ? 1.f : .08f;
+                if (s.aerial() && !photo && view.focus.y > 60) {
+                    // Centre the shadows on the ground in the middle of the view.
+                    V f = view.camera.forward();
+                    float away = min(engine.shadowReach * .75f, view.focus.y / max(.12f, -f.y));
+                    view.focus += f * away;
+                    view.focus.y = max(view.focus.y, 2.f);
+                }
+            }
+            engine.liveFrame(cmd, view, clock, engine.globals.beam.w, samples);
+            engine.develop(cmd, target);
+            return;
+        }
+        float dark = hud.night;
+        if (date > 0) {
+            engine.setClock(date);
+            dark = engine.globals.beam.w;
+        } else {
+            engine.skyTime = 0;
+            engine.globals.live = {};
+            engine.setSun(hud.night);
+        }
+        engine.driveFrame(cmd, camera(), clock, dark, braking, cabin.pitch, cabin.height, hud.cockpit, samples);
         engine.develop(cmd, target);
     }
     // Offscreen captures composite the very same AppKit instruments used in
@@ -774,12 +996,17 @@ static void motorViewer(string mode) {
                 fail(SDL_GetError());
             NSView *host = info.info.cocoa.window.contentView;
             Engine engine(1920, 1080, true, true, &ride.world);
+            ride.openStreets(engine, mode == "aerial");
             auto surface = [[FlightSurface alloc] initWithFrame:host.bounds];
             surface.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
             auto layer = [CAMetalLayer layer];
             layer.device = engine.dev;
             layer.framebufferOnly = NO;
             layer.pixelFormat = MTLPixelFormatBGRA8Unorm;
+            // Without this a wide-gamut display stretches every colour and the picture looks oversaturated.
+            CGColorSpaceRef srgb = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+            layer.colorspace = srgb;
+            CGColorSpaceRelease(srgb);
             surface.layer = layer;
             surface.wantsLayer = YES;
             [host addSubview:surface];
@@ -787,11 +1014,14 @@ static void motorViewer(string mode) {
             layer.drawableSize = CGSizeMake(engine.width, engine.height);
             layer.contentsGravity = kCAGravityResizeAspect;
             motor::Sound sound;
+            street::Mixer mixer;
+            sound.street = [&](float *samples, int count, bool paused) { mixer.add(*ride.play, samples, count, paused); };
             if (!test && !sound.open())
                 cerr << "Playing without audio: " << SDL_GetError() << endl;
             bool full = false;
             int frames = 0;
             double then = seconds(), start = then;
+            float pace = 1 / 60.f, owed = 0;
             double nextChart = 0;
             while (ride.running)
                 @autoreleasepool {
@@ -829,8 +1059,28 @@ static void motorViewer(string mode) {
                     float dt = clamp(float(now - then), .0001f, .075f);
                     then = now;
                     ride.hud.fps += .05f * (1 / dt - ride.hud.fps);
+                    // Frames are measured a little unevenly. Even steps keep the motion smooth, and the clock catches up.
+                    pace += (dt - pace) * .12f;
+                    if (fabsf(dt - pace) < pace * .5f && !test) {
+                        owed += dt - pace;
+                        dt = pace + clamp(owed * .1f, -pace * .1f, pace * .1f);
+                        owed -= dt - pace;
+                    } else owed = 0;
+                    auto held = [&](SDL_Scancode a, SDL_Scancode b) { return float(keys[a] || keys[b]); };
+                    auto &hands = ride.controls;
+                    hands.pedal = throttle;
+                    hands.steer = steer;
+                    hands.handbrake = hands.jump = keys[SDL_SCANCODE_SPACE];
+                    hands.ahead = held(SDL_SCANCODE_W, SDL_SCANCODE_UP) - held(SDL_SCANCODE_S, SDL_SCANCODE_DOWN);
+                    hands.across = float(keys[SDL_SCANCODE_D]) - float(keys[SDL_SCANCODE_A]);
+                    hands.rise = held(SDL_SCANCODE_SPACE, SDL_SCANCODE_PAGEUP) - held(SDL_SCANCODE_X, SDL_SCANCODE_PAGEDOWN);
+                    hands.run = held(SDL_SCANCODE_LSHIFT, SDL_SCANCODE_RSHIFT) > 0;
+                    if (ride.pointing()) // arrow keys can turn the view as well
+                        ride.play->yaw += (float(keys[SDL_SCANCODE_RIGHT]) - float(keys[SDL_SCANCODE_LEFT])) * dt * 95;
+                    if (bool(SDL_GetRelativeMouseMode()) != ride.pointing())
+                        SDL_SetRelativeMouseMode(ride.pointing() ? SDL_TRUE : SDL_FALSE);
                     ride.tick(dt, throttle, steer, keys[SDL_SCANCODE_SPACE]);
-                    sound.update(ride.world, ride.gas, keys[SDL_SCANCODE_SPACE], ride.stopped());
+                    sound.update(ride.world, ride.gas, keys[SDL_SCANCODE_SPACE], ride.stopped(), ride.play->mode != street::Play::Driving);
                     // Nothing moves on the full map. Only redraw on input
                     // or when the invalid-destination hint can expire.
                     if (!ride.hud.mapOpen || now >= nextChart) {

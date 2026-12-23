@@ -9,21 +9,48 @@ struct Frame {
     float4 driveInfo, cars[24];
     float4 driver, controls, instruments, lamps[12], roots[24];
     float4 signals;
+    // Street lighting that follows the clock (src/street_sky.hpp). live.x is 0 for the filmed dusk.
+    float4 live;            // on, exposure, haze, cloud
+    float4 beam;            // sunlight, night from 0 to 1
+    float4 bounce;          // light off sunlit streets, share of rooms with lights on
+    float4 glow;            // the city's own glow in the sky
+    float4 azimuth;         // unit direction of the sun over the ground, sine of its elevation
+    float4 moon;
+    float4 region;          // west and north edge of the street maps, one over their size
+    float4 nearX,nearY,nearC; // close shadow map: axes with half extents, centre
+    float4 sh[9];
+    float4 pose;            // roll of the driver's own car, near plane, frames settled, accumulating
+    float4 bulk[24];        // half width, half length, lights on, height of each entry in cars
+    float4 puffs[8];        // smoke: centre, then radius in 64ths of a metre plus density
+    float4 wasEye,wasRight,wasUp,wasForward,wasDriver; // the camera and car one frame ago, with the car's pitch and roll
+                                                       // in the spare corners of wasEye and wasForward
+    float4 bore;            // map of the tunnel: west and north edge, one over its size
+    float4 boreLight;       // brightness of its lamps, daylight, how far eyes have got used to it, depth of the eye in it
+    float4 portX,portY,portC; // shadow map of the people close by: axes with half extents, centre
 };
 struct Vertex {float4 p,n,uv,c;};
 struct Instance {float4 pos,tint;};
 struct Interpolants {
     float4 pos [[position]];
     float3 world;
+    float3 before; // the same point one frame ago
     float4 normal;
     float4 albedo;
     float2 uv;
     float kind [[flat]];
+    float code [[flat]];
+    float4 wall [[flat]];
 };
 struct Surface {
     half4 base [[color(0)]];
     half4 normal [[color(1)]];
+    half4 extra [[color(2)]];
+    half2 motion [[color(3)]];
 };
+// Leaves, letters, hair and rubber leave holes in their triangles. Everything else is drawn by a
+// pipeline without them, so that the GPU can skip hidden surfaces before shading.
+constant bool holes [[function_constant(0)]];
+void pierce(){if(holes)discard_fragment();}
 float hash21(float2 p){
     float3 h=fract(p.xyx*float3(.1031,.1030,.0973));
     h+=dot(h,h.yzx+33.33);
@@ -34,6 +61,7 @@ float noise(float2 p){
     return mix(mix(hash21(i),hash21(i+float2(1,0)),f.x),mix(hash21(i+float2(0,1)),hash21(i+1.),f.x),f.y);
 }
 float sq(float a){return a*a;}
+float pow4(float a){float b=a*a;return b*b;}
 float pow5(float a){float b=a*a;return b*b*a;}
 float3 unit(float3 v){return v*rsqrt(max(1.e-12f,dot(v,v)));}
 float3 sunCoord(float3 p,constant Frame &f){
@@ -86,7 +114,7 @@ void localPose(thread Vertex &a,thread Instance &obj,constant Frame &f){
         float part=a.uv.w;
         if(part>0.){
             float2 pivot=float2(.308,1.);
-            float angle=-f.controls.x*11.;
+            float angle=-f.controls.x;
             if(part>1.){
                 pivot=float2(part==2.?.207:.409,.958);
                 float t=part==3.?f.instruments.y:f.instruments.x;
@@ -102,6 +130,8 @@ void localPose(thread Vertex &a,thread Instance &obj,constant Frame &f){
                 a.n.yz=spin(a.n.yz,-.265);
             }
         }
+        a.p.xy=spin(a.p.xy,-f.pose.x);
+        a.n.xy=spin(a.n.xy,-f.pose.x);
         a.p.yz=spin(a.p.yz,f.controls.z);
         a.n.yz=spin(a.n.yz,f.controls.z);
         obj.pos=float4(f.driver.xyz,1.);
@@ -132,6 +162,13 @@ float3 worldPoint(Vertex a,Instance obj,constant Frame &f){
     if(a.p.w==6. && a.n.w>0.)p.x+=a.n.w*.045*sin(time*1.9+dot(p,float3(.19,.5,.1)));
     return p;
 }
+// The close shadow map is centred on the viewer and keeps poles, people and wheels crisp.
+vertex float4 nearLightVertex(uint i [[vertex_id]],uint k [[instance_id]],device const Vertex *v [[buffer(0)]],
+                              device const Instance *instances [[buffer(1)]],constant Frame &f [[buffer(2)]]){
+    Vertex a=v[i]; Instance inst=instances[k]; localPose(a,inst,f);
+    float3 p=worldPoint(a,inst,f)-f.nearC.xyz;
+    return float4(dot(p,f.nearX.xyz)/f.nearX.w,dot(p,f.nearY.xyz)/f.nearY.w,.5+dot(p,f.sun.xyz)/1600.,1);
+}
 vertex float4 lightVertex(uint i [[vertex_id]],uint k [[instance_id]],device const Vertex *v [[buffer(0)]],
                           device const Instance *instances [[buffer(1)]],constant Frame &f [[buffer(2)]]){
     Vertex a=v[i]; Instance inst=instances[k]; localPose(a,inst,f);
@@ -140,15 +177,33 @@ vertex float4 lightVertex(uint i [[vertex_id]],uint k [[instance_id]],device con
 // The steering column is close to the driver's eyes, especially when
 // looking sideways. Use the same reverse-Z scale for reconstruction.
 float nearPlane(constant Frame &f){
+    if(f.pose.y>0.)return f.pose.y;
     if(f.driveInfo.x<1.5)return .5;
     if(f.driveInfo.z>0.)return .08;
     // Keep nearby poles behind the camera when orbiting at the kerb.
     float back=distance(f.eye.xz,f.driver.xz);
     return back>8.5?.5:clamp(back-3.1,.5,3.7);
 }
+// Where a piece of the driver's cabin stood one frame ago.
+float3 trimBefore(float3 p,constant Frame &f){
+    float3 q=transform(p-f.driver.xyz,-f.driver.w);
+    q.yz=spin(q.yz,-f.controls.z);
+    q.xy=spin(q.xy,f.pose.x-f.wasForward.w);
+    q.yz=spin(q.yz,f.wasEye.w);
+    return transform(q,f.wasDriver.w)+f.wasDriver.xyz;
+}
+// Movement across the picture since the last frame, as a share of its size.
+float2 travelled(float2 at,float3 before,constant Frame &f){
+    float3 d=before-f.wasEye.xyz;
+    float z=dot(d,f.wasForward.xyz);
+    if(z<.01)return float2(4.);
+    float2 ndc=float2(dot(d,f.wasRight.xyz),-dot(d,f.wasUp.xyz)/f.wasUp.w)/(f.wasRight.w*z);
+    return (at-f.viewport.zw)/f.viewport.xy-(.5+.5*ndc);
+}
 vertex Interpolants mainVertex(uint i [[vertex_id]],uint k [[instance_id]],device const Vertex *verts [[buffer(0)]],
                                device const Instance *instances [[buffer(1)]],constant Frame &f [[buffer(2)]]){
     Vertex a=verts[i];Instance inst=instances[k];
+    bool trim=inst.pos.w>=0.&&a.uv.z==-50.;
     localPose(a,inst,f);
     float3 p=worldPoint(a,inst,f);
     if(a.uv.z<=-101.){
@@ -161,7 +216,7 @@ vertex Interpolants mainVertex(uint i [[vertex_id]],uint k [[instance_id]],devic
     screen+=z*float2(2,-2)*f.viewport.zw/f.viewport.xy;
     Interpolants o;
     o.pos=float4(screen,nearPlane(f),z);
-    o.world=p;o.normal=float4(transform(a.n.xyz,inst.tint.x),a.n.w);
+    o.world=p;o.before=trim?trimBefore(p,f):p;o.normal=float4(transform(a.n.xyz,inst.tint.x),a.n.w);
     o.albedo=float4(a.c.xyz*inst.tint.yzw,a.c.w);
     if(a.p.w==3. && a.n.w>=40. && a.uv.x<0.){
         // Carry the eye ray in vehicle space through the window. Live
@@ -175,7 +230,7 @@ vertex Interpolants mainVertex(uint i [[vertex_id]],uint k [[instance_id]],devic
         }
         o.albedo.xyz=ray;
     }
-    o.uv=a.uv.xy;o.kind=a.p.w;
+    o.uv=a.uv.xy;o.kind=a.p.w;o.code=a.n.w;o.wall=a.c;
     return o;
 }
 float lineAA(float x,float width,float pixel){
@@ -266,10 +321,19 @@ float3 throughWindow(float3 p,float3 ray,float model){
     float tint=mix(1.,.36,smoothstep(.22,.32,p.z));
     return float3(.006,.010,.015)+float3(.104,.144,.163)*sky*tint;
 }
+float shadeAt(float3 p,float3 N,constant Frame &f,depth2d<float> sm);
+#include "street.metal"
 fragment Surface materials(Interpolants in [[stage_in]],texture2d<float> map [[texture(0)]],texture2d<float> cover [[texture(1)]],
                            texture2d<float> aggregate [[texture(2)]],texture2d<float> relief [[texture(3)]],
                            texture2d<float> cracks [[texture(4)]],texture2d<float> turf [[texture(5)]],
-                           texture2d<float> turfNormal [[texture(6)]],constant Frame &f [[buffer(2)]]){
+                           texture2d<float> turfNormal [[texture(6)]],
+                           texture2d_array<float> layerColour [[texture(7)]],texture2d_array<float> layerDetail [[texture(8)]],
+                           texture2d<float> landCover [[texture(9)]],texture2d<float> noises [[texture(10)]],
+                           texture2d<float> openMap [[texture(11)]],texture2d<float> levelMap [[texture(12)]],
+                           texture2d<float> letters [[texture(13)]],depth2d<float> wideSun [[texture(14)]],
+                           depth2d<float> closeSun [[texture(15)]],texture2d_array<float> foliage [[texture(18)]],
+                           texture2d<float> bores [[texture(19)]],constant Frame &f [[buffer(2)]],
+                           constant float4 *styles [[buffer(3)]],constant float *signalState [[buffer(4)]]){
     constexpr sampler asphalt(coord::normalized,address::repeat,filter::linear,mip_filter::linear,max_anisotropy(4));
     float3 N=unit(in.normal.xyz),p=in.world;
     float3 paint=in.albedo.rgb;
@@ -282,6 +346,41 @@ fragment Surface materials(Interpolants in [[stage_in]],texture2d<float> map [[t
     float2 pixel=max(float2(.0005),fwidth(uv));
     float footprint=max(.01,fwidth(p.x)+fwidth(p.z)+fwidth(p.y));
     float2 seed=p.xz+float2(.7,-.43)*p.y;
+    if(m>=50){
+        int data=whole(in.code);
+        Skin s;
+        if(m==50){
+            float open=openness(p+N*1.2,N,f,openMap,levelMap);
+            float sunHere=dot(N,f.sun.xyz)>0.?sunlight(p,N,f,wideSun,closeSun):0.;
+            s=facade(p,N,uv,in.wall,in.code,f,styles,sunHere,open,layerColour,layerDetail,noises);
+        }else if(m==52)s=earth(p,N,data,f,layerColour,layerDetail,noises,landCover);
+        else if(m==53)s=kerb(p,N,uv,data,layerColour,layerDetail,noises);
+        else if(m==54)s=marking(p,N,uv,in.code,paint,layerColour,layerDetail,noises);
+        else if(m==56)s=lens(N,uv,data,signalState,f);
+        else if(m==57)s=lettering(N,uv,in.code,paint,f,letters);
+        else if(m==58)s=cabinGlass(N,float3(uv,aux),paint,in.wall,tubeAt(p,f,bores),f);
+        else if(m==59)s=bulb(N,in.code,paint,tubeAt(p,f,bores).within,f);
+        else if(m==55)s=leaves(p,in.normal.xyz,uv,data,in.albedo,in.wall,in.pos.xy,f,foliage);
+        else if(m==63)s=barkSkin(p,N,uv,data,f,noises);
+        else if(m==61){
+            // Rubber, worn through where the tyre only brushed the road.
+            float grain=noises.sample(tiled,p.xz*.83).r*.35+noises.sample(tiled,p.xz*5.7).g*.65;
+            if(grain>in.code*(1.-smoothstep(.70,1.,abs(uv.x)))*1.2)pierce();
+            s=plainSkin(paint,N,.66);
+        }else if(m==62){s=plainSkin(float3(0.),N,1.);s.emit=paint*in.code;}
+        else s=solid(p,N,uv,data,paint,f,layerColour,layerDetail,noises);
+        if(m!=55){
+            // Thin sheets show the side that is looked at. Relief that would face away is hidden behind the relief
+            // in front of it, so bend it back towards the eye.
+            float3 e=unit(p-f.eye.xyz);
+            if(fromBehind(p,N,e))s.normal=-s.normal;
+            float away=dot(s.normal,e)+.04;
+            if(away>0.)s.normal=unit(s.normal-e*away);
+        }
+        Surface out=packSkin(s,m);
+        out.motion=half2(travelled(in.pos.xy,in.before,f));
+        return out;
+    }
     if(m==1||m==2){
         float2 unitSize=float2(aux>.2?aux:(m==1?1.55:3.45),param>.5?param:3.45);
         float2 cell=uv/unitSize,fw=pixel/unitSize;
@@ -322,6 +421,7 @@ fragment Surface materials(Interpolants in [[stage_in]],texture2d<float> map [[t
         inhabited*=mix(.66,officeLight,resolvable);
         emission=glass*inhabited*(.015+1.28*night*night)*mix(.35,1.62,pane);
         if(f.driveInfo.x>0.) emission+=.44*glass*inhabited*step(.58,suite)*pane;
+        if(f.live.x>.5)emission*=.04+.96*saturate(f.bounce.w*1.6); // room lights hardly show against the sun outside
         N=unit(N+float3(pane-.5,level-.5,suite-.5)*.012*resolvable);
     }else if(m==3){
         if(param>=40. && uv.x<0.){
@@ -354,10 +454,12 @@ fragment Surface materials(Interpolants in [[stage_in]],texture2d<float> map [[t
             float3 surface;
             if(tag==2 || tag==3 || tag==9){
                 surface=parkGrass(p.xz,N,turf,turfNormal);
+                if(f.live.x>.5)surface=mix(float3(dot(surface,float3(.33))),surface,.80)*float3(.72,.57,.85);
                 if(tag==3)surface*=.52;
                 if(tag==9)surface=mix(surface,c,.56);
             }else if(tag==6){
                 surface=redPath(p.xz,N,aggregate,relief,cracks,float3(.245,.058,.032));
+                if(f.live.x>.5)surface=mix(float3(dot(surface,float3(.3,.6,.1))),surface,.62);
             }else if(tag==4||tag==8){
                 surface=float3(.073,.075,.079)*(.83+.48*grit+.34*patches);
             }else if(tag==7){
@@ -381,14 +483,15 @@ fragment Surface materials(Interpolants in [[stage_in]],texture2d<float> map [[t
         if(f.driveInfo.x>0. && param>.1){
             float lace=noise(seed*11.7)*.37+noise((p.xy+p.z*float2(.47,.18))*23.9)*.22+.41*detail;
             float cutoff=param>1.2?.55:(param>.98?.30:.465);
-            if(lace<cutoff)discard_fragment();
+            if(lace<cutoff)pierce();
             c*=.56+1.15*lace;
             c+=float3(.02,.013,.003)*saturate(dot(unit(p-f.eye.xyz),f.sun.xyz));
         }else if(param>.1&&footprint<.55){
-            if(param>1.2&&detail<.41)discard_fragment();
-            if(detail<.36&&abs(dot(N,unit(p-f.eye.xyz)))<.75)discard_fragment();
+            if(param>1.2&&detail<.41)pierce();
+            if(detail<.36&&abs(dot(N,unit(p-f.eye.xyz)))<.75)pierce();
         }
         c*=mix(.47,1.48,detail)*(.82+.36*noise(seed*.61));
+        if(f.live.x>.5)c=mix(float3(dot(c,float3(.3,.6,.1))),c,.80)*float3(1.02,.80,.92); // olive, like the street trees
         N=unit(N+float3(detail-.5,.16,noise(seed*1.6)-.5)*.86);
     }else if(m==42){
         // The driver, traffic and all heads share the CPU signal plan.
@@ -459,8 +562,10 @@ fragment Surface materials(Interpolants in [[stage_in]],texture2d<float> map [[t
         N=unit(float3(.235*slope.x,1.,-.235*slope.y));
     }else if(m==27){
         c=parkGrass(p.xz,N,turf,turfNormal);
+        if(f.live.x>.5)c=mix(float3(dot(c,float3(.33))),c,.80)*float3(.72,.57,.85);
     }else if(m==38){
         c=redPath(p.xz,N,aggregate,relief,cracks,c);
+        if(f.live.x>.5)c=mix(float3(dot(c,float3(.3,.6,.1))),c,.62);
     }else if(m==39){
         // Exposed flecks of quartz and mica in the station's polished stone.
         float fleck=noise(seed*127.);
@@ -684,13 +789,18 @@ fragment Surface materials(Interpolants in [[stage_in]],texture2d<float> map [[t
         c*=1.-.68*amount;
         if(m==27)c=mix(c,float3(.052,.031,.018),amount*.55);
     }
+    // The older models were painted for an amber sunset. In white daylight the same paint looks stronger than it is.
+    if(f.live.x>.5&&m!=5&&m!=6&&m!=7&&m!=14&&m!=27&&m!=38&&(m<18||m>22))c=mix(float3(dot(c,float3(.3,.6,.1))),c,.78);
     Surface result;
     result.base=half4(half3(c),half(glass));
     result.normal=half4(half2(N.xy),half((N.z<0.?-1.:1.)*(m+1)),half(emission));
+    result.extra=half4(0.h);
+    result.motion=half2(travelled(in.pos.xy,in.before,f));
     return result;
 }
 constexpr sampler envSampler(coord::normalized,s_address::repeat,t_address::clamp_to_edge,filter::linear,mip_filter::linear);
-float3 skyLight(float3 v,constant Frame &f,texture2d<half> sky,float blur){
+float3 skyLight(float3 v,constant Frame &f,texture2d<half> sky,float blur,texture2d<float> table){
+    if(f.live.x>.5)return skyRadiance(unit(float3(v.x,max(v.y,.004f),v.z)),f,table);
     float2 east=float2(f.sun.z,-f.sun.x);
     float a=atan2(dot(v.xz,east),dot(v.xz,f.sun.xz));
     float t=asin(clamp(v.y,0.,1.));
@@ -718,7 +828,11 @@ float3 skyLight(float3 v,constant Frame &f,texture2d<half> sky,float blur){
     float3 dusk=float3(.005,.010,.028)+float3(.043,.027,.048)*horizon+float3(.072,.038,.025)*toward*horizon;
     return mix(col,dusk,f.forward.w);
 }
-float3 aerial(float3 c,float3 v,float dist,constant Frame &f){
+float3 aerial(float3 c,float3 v,float dist,constant Frame &f,texture2d<float> table){
+    if(f.live.x>.5){
+        float3 T=exp(-dist*f.live.z*exp(-max(0.,f.eye.y+.5*dist*v.y)/900.)*float3(.62,.86,1.35));
+        return c*T+skyRadiance(unit(float3(v.x,max(v.y,.035f),v.z)),f,table)*(1.-T);
+    }
     float mu=saturate(dot(f.sun.xyz,v));
     float broad=pow(mu,5.);
     float sunHaze=pow(mu,34.);
@@ -731,11 +845,14 @@ float3 aerial(float3 c,float3 v,float dist,constant Frame &f){
 }
 float shadeAt(float3 p,float3 N,constant Frame &f,depth2d<float> sm){
     constexpr sampler pc(coord::normalized,address::clamp_to_edge,filter::linear,compare_func::greater_equal);
-    float3 sc=sunCoord(p+N*(f.driveInfo.x>0.?.055:.24),f);
+    // In the live city the map widens with height, so the offsets follow the size of its texels.
+    float texel=f.live.x>.5?2.*f.lightX.w/float(sm.get_width()):0.,nl=saturate(dot(N,f.sun.xyz));
+    float lift=texel>0.?.03+texel*1.35*sqrt(1.-nl*nl):f.driveInfo.x>0.?.055:.24;
+    float3 sc=sunCoord(p+N*lift,f);
     float2 uv=sc.xy*float2(.5,-.5)+.5;
     if(f.sun.w==0.)return 0.;
     if(any(abs(sc.xy)>.999))return .80*f.sun.w;
-    float z=sc.z+(f.driveInfo.x>0.?.085:.31)/26000.;
+    float z=sc.z+(texel>0.?.05+texel*.4:f.driveInfo.x>0.?.085:.31)/26000.;
     float s=0.;
     float2 r=float2(.73,.39)/float(sm.get_width());
     s+=sm.sample_compare(pc,uv+r,z);s+=sm.sample_compare(pc,uv-r,z);
@@ -748,12 +865,14 @@ float3 diffuse(float3 c,float3 n,float3 pos,float visibility,float occlusion,boo
     float3 bounce=mix(float3(.122,.108,.108),float3(.308,.365,.474),skylight);
     float nl=dot(n,f.sun.xyz);
     float direct=leaves?.24+.63*abs(nl):max(nl,0.);
+    if(f.live.x>.5)return c*(irradiance(n,f)*occlusion+f.bounce.rgb*(1.-occlusion)*.6+sunWhite(f)*direct*visibility*(.64+.36*occlusion));
     float3 sun=float3(3.76,1.89,.79)*direct*visibility;
     float3 nightLight=float3(.023,.036,.082)*(.5+skylight);
     return c*mix(bounce*occlusion+sun*(.64+.36*occlusion),nightLight*occlusion,f.forward.w);
 }
 float3 traceReflect(float3 p,float3 d,float3 environment,float rough,constant Frame &f,device const Vertex *mesh,
-                    primitive_acceleration_structure city,depth2d<float> shadow){
+                    primitive_acceleration_structure city,depth2d<float> shadow,texture2d<float> table,constant float4 *styles,
+                    texture2d<float> bores){
     ray r(p,d,.16,5500.);
     intersector<triangle_data> tracer;
     tracer.assume_geometry_type(geometry_type::triangle);
@@ -768,6 +887,35 @@ float3 traceReflect(float3 p,float3 d,float3 environment,float rough,constant Fr
     int kind=int(tri[0].p.w+.5);
     float3 c=alb*alb;
     if(kind==5)c=float3(.075,.088,.061);
+    float3 lamp=float3(0.);
+    if(kind>=50){
+        int data=whole(tri[0].n.w);
+        if(kind==50){
+            // Windows as flat panes: enough for a reflection of a reflection.
+            constant float4 *st=styles+8*(data%128);
+            float2 uv=tri[0].uv.xy*(1.-b.x-b.y)+tri[1].uv.xy*b.x+tri[2].uv.xy*b.y;
+            float row=(uv.y-tri[0].c.w)/max(tri[0].c.y,1.f);
+            float2 cell=float2(fract(uv.x),fract(row));
+            bool glass=abs(cell.x-.5)<st[0].z*.5&&cell.y>st[1].x&&cell.y<st[1].y&&(data/16384)%4<2;
+            c=glass?st[5].rgb*.10:st[3].rgb*st[3].rgb*.62;
+            if(glass){
+                lamp=float3(1.,.8,.58)*step(hash21(float2(floor(uv.x),floor(row))+float(data%977)),f.bounce.w*st[6].w*1.6)*mix(.05,.026,f.live.x<.5?f.forward.w:f.beam.w);
+                lamp+=skyRadiance(unit(float3(d.x,abs(d.y)+.05,d.z)),f,table)*st[4].w*.8;
+            }
+        }else if(kind==52)c=data%16==1?float3(.085,.082,.078):data%16==0?float3(.135,.130,.105):float3(.26,.235,.19);
+        else if(kind==53)c=float3(.27,.255,.225);
+        else if(kind==51&&data/32==5)lamp=c*mix(.3,1.2,f.live.x<.5?1.:f.beam.w);
+        else if(kind==51&&data/32==10)lamp=c*1.3;
+        else if(kind==51&&data/32==12)lamp=c*1.3*f.boreLight.y;
+        else if(kind==51&&data/32==13)lamp=c*.26;
+        else if(kind==51&&data/32==11)c*=.85;
+        else if(kind==51&&data%32<24)c*=.55;
+    }
+    Tube tube=tubeAt(q-d*.04,f,bores);
+    if(tube.within>0.){
+        if(dot(n,d)>0.)n=-n;
+        return c*(tubeLight(tube,n,f)+irradiance(n,f)*tubeSky(tube,n))+lamp;
+    }
     float visibility=shadeAt(q,n,f,shadow);
     c=diffuse(c,n,q,visibility,.82,false,f);
     if(kind==1||kind==2||kind==3||kind==32){
@@ -776,7 +924,7 @@ float3 traceReflect(float3 p,float3 d,float3 environment,float rough,constant Fr
         c=c*(.36+.39*pane)+float3(.043,.06,.074)*(.8-.7*f.forward.w);
         c+=float3(1.,.63,.28)*smoothstep(.78,.92,pane)*f.forward.w;
     }
-    float3 air=aerial(c,d,hit.distance,f);
+    float3 air=aerial(c+lamp,d,hit.distance,f,table);
     return mix(air,environment,rough*.15);
 }
 // Analytic derivative of a smoothed random height lattice. Each frequency
@@ -840,7 +988,8 @@ float boatWake(float2 p,constant Frame &f){
     return saturate(opacity);
 }
 float3 river(float3 p,float3 d,float range,float footprint,constant Frame &f,texture2d<half> sky,depth2d<float> shadow,
-             device const Vertex *mesh,primitive_acceleration_structure city){
+             device const Vertex *mesh,primitive_acceleration_structure city,texture2d<float> table,constant float4 *styles,
+             texture2d<float> bores){
     float wind=.46+.47*noise(p.xz*.014)+.29*noise(p.xz*.051);
     float2 slope=waveSlope(p.xz,f.eye.w,footprint)*wind;
     float foam=boatWake(p.xz,f);
@@ -849,18 +998,26 @@ float3 river(float3 p,float3 d,float range,float footprint,constant Frame &f,tex
     float3 r=reflect(d,n);r.y=abs(r.y);
     float cosV=saturate(-dot(n,d));
     float fresnel=.026+.94*pow5(1.-cosV);
-    float3 env=skyLight(r,f,sky,2.8);
+    float3 env=skyLight(r,f,sky,2.8,table);
     float3 reflected=env;
     if(r.y<.82&&range<4400.&&f.settings.z<.5)
-        reflected=traceReflect(p+float3(0,.04,0),r,env,.22,f,mesh,city,shadow);
+        reflected=traceReflect(p+float3(0,.04,0),r,env,.22,f,mesh,city,shadow,table,styles,bores);
     float sun=shadeAt(p,float3(0,1,0),f,shadow);
     float sheen=pow(saturate(dot(r,f.sun.xyz)),1850.);
     float3 depthColor=mix(float3(.008,.019,.028),float3(.019,.041,.052),wind*.62);
     depthColor*=.52+.48*sun;
     float3 col=mix(depthColor*(1.-.88*f.forward.w),reflected,fresnel);
+    if(f.live.x>.5){
+        // Tannin brown over the shallows, blue-green in the channel, lit by the hour.
+        float3 body=mix(float3(.010,.030,.036),float3(.030,.040,.030),wind*.5);
+        col=mix(body*(irradiance(float3(0.,1.,0.),f)*2.2+sunWhite(f)*sun*max(f.sun.y,0.f)),reflected,fresnel);
+        col+=f.beam.rgb*sheen*sun*5.;
+        col=mix(col,(irradiance(float3(0.,1.,0.),f)+sunWhite(f)*sun*max(f.sun.y,0.f))*.72,foam*(.48+.52*noise(p.xz*2.)));
+        return aerial(col,d,range,f,table);
+    }
     col+=float3(5.,3.05,1.4)*sheen*sun*(1.-f.forward.w);
     col=mix(col,float3(.69,.69,.6)*(.45+.55*sun)*(1.-.92*f.forward.w),foam*(.48+.52*noise(p.xz*2.)));
-    return aerial(col,d,range,f);
+    return aerial(col,d,range,f,table);
 }
 float3 viewVector(float2 xy,constant Frame &f){
     float2 ndc=((xy+.5-f.viewport.zw)/f.viewport.xy)*float2(2.,-2.)+float2(-1.,1.);
@@ -888,7 +1045,11 @@ kernel void illuminate(uint2 xy [[thread_position_in_grid]],constant Frame &f [[
             texture2d<half,access::read> albedo [[texture(0)]],texture2d<half,access::read> normals [[texture(1)]],
             depth2d<float,access::read> depth [[texture(2)]],depth2d<float> shadow [[texture(3)]],
             texture2d<half> sky [[texture(4)]],texture2d<half,access::read_write> hdr [[texture(5)]],texture2d<half> rear [[texture(6)]],
-            texture2d<half> wingLeft [[texture(7)]],texture2d<half> wingRight [[texture(8)]]){
+            texture2d<half> wingLeft [[texture(7)]],texture2d<half> wingRight [[texture(8)]],
+            texture2d<half,access::read> extra [[texture(9)]],texture2d<float> table [[texture(10)]],
+            texture2d<float> openMap [[texture(11)]],texture2d<float> levelMap [[texture(12)]],
+            depth2d<float> closeSun [[texture(13)]],texture2d<float> noises [[texture(14)]],texture2d<float> lampMap [[texture(15)]],
+            texture2d<float> bores [[texture(16)]],depth2d<float> portraits [[texture(17)]],constant float4 *styles [[buffer(3)]]){
     float3 v=viewVector(float2(xy),f);
     float3 d=unit(v);
     float distZ=nearPlane(f)/max(1.e-8f,depth.read(xy));
@@ -900,21 +1061,83 @@ kernel void illuminate(uint2 xy [[thread_position_in_grid]],constant Frame &f [[
         dist=-f.eye.y/d.y;
         p=f.eye.xyz+d*dist;
         float footprint=2.*dist*f.right.w/f.viewport.x;
-        color=river(p,d,dist,footprint,f,sky,shadow,mesh,city);
+        color=river(p,d,dist,footprint,f,sky,shadow,mesh,city,table,styles,bores);
     }else if(distZ>50000.){
-        color=skyLight(d,f,sky,0.);
-        color=mix(aerial(float3(.12),d,16000.,f),color,smoothstep(-.006,.024,d.y));
+        color=f.live.x>.5?dome(d,f,table,noises):skyLight(d,f,sky,0.,table);
+        if(f.live.x<.5)color=mix(aerial(float3(.12),d,16000.,f,table),color,smoothstep(-.006,.024,d.y));
     }else{
         float4 b=float4(albedo.read(xy)), encoded=float4(normals.read(xy));
         float3 n=float3(encoded.xy,sign(encoded.z)*sqrt(saturate(1.-dot(encoded.xy,encoded.xy))));
         int m=int(abs(encoded.z)+.5)-1;
-        float sun=shadeAt(p,n,f,shadow);
+        float sun=m>=50?0.:sunlight(p,n,f,shadow,closeSun);
         float ao=occlusion(xy,p,n,distZ,f,depth);
+        float open=f.region.z>0.?openness(p+n*.5,n,f,openMap,levelMap):1.;
+        Tube tube=tubeAt(p+n*.04,f,bores);
+        const bool within=tube.within>0.;
+        float daylit=1.;
+        if(within){
+            float3 up=n;
+            if(dot(up,d)>0.)up=-up;
+            daylit=open=tubeSky(tube,up);
+        }
+        if(m<50)ao*=mix(open,1.,f.live.x<.5?.6:0.);
         if(f.driveInfo.x<2.&&f.settings.z<.5&&dist<2400.&&m!=6&&m!=7&&m!=14)
             ao*=mix(ambientVisibility(p,n,xy,f,city),1.,smoothstep(1100.,2400.,dist));
         color=diffuse(b.xyz,n,p,sun,ao,m==6||m==28||m==30,f);
+        if(within)color=b.xyz*(sunWhite(f)*max(dot(n,f.sun.xyz),0.f)*sun+(irradiance(n,f)*open+tubeLight(tube,n,f))*(ao/max(open,.02f)));
         float spec=b.w;
-        if(m==22){
+        if(m>=50){
+            float4 x=float4(extra.read(xy));
+            float rough=fract(x.w),own=floor(x.w)/15.;
+            const bool leaf=m==55;
+            // Bare skin and hair let some light through, so for them the shade begins a little inside.
+            const bool flesh=m==Flesh,hair=m==Hair;
+            float nl=dot(n,f.sun.xyz);
+            float vis=(leaf||nl>0.||((flesh||hair)&&nl>-.6))&&encoded.w>0.?sunlight(leaf&&rough>.88?p+f.sun.xyz*7.:flesh?p+f.sun.xyz*.012:hair?p+f.sun.xyz*.030:p,
+                                                                                     leaf?f.sun.xyz*8.7:n,f,shadow,closeSun)*encoded.w:0.;
+            // People close by cast fine shadows on themselves. The wider map then only has to know what stands around them.
+            if((m==60||m>=Flesh)&&nl>-.6&&encoded.w>0.){
+                float2 own=portraitSun(hair?p+f.sun.xyz*.034:p,n,f,portraits);
+                // A thin layer of hair above only dims the light.
+                if(hair&&own.x>0.)own.x*=.6+.4*portraitSun(p+f.sun.xyz*.010,n,f,portraits).x;
+                if(own.y>0.)vis=mix(vis,own.x*sunlight(p+f.sun.xyz*.30,n,f,shadow,closeSun)*encoded.w,own.y);
+            }
+            float3 f0=b.w<0.?b.rgb*(-b.w):float3(b.w),flat=b.w<0.?b.rgb*(1.+b.w):b.rgb;
+            if(!leaf&&!hair&&dot(n,d)>0.)n=-n;
+            float3 r=reflect(d,n);
+            float3 white=sunWhite(f)*pi;
+            if(flesh)color=fleshLobe(f.sun.xyz,white*vis,n,-d,flat,f0,rough);
+            else if(hair)color=hairLobe(f.sun.xyz,white*vis,n,x.xyz,-d,flat,rough);
+            else color=beamLobe(f.sun.xyz,white*vis,n,-d,flat,f0,rough);
+            if(m==60)color+=flat*white*vis*fuzz(f.sun.xyz,n,-d);
+            if(leaf){
+                // Sun through the leaf turns yellower, and glows most when looking towards it.
+                float back=saturate(.35-.65*dot(n,f.sun.xyz)),glow=pow(saturate(dot(d,f.sun.xyz)),5.);
+                float3 through=flat.b>flat.g?float3(.95,1.,1.12):float3(1.12,1.12,.52); // blossom keeps its own colour
+                color+=flat*through*white*vis*(.10*back+.17*glow)*(.45+.55*own);
+            }
+            float shade=ao*own;
+            // Light that has been in the skin comes out red, so folds and hollows in it never turn grey.
+            float3 deep=flesh?float3(pow(shade,.80),shade,pow(shade,1.06)):float3(shade);
+            if(m==60)deep*=1.+.55*pow4(1.-saturate(-dot(n,d)));
+            if(within)color+=flat*((irradiance(n,f)+f.bounce.rgb)*open+tubeLight(tube,n,f))*deep;
+            else color+=flat*(irradiance(n,f)*open+f.bounce.rgb*(1.-open)*(.65+.35*n.y))*deep;
+            // Glossy surfaces mirror the street itself, rough ones a blurred sky and pavement.
+            float3 soft=mix(irradiance(n,f),irradiance(r,f),.6);
+            float3 env=r.y>-.02?mix(skyLight(r,f,sky,3.,table),soft,saturate(rough*2.2-.15)):soft;
+            if(within)env=soft*tubeSky(tube,r)+tubeLight(tube,r,f)*.30; // the walls opposite
+            if(rough<.24&&dist<1500.&&(f.settings.z<.5||dist<60.||f.live.x>.5))
+                env=traceReflect(p+n*.05,r,env,rough,f,mesh,city,shadow,table,styles,bores);
+            else if(within)color+=tubeShine(tube,n,-d,f,f0,rough)*shade;
+            float nv=saturate(-dot(n,d));
+            if(hair)nv=max(nv,.55f); // strands round the edge of a head do not mirror the sky as a smooth ball would
+            color+=env*envBRDF(f0,rough,nv)*mix(within?shade:shade*open,1.,rough<.24?.8:.35)*(hair?.24*shade*min(length(x.xyz),1.4f)*(1.-smoothstep(.42,.70,rough)):1.);
+            float contact=dist<130.&&n.y>.4&&m!=51&&m!=55&&m!=58&&m<60?underCars(p,f):1.;
+            color*=contact;
+            color+=afterDark(p,n,d,flat,f0,rough,shade*contact,f,lampMap,noises,tube.within);
+            if(!hair)color+=x.rgb; // hair keeps its direction there
+            encoded.w=0.;
+        }else if(m==22){
             // The rear camera looks backwards. A mirror must reverse its image.
             constexpr sampler tap(coord::normalized,address::clamp_to_edge,filter::linear);
             float2 mirror=float2(1.-b.x,b.y);
@@ -928,7 +1151,7 @@ kernel void illuminate(uint2 xy [[thread_position_in_grid]],constant Frame &f [[
                 color=b.z<1.5?float3(wingLeft.sample(tap,mirror,level(0.)).rgb):
                               float3(wingRight.sample(tap,mirror,level(0.)).rgb);
             }
-            color*=float3(.65,.77,.85);
+            color*=float3(.65,.77,.85)*(1.-.5*f.live.x*f.beam.w); // the glass dims itself after dark
         }else if(m==18||m==19||m==21){
             // Light through the glass above the bonnet. Sample the shadow
             // above the roof so the exterior shell cannot shade its own trim.
@@ -945,11 +1168,22 @@ kernel void illuminate(uint2 xy [[thread_position_in_grid]],constant Frame &f [[
             float horizon=pow(saturate(dot(windshield,r)),4.);
             // A soft highlight from the sky, with a narrower low-sun glint.
             float3 windowLight=mix(float3(.55,.70,.96),float3(1.,.78,.54),fill);
-            float3 daylight=windowLight*(.16+.84*(1.-f.forward.w));
-            amber+=float3(1.,.66,.29)*fill*(1.-f.forward.w)*.17;
+            float bright=1.;
+            if(f.live.x>.5){
+                // The cabin sees a share of the real sky, or only the dials after dark.
+                float3 dome_=irradiance(unit(n+float3(0.,.5,0.)),f)*daylit;
+                if(within)dome_+=tubeLight(tube,unit(n+float3(0.,.6,0.)),f)*.8;
+                ambient=dome_*(.34+.30*n.y)+float3(.010,.009,.008)*f.beam.w;
+                amber=sunWhite(f)*vis*.42;
+                windowLight=irradiance(float3(0.,1.,0.),f)*.62*daylit;
+                if(within)windowLight+=tubeLight(tube,float3(0.,1.,0.),f)*.62;
+                bright=1.-f.beam.w;
+            }
+            float3 daylight=windowLight*(.16+.84*(1.-f.forward.w))*mix(1.,bright,f.live.x);
+            if(f.live.x<.5)amber+=float3(1.,.66,.29)*fill*(1.-f.forward.w)*.17;
             color=b.xyz*(ambient+amber*direct*2.35)*(.42+.58*ao);
             // Bounce off the dash onto the headliner and visors.
-            color+=b.xyz*float3(.236,.206,.169)*smoothstep(1.39,1.59,p.y-f.driver.y)*
+            color+=b.xyz*(f.live.x>.5?f.bounce.rgb*.5*daylit:float3(.236,.206,.169))*smoothstep(1.39,1.59,p.y-f.driver.y)*
                    (.24+.76*(1.-f.forward.w))*(.58+.42*ao);
             color+=daylight*(.055*horizon+.010*saturate(n.y))*(m==19?2.4:1.);
             // Broad, grazing window reflections on the curved leather bolsters.
@@ -959,7 +1193,7 @@ kernel void illuminate(uint2 xy [[thread_position_in_grid]],constant Frame &f [[
             color+=leather*daylight*(.041*sideWindow+.061*rim+.023*horizon)*ao;
             color+=amber*(sheen*(m==19?2.2:.24)+rim*(.008+.44*direct));
             color+=amber*.091*pow(saturate(dot(r,sunDir)),17.)*saturate(n.y+.08);
-            color+=skyLight(r,f,sky,6.)*spec*pow(saturate(.62+r.y),2.)*(.18+.55*rim)*ao;
+            color+=skyLight(r,f,sky,6.,table)*daylit*spec*pow(saturate(.62+r.y),2.)*(.18+.55*rim)*ao;
         }else if(m==15||m==17||m==31||m==34){
             // Stretch running-light glints along the wet surface between the
             // viewer and each axle. Reject points behind the lights.
@@ -993,32 +1227,34 @@ kernel void illuminate(uint2 xy [[thread_position_in_grid]],constant Frame &f [[
                 beam*=1.-smoothstep(.8+ahead*.09,1.7+ahead*.20,across);
                 color+=float3(.035,.038,.042)*beam*(.14+f.forward.w);
             }
+            if(f.live.x>.5){spec*=.10;glint*=f.beam.w;}
             color=(color+glint*spec*(.015+.34*rough*rough))*contact;
             if(m==15 && f.driveInfo.x>1.){
                 float gloss=pow(saturate(dot(reflect(d,n),f.sun.xyz)),155.);
-                color+=float3(3.7,1.86,.79)*gloss*spec*sun*contact;
+                color+=(f.live.x>.5?f.beam.rgb*.4:float3(3.7,1.86,.79))*gloss*spec*sun*contact;
             }
             road=spec*contact*ao;
         }else if(spec>.001){
             if(dot(n,d)>0.)n=-n;
             float3 r=reflect(d,n);
-            float3 env=skyLight(r,f,sky,3.);
+            float3 env=skyLight(r,f,sky,3.,table)*daylit;
             if(r.y<0.)env*=mix(.13,.87,exp(9.*r.y));
             float3 reflection=env;
             if(dist<3600.&&(f.settings.z<.5||(f.driveInfo.x>1.&&dist<20.))&&r.y<.9)
-                reflection=traceReflect(p+n*.095,r,env,.08,f,mesh,city,shadow);
+                reflection=traceReflect(p+n*.095,r,env,.08,f,mesh,city,shadow,table,styles,bores);
             float fresnel=pow5(1.-saturate(-dot(n,d)));
             float strength=mix(.31*spec,.68,fresnel);
             if(f.driveInfo.x>1. && (m==13||m==3)){
                 // Bright clearcoat above the base paint, with dark lower panels.
                 strength=mix(m==13?.12:min(.33,spec*.5),.82,fresnel);
                 color*=float3(.85,.90,.95)*(.64+.36*saturate(.6+n.y));
-                color+=sun*float3(.38,.27,.17)*pow(saturate(dot(r,f.sun.xyz)),95.);
+                color+=sun*(f.live.x>.5?f.beam.rgb*.05:float3(.38,.27,.17))*pow(saturate(dot(r,f.sun.xyz)),95.);
             }
             color=color*(1.-strength)+reflection*strength*float3(.63,.83,1.)*(.61+.39*ao);
-            color+=sun*spec*float3(7.,4.5,2.1)*pow(saturate(dot(r,f.sun.xyz)),1100.)*(1.-f.forward.w);
+            color+=sun*spec*(f.live.x>.5?f.beam.rgb:float3(7.,4.5,2.1)*(1.-f.forward.w))*pow(saturate(dot(r,f.sun.xyz)),1100.);
         }
-        if(f.driveInfo.x>1. && f.forward.w>.01 && dist<86. && (m<18||m>22)){
+        if(m<50&&(m<18||m>22)&&f.live.x>.5)color+=afterDark(p,n,d,b.xyz,float3(.03),.7,ao,f,lampMap,noises,tube.within);
+        if(f.live.x<.5&&f.driveInfo.x>1. && f.forward.w>.01 && dist<86. && (m<18||m>22)){
             for(int i=0;i<12;i++){
                 float4 bulb=f.lamps[i];
                 float3 ray=bulb.xyz-p;
@@ -1060,23 +1296,94 @@ kernel void illuminate(uint2 xy [[thread_position_in_grid]],constant Frame &f [[
             float light=noise(p.xz*.052);
             color+=float3(.15,.074,.026)*pow(light,5.)*f.forward.w;
         }
-        color=aerial(color,d,dist,f);
+        // No haze between the eye and what it sees in the tunnel, or on the way out of it.
+        float hazy=dist;
+        if(within)hazy=f.boreLight.w>0.?0.:max(0.f,dist-min(tube.from,tube.to));
+        else if(f.boreLight.w>0.)hazy=max(0.f,dist-f.boreLight.w);
+        color=aerial(color,d,hazy,f,table);
         // Reserve negative reflectivity for foreground lens softness.
         if(m>=18&&m<=22)road=m==21?-1.:-.56;
     }
+    if(f.live.x>.5)color=smokeOver(color,d,distZ>50000.&&!(d.y<0.&&p.y<0.)?1.e5f:dist,f);
     float sample=f.settings.x;
     float4 result=float4(color,road);
     if(sample>0.)result=mix(float4(hdr.read(xy)),result,1./(sample+1.));
     hdr.write(half4(clamp(result,float4(0.,0.,0.,-1.),float4(48.))),xy);
 }
+// Average the picture over the last frames. Each frame samples a different point inside its pixels,
+// so edges, leaves and road paint settle to their true coverage. Old colours follow the motion of
+// what they show, and are pulled back to the range seen around the pixel now.
+float3 toSettle(float3 c,constant Frame &f){
+    c/=1.+dot(c,float3(.25,.5,.25))*f.live.y;
+    return float3(dot(c,float3(.25,.5,.25)),c.r-c.b,c.g-.5*(c.r+c.b));
+}
+float3 fromSettle(float3 y,constant Frame &f){
+    float g=y.x+.5*y.z,mean=y.x-.5*y.z; // of red and blue
+    float3 c=max(float3(mean+.5*y.y,g,mean-.5*y.y),float3(0.));
+    return c/max(1.-dot(c,float3(.25,.5,.25))*f.live.y,.004f);
+}
+kernel void settle(uint2 xy [[thread_position_in_grid]],constant Frame &f [[buffer(0)]],
+       texture2d<half,access::read> hdr [[texture(0)]],texture2d<half> past [[texture(1)]],
+       texture2d<half,access::write> out [[texture(2)]],depth2d<float,access::read> depth [[texture(3)]],
+       texture2d<half,access::read> motion [[texture(4)]]){
+    constexpr sampler tap(coord::normalized,address::clamp_to_edge,filter::linear);
+    float2 size=f.viewport.xy,uv=(float2(xy)+.5)/size;
+    float4 now=float4(hdr.read(xy));
+    float3 mean=0.,square=0.,lo=1.e4,hi=-1.e4,c=0.;
+    float nearest=-1.;uint2 at=xy;
+    for(int j=-1;j<=1;j++)for(int i=-1;i<=1;i++){
+        uint2 q=uint2(clamp(float2(xy)+float2(float(i),float(j)),float2(0.),size-1.));
+        float3 s=toSettle(float3(hdr.read(q).rgb),f);
+        mean+=s;square+=s*s;
+        if(i==0&&j==0)c=s;
+        if(i==0||j==0){lo=min(lo,s);hi=max(hi,s);}
+        float z=depth.read(q);
+        if(z>nearest){nearest=z;at=q;}
+    }
+    mean/=9.;
+    float3 spread=sqrt(max(square/9.-mean*mean,0.));
+    // Sky and river are not in the motion picture: follow the view alone.
+    float3 v=viewVector(float2(xy)+f.viewport.zw,f);
+    float2 moved;
+    bool water=v.y<0.&&(nearest<=0.||f.eye.y+v.y*nearPlane(f)/nearest<0.);
+    if(water)moved=travelled((float2(xy)+.5+f.viewport.zw),f.eye.xyz-v*(f.eye.y/v.y),f);
+    else if(nearest<=0.)moved=travelled((float2(xy)+.5+f.viewport.zw),f.eye.xyz+unit(v)*6.e4,f);
+    else moved=float2(motion.read(at).xy);
+    float2 was=uv-moved;
+    if(f.pose.z<1.5||any(was<0.)||any(was>1.)){out.write(half4(now),xy);return;}
+    // A sharp cubic filter in five taps keeps the past from blurring as it is carried along.
+    float2 p=was*size,mid=floor(p-.5)+.5,t=p-mid;
+    float2 w0=t*(-.5+t*(1.-.5*t)),w1=1.+t*t*(-2.5+1.5*t),w2=t*(.5+t*(2.-1.5*t)),w3=t*t*(-.5+.5*t),w12=w1+w2;
+    float2 a=(mid-1.)/size,b=(mid+w2/w12)/size,d=(mid+2.)/size;
+    float4 sum=float4(float3(past.sample(tap,b,level(0.)).rgb),1.)*(w12.x*w12.y);
+    sum+=float4(float3(past.sample(tap,float2(b.x,a.y),level(0.)).rgb),1.)*(w12.x*w0.y);
+    sum+=float4(float3(past.sample(tap,float2(a.x,b.y),level(0.)).rgb),1.)*(w0.x*w12.y);
+    sum+=float4(float3(past.sample(tap,float2(d.x,b.y),level(0.)).rgb),1.)*(w3.x*w12.y);
+    sum+=float4(float3(past.sample(tap,float2(b.x,d.y),level(0.)).rgb),1.)*(w12.x*w3.y);
+    float3 old=toSettle(max(sum.rgb/sum.a,float3(0.)),f);
+    float speed=length(moved*size);
+    float room=mix(1.7,1.05,saturate(speed*.25));
+    lo=max(lo-spread*.25,mean-spread*room);hi=min(hi+spread*.25,mean+spread*room);
+    // Clip towards the middle of the box, which keeps the hue.
+    float3 half_=max((hi-lo)*.5,float3(1.e-4)),off=old-(hi+lo)*.5,over=abs(off)/half_;
+    float most=max(over.x,max(over.y,over.z));
+    if(most>1.)old=(hi+lo)*.5+off/most;
+    float fresh=max(1./f.pose.z,mix(.065,.13,saturate(speed*.12)));
+    out.write(half4(half3(min(fromSettle(mix(old,c,fresh),f),float3(48.))),half(now.w)),xy);
+}
+// The brightness that the average of a picture settles at: a street by day, one after dark, or the tunnel.
+float middle(constant Frame &f){return mix(mix(.20,.060,f.beam.w),.075,f.boreLight.z);}
 kernel void highlights(uint2 xy [[thread_position_in_grid]],constant Frame& f [[buffer(0)]],
        texture2d<half,access::read> hdr [[texture(0)]],texture2d<half,access::write> glow [[texture(1)]]){
-    float3 sum=0.;
+    float3 sum=0.;float meter=0.; // alpha carries the average brightness for the exposure
     for(uint i=0;i<4;i++)for(uint j=0;j<4;j++){
-        float3 c=float3(hdr.read(min(4*xy+uint2(i,j),uint2(f.viewport.xy)-1)).rgb);
-        sum+=max(c-.61,0.);
+        float4 q=float4(hdr.read(min(4*xy+uint2(i,j),uint2(f.viewport.xy)-1)));
+        float3 c=q.rgb;
+        // Expose for the street: the dark cabin around the driver counts as neither bright nor dark.
+        meter+=log2(q.w<-.01&&f.live.x>.5?middle(f)/f.live.y:dot(c,float3(.21,.72,.07))+1.e-4);
+        sum+=max(c-(f.live.x>.5?1.1/f.live.y:.61),0.);
     }
-    glow.write(half4(half3(sum/16.),1.h),xy);
+    glow.write(half4(half3(sum/16.),half(meter/16.)),xy);
 }
 float3 filmic(float3 x){
     float3 a=x*(2.51*x+.03);
@@ -1088,6 +1395,7 @@ float3 filmic(float3 x){
 // stay on their panes when looking around. Trim is masked in the HDR pass.
 float3 autoGlass(float3 c,float2 uv,float sunlit,float2 delta,constant Frame &f,texture2d<half> hdr){
     constexpr sampler tap(coord::normalized,address::clamp_to_edge,filter::linear);
+    float k=f.live.x>.5?.42/f.live.y:1.; // the glass effects were set for the filmed exposure
     float3 dir=unit(viewVector(uv*f.viewport.xy-.5,f));
     float3 d=transform(dir,-f.driver.w);
     d.yz=spin(d.yz,-f.controls.z);
@@ -1115,9 +1423,10 @@ float3 autoGlass(float3 c,float2 uv,float sunlit,float2 delta,constant Frame &f,
     float glare=sunlit*nearSun;
     float halo=exp(-length(delta)*12.);
     float trail=exp(-abs(delta.y+.004)*178.-abs(delta.x)*6.8);
-    c+=float3(1.,.63,.29)*sunlit*(halo*(.19+.17*film)+.074*trail);
-    c+=float3(1.,.705,.45)*glare*(.016+.029*wipe+.31*dust);
-    c+=float3(.024,.034,.042)*sky*(.11+.26*film+incidence);
+    float3 warm=f.live.x>.5?f.beam.rgb/max(f.beam.r,1.e-3f):float3(1.,.66,.36);
+    c+=(f.live.x>.5?warm:float3(1.,.63,.29))*k*sunlit*(halo*(.19+.17*film)+.074*trail);
+    c+=(f.live.x>.5?warm:float3(1.,.705,.45))*k*glare*(.016+.029*wipe+.31*dust);
+    c+=float3(.024,.034,.042)*k*sky*(.11+.26*film+incidence);
     if(windshield){
         // Reflect down to the padded dashboard. Reproject its lit surfaces
         // onto this frame, rejecting traffic, sky and the mirrors. Continue
@@ -1136,14 +1445,34 @@ float3 autoGlass(float3 c,float2 uv,float sunlit,float2 delta,constant Frame &f,
         float visible=smoothstep(0.,.04,min(min(pt.x,pt.y),min(1.-pt.x,1.-pt.y)))*step(dash.w,-.12);
         float vent=exp(-sq((z+.662)*57.))*(1.-smoothstep(.56,.67,abs(hit.x)));
         float seam=exp(-sq((z+.497)*153.));
-        float3 leather=float3(.046,.039,.031)*(.85+.34*film-.68*vent+.92*seam)*sky;
-        float3 reflected=mix(leather,min(dash.rgb,.098)*.85+.47*leather,visible*.65);
+        float3 leather=float3(.046,.039,.031)*k*(.85+.34*film-.68*vent+.92*seam)*sky;
+        float3 reflected=mix(leather,min(dash.rgb,float3(.098*k))*.85+.47*leather,visible*.65);
         c+=reflected*patch*(.24+.46*sunlit+.71*incidence);
     }else{
         float trim=exp(-sq((pane.y-1.079+.042*pane.z)*56.));
-        c+=float3(.019,.019,.018)*(.19+.66*trim+incidence)*sky;
+        c+=float3(.019,.019,.018)*k*(.19+.66*trim+incidence)*sky;
     }
     return c;
+}
+// Settle stair-steps on high-contrast edges along their own direction (FXAA).
+float toneLuma(float3 c,float exposure){c*=exposure;c=c/(1.+c);return dot(c,float3(.299,.587,.114));}
+float3 smoothEdges(float2 uv,float3 centre,constant Frame &f,texture2d<half> hdr){
+    constexpr sampler tap(coord::normalized,address::clamp_to_edge,filter::linear);
+    float2 t=1./f.viewport.xy;float e=f.live.y;
+    float m=toneLuma(centre,e);
+    float n=toneLuma(float3(hdr.sample(tap,uv+float2(0.,-t.y),level(0.)).rgb),e),s=toneLuma(float3(hdr.sample(tap,uv+float2(0.,t.y),level(0.)).rgb),e);
+    float a=toneLuma(float3(hdr.sample(tap,uv+float2(t.x,0.),level(0.)).rgb),e),w=toneLuma(float3(hdr.sample(tap,uv-float2(t.x,0.),level(0.)).rgb),e);
+    float lo=min(m,min(min(n,s),min(a,w))),hi=max(m,max(max(n,s),max(a,w)));
+    if(hi-lo<max(.02f,hi*.10f))return centre;
+    float ne=toneLuma(float3(hdr.sample(tap,uv+float2(t.x,-t.y),level(0.)).rgb),e),sw=toneLuma(float3(hdr.sample(tap,uv+float2(-t.x,t.y),level(0.)).rgb),e);
+    float nw=toneLuma(float3(hdr.sample(tap,uv-t,level(0.)).rgb),e),se=toneLuma(float3(hdr.sample(tap,uv+t,level(0.)).rgb),e);
+    float2 dir=float2(-((nw+ne)-(sw+se)),(nw+sw)-(ne+se));
+    float small=max((nw+ne+sw+se)*.03125f,.0078f);
+    dir=clamp(dir/(min(abs(dir.x),abs(dir.y))+small),float2(-8.),float2(8.))*t;
+    float3 p=.5*(float3(hdr.sample(tap,uv+dir*(1./3.-.5),level(0.)).rgb)+float3(hdr.sample(tap,uv+dir*(2./3.-.5),level(0.)).rgb));
+    float3 q=p*.5+.25*(float3(hdr.sample(tap,uv-dir*.5,level(0.)).rgb)+float3(hdr.sample(tap,uv+dir*.5,level(0.)).rgb));
+    float l=toneLuma(q,e);
+    return l<lo||l>hi?p:q;
 }
 kernel void grade(uint2 xy [[thread_position_in_grid]],constant Frame &f [[buffer(0)]],
            texture2d<half> hdr [[texture(0)]],texture2d<half> glow [[texture(1)]],
@@ -1154,6 +1483,18 @@ kernel void grade(uint2 xy [[thread_position_in_grid]],constant Frame &f [[buffe
     uv-=q*r2*.008;
     float4 beauty=float4(hdr.sample(tap,uv,level(0)));
     float3 c=beauty.rgb;
+    bool live=f.live.x>.5;
+    if(live&&beauty.w>-.01){
+        if(f.pose.w<.5)c=smoothEdges(uv,c,f,hdr);
+        else{
+            // Give back the edge contrast that averaging over frames takes away.
+            float2 t=1./f.viewport.xy;
+            float3 a=float3(hdr.sample(tap,uv+float2(0.,-t.y),level(0.)).rgb),b=float3(hdr.sample(tap,uv+float2(0.,t.y),level(0.)).rgb);
+            float3 d=float3(hdr.sample(tap,uv+float2(t.x,0.),level(0.)).rgb),e=float3(hdr.sample(tap,uv-float2(t.x,0.),level(0.)).rgb);
+            float3 lo=min(c,min(min(a,b),min(d,e))),hi=max(c,max(max(a,b),max(d,e)));
+            c=clamp(c+(c-(a+b+d+e)*.25)*.42,lo,hi);
+        }
+    }
     float sunlit=0.;
     float2 lens=uv;
     if(f.driveInfo.x>0.){
@@ -1167,6 +1508,7 @@ kernel void grade(uint2 xy [[thread_position_in_grid]],constant Frame &f [[buffe
         // The direct solar streak can wink through leaves, while the veil
         // and cabin respond to a much larger patch of the bright sky.
         float broad=float(glow.sample(tap,disc,level(footprint+3.1)).r);
+        if(live){flux*=f.live.y*1.5;broad*=f.live.y*1.5;}
         float skyFill=smoothstep(.016,.79,broad);
         sunlit=.85*skyFill+.15*smoothstep(.54,4.2,flux);
         float inView=smoothstep(.05,.35,solar)*(1.-smoothstep(.46,.56,max(abs(disc.x-.5),abs(disc.y-.5))))*f.sun.w;
@@ -1187,14 +1529,14 @@ kernel void grade(uint2 xy [[thread_position_in_grid]],constant Frame &f [[buffe
             float wet=beauty.w*(.10+.56*pow5(saturate(1.+d.y)));
             c=mix(c,reflected,wet);
         }
-        float r=length(delta);
-        c+=float3(1.,.48,.17)*sunlit*(.135*exp(-5.*r)+.30*exp(-16.*r));
-        c+=float3(.34,.36,.49)*smoothstep(.54,4.2,flux)*exp(-abs(delta.y)*570.-abs(delta.x)*8.)*.42;
+        float r=length(delta),film_=live?.42/f.live.y:1.;
+        c+=(live?f.beam.rgb/max(f.beam.r,1.e-3f):float3(1.,.48,.17))*film_*sunlit*(.135*exp(-5.*r)+.30*exp(-16.*r));
+        c+=float3(.34,.36,.49)*film_*smoothstep(.54,4.2,flux)*exp(-abs(delta.y)*570.-abs(delta.x)*8.)*.42;
         // Specks on the windscreen catch the sun near the axis of the lens.
         float motes=smoothstep(.78,.97,noise(lens*float2(840.,470.)));
         if(f.driveInfo.x==1.)c+=float3(.15,.09,.05)*exp(-r*9.)*sunlit*motes;
         float2 ghost=(uv-.5+(disc-.5)*.72)*float2(1.,f.up.w);
-        c+=float3(.025,.061,.058)*sunlit*exp(-sq(length(ghost)*24.));
+        c+=float3(.025,.061,.058)*film_*sunlit*exp(-sq(length(ghost)*24.));
         float t=f.eye.w;
         lens=.5+(uv-.5)*.986+float2(.0016*sin(t*2.24),.0021*sin(t*6.1)+.001*sin(t*13.7));
         if(f.driveInfo.z>0.){
@@ -1215,14 +1557,35 @@ kernel void grade(uint2 xy [[thread_position_in_grid]],constant Frame &f [[buffe
             float4 reflection=cabin.sample(tap,float2(lens.x,.766+(.84-lens.y)*.78));
             c+=reflection.rgb*.045*smoothstep(.43,.89,uv.y)*(.4+sunlit);
         }
-        c*=float3(1.23,1.12,1.01);
-        c*=mix(float3(.54,.71,.78),float3(1.),smoothstep(-.05,.33,uv.y));
+        if(!live){
+            c*=float3(1.23,1.12,1.01);
+            c*=mix(float3(.54,.71,.78),float3(1.),smoothstep(-.05,.33,uv.y));
+        }
         lens.y-=.016*smoothstep(23.,39.,t);
         lens.x+=.025*smoothstep(23.,39.,t)-.028*smoothstep(1.,5.,t)*(1.-smoothstep(5.,10.,t));
     }
     float3 bloom=0.;
     for(int i=0;i<6;i++)bloom+=float3(glow.sample(tap,uv,level(float(i)+.6)).rgb)*(.026-i*.0026);
     for(int j=-4;j<=4;j++)bloom+=float3(glow.sample(tap,uv+float2(.011*j,0),level(2)).rgb)*float3(.0008,.0014,.0025);
+    if(live){
+        // One stop of latitude either side of the exposure set on the CPU, then a photographic curve.
+        float3 soft=0.;
+        for(int i=1;i<6;i++)soft+=float3(glow.sample(tap,uv,level(float(i))).rgb)*.2;
+        c+=soft*(.035+.05*f.beam.w)*min(1.f,2.2/max(f.live.y,.3f));
+        // The lens opens up in shade and closes down in glare, part of the way as eyes do.
+        float seen=exp2(float(glow.sample(tap,float2(.5),level(24.)).a))*f.live.y;
+        c*=f.live.y*clamp(pow(middle(f)/max(seen,1.e-4f),.58),.5,3.4)*(1.-.36*r2);
+        float l=dot(c,float3(.2126,.7152,.0722));
+        // Open the shadows as a camera's own processing does.
+        c=max(mix(float3(l),c,1.04),float3(0.))*(1.+(.75-.55*f.beam.w)*exp(-7.*l));
+        c=film(c);
+        float h=smoothstep(.72,1.15,max(c.r,max(c.g,c.b)));
+        c=mix(c,float3(dot(c,float3(.3,.59,.11))),h*.35);
+        c=select(1.055*pow(max(c,float3(1.e-6)),float3(1./2.4))-.055,c*12.92,c<=float3(.0031308));
+        c+=(hash21(float2(xy)+fract(f.eye.w*1.17)*64.)-.5)*.010;
+        out.write(half4(half3(c),1.h),xy);
+        return;
+    }
     c+=bloom*float3(1.2,1.,.94);
     float exposure=mix(.78,1.52,f.forward.w)*(.98-.32*r2)*(.97-.003*f.settings.w);
     c*=exposure;

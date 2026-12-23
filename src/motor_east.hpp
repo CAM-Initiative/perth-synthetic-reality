@@ -299,14 +299,15 @@ inline void eastRiverside(std::vector<float> &mesh, const World &world, std::vec
     signalWarning(Masonry{mesh, at(951, median(951), .11f), along}, @"VICTORIA AV");
 
     // The opening view looks across the water between the two signals
-    // controlling the right turn from Plain Street.
-    furniture(mesh, 1, at(1734.72f, 391.14f, .032f), -across);
-    furniture(mesh, 1, at(1742.38f, 393.91f, .032f), -across);
-
-    // The left head and its control cabinet are beside the crossing at
-    // Victoria Avenue. The street layer supplies the opposite head.
-    furniture(mesh, 1, at(869, drive::center(869) + 6.46f, .117f), along);
-    furniture(mesh, 1, at(850, drive::center(850) + 6.46f, .117f), along);
+    // controlling the right turn from Plain Street. The left head and its
+    // control cabinet are beside the crossing at Victoria Avenue. With the
+    // general streets come signals that work, so these stay away.
+    if (!world.streets) {
+        furniture(mesh, 1, at(1734.72f, 391.14f, .032f), -across);
+        furniture(mesh, 1, at(1742.38f, 393.91f, .032f), -across);
+        furniture(mesh, 1, at(869, drive::center(869) + 6.46f, .117f), along);
+        furniture(mesh, 1, at(850, drive::center(850) + 6.46f, .117f), along);
+    }
     Masonry box{mesh, at(873, drive::center(873) + 8.3f), along};
     box.box(0, 0, .27f, .67f, 1.36f, .54f, {.847f, .83f, .764f});
     box.box(0, 1.36f, .3f, .725f, .045f, .6f, silver);

@@ -26,6 +26,18 @@ The [photo guide](references/ATTRIBUTION.md) has individual source, author and l
 
 The native interactive cockpit, mirror, vehicles, icon and engine audio are procedural. The local Mac app includes SDL and libjpeg-turbo. Their notices are in `Contents/Resources/Licenses`.
 
+## The street layer
+
+The files in [`streets/`](streets/README.md) drive the live aerial and street modes.
+
+- **Timetable.** Bus, train and ferry times come from Transperth's published timetable feed. The information is available free of charge from [www.transperth.wa.gov.au](https://www.transperth.wa.gov.au). The project reorganised it and matched it to a street network, so it may contain errors that the original does not. Transperth and the Public Transport Authority of Western Australia neither endorse nor take part in this project. Check their website before you travel.
+- **Map.** Streets, footpaths, crossings, signals, bus stops, buildings and land use © OpenStreetMap contributors, ODbL 1.0. The derived `ground.gz`, `buildings.gz`, `network.gz` and `footways.gz` are available under [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/).
+- **City of Perth.** Kerb lines and the tree survey © City of Perth, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), adapted as described above.
+- **Traffic volumes.** Weekday counts from the [Metropolitan Traffic Digest](https://www.mainroads.wa.gov.au) © Main Roads Western Australia, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), assigned to streets and spread over the day by this project.
+- **People.** Avatars and motion from the [Microsoft Rocketbox Avatar Library](https://github.com/microsoft/Microsoft-Rocketbox), © 2020 Microsoft, [MIT licence](streets/LICENSE-Rocketbox.txt). Meshes and clips were reduced and the textures repacked.
+- **Materials.** Asphalt and lawn start from the Poly Haven CC0 scans listed above. The other materials, the trees, the vehicles and the sounds are synthesised by the code in this repository.
+- **Photographs.** [479 Wikimedia Commons photographs](references/street-photos.json) of Perth's streets, buildings, buses and parks guided shapes, colours and proportions. None of them is included in the project.
+
 ## Film and still credits
 
 Map data © OpenStreetMap contributors, distributed under the Open Database License 1.0. [openstreetmap.org/copyright](https://www.openstreetmap.org/copyright)
@@ -65,6 +77,7 @@ The modified terrain notice is in the film credits above. See [Copernicus DEM te
 | `build/sunset.hdr`, `data/sky.rgba16` | Poly Haven 8K HDR panorama, rotated, remapped in elevation and normalized. [Original download](https://dl.polyhaven.org/file/ph-assets/HDRIs/hdr/8k/industrial_sunset_puresky_8k.hdr). SHA-256 of the source file is `bbc9ac6d2bc103ad7f4b3db6e7736717e0f9c6dc9af3300c2e4fdda9b7a247e8`. |
 | `data/audio40.wav`, `data/audio.wav` | Original deterministic stereo synthesis of rotor, transmission, airflow, cabin and urban layers. No music or third-party audio samples. |
 | `src/quay-map.json` and `portable/` scene assets | Derived map and geometry © OpenStreetMap contributors, ODbL 1.0. Microsoft building data, Copernicus elevation and Poly Haven sky retain the terms above. |
+| `streets/*.gz`, `streets/*.jpg` | Derived from the sources in [The street layer](#the-street-layer) by the scripts in the same folder. |
 | Narrated portrait edition | Synthetic `am_puck` voice from [Kokoro-82M](https://huggingface.co/hexgrad/Kokoro-82M) via [kokoro-onnx](https://github.com/thewh1teagle/kokoro-onnx). Weights downloaded separately. The Claude comparison is the creator’s experience. |
 | GitHub invitation | An original end card with a QR code generated locally. The typography uses macOS system fonts. No fonts are distributed. |
 

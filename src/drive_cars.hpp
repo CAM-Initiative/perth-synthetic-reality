@@ -5,8 +5,11 @@
 
 // Coachwork stations run from the nose (-Z) to the tail (+Z). A sedan,
 // high-riding crossover and long-roof wagon share the same wheelbase.
+// doors: tag the front doors (their side, in the last UV channel) and the block under the cabin (2),
+// so the street fleet can swing them open. Off for the baked and filmed cars.
 static void driveCar(std::vector<float> &vertices, float x, float y, float z, float yawDegrees, V paint,
-                     int model) {
+                     int model, bool doors = false) {
+    float tag = 0;
     const bool suv = model == 1, wagon = model == 2, hatch = suv || wagon;
     const float w = suv ? .971f : .938f, tyre = suv ? .372f : .344f;
     const float sill = suv ? .21f : .155f, lift = suv ? .098f : 0.f;
@@ -65,7 +68,7 @@ static void driveCar(std::vector<float> &vertices, float x, float y, float z, fl
             vertices.insert(vertices.end(),
                             {p.x, p.y, p.z, float(material), n.x, n.y, n.z, energy,
                              glazing ? local.x - 2.f : axleZ == 0 ? 0.f : y + tyre,
-                             glazing ? local.y - lift : axleZ, 0, 0, color.x, color.y, color.z,
+                             glazing ? local.y - lift : axleZ, 0, doors ? tag : 0.f, color.x, color.y, color.z,
                              glazing ? local.z : 0.f});
         }
     };
@@ -137,7 +140,9 @@ static void driveCar(std::vector<float> &vertices, float x, float y, float z, fl
         }
         return Section{t, belt, roof, cab};
     };
+    tag = 2;
     box(V{0, sill + .25f, 0}, V{1.372f, .5f, 4.46f}, black);
+    tag = 0;
     for (float axle : {-1.44f, 1.44f})
         box(V{0, .51f, axle}, V{1.368f, .54f, .86f}, rubber);
     // Densely sample both arcs at the four wheel openings. Also place
@@ -266,6 +271,7 @@ static void driveCar(std::vector<float> &vertices, float x, float y, float z, fl
             for (int k = 0; k < 15; k++) {
                 V col = paint;
                 int mat = 13;
+                tag = k >= 1 && k <= 10 && a.station > -.894f && b.station < .3075f ? s : 0.f;
                 if (k == 0) {
                     col = black;
                     mat = 0;
@@ -337,6 +343,7 @@ static void driveCar(std::vector<float> &vertices, float x, float y, float z, fl
                 }
             }
         }
+        tag = 0;
         // Shut lines run up to the lower window seal, with a sweep into
         // the rear wheel arch. Form the edge directly on the painted panel.
         for (float station : {-.893f, .306f, 1.16f}) {
@@ -417,6 +424,7 @@ static void driveCar(std::vector<float> &vertices, float x, float y, float z, fl
         quad(a, fin(-.13f, 0, 0), fin(.052f, 0, .094f), c, up, paint, 13);
         quad(b, fin(.068f, 0, 0), fin(.052f, 0, .094f), c, V{0, 0, 1}, rubber);
         for (float t : {.117f, .964f}) {
+            tag = t < .5f ? s : 0.f;
             float h = section(t).belt - .091f;
             auto grip = [&](float f, float v, float depth) {
                 float z = t + .096f * f;
@@ -436,6 +444,7 @@ static void driveCar(std::vector<float> &vertices, float x, float y, float z, fl
                      grip(a * .94f, .78f, .011f), up, chrome, 9);
             }
         }
+        tag = 0;
         // The sill connects the flared lips of both wheel housings.
         for (int k = 0; k < 3; k++) {
             auto rocker = [&](int j, float t) {
@@ -452,6 +461,7 @@ static void driveCar(std::vector<float> &vertices, float x, float y, float z, fl
         }
         // The pedestal grows out of the painted shoulder below the
         // quarter-light, with a tapered rubber foot under the mirror cap.
+        tag = s;
         V foot{s * (w - .078f), .858f + lift, -.664f}, neck{s * .997f, .976f + lift, -.596f};
         auto collar = [&](int i, float f) {
             float a = i * 30.f * rad;
@@ -475,6 +485,7 @@ static void driveCar(std::vector<float> &vertices, float x, float y, float z, fl
                  -dz, paint, 13);
             quad(mirror + a, mirror + b, mirror, mirror, dz, glass, 3);
         }
+        tag = 0;
         for (float axle : {-1.44f, 1.44f}) {
             // Rolled arch surrounds the tyre opening and returns into a
             // dark wheel well. Continue the two ends down to the sill.

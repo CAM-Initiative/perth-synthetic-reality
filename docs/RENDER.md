@@ -16,7 +16,7 @@ brew install sdl2-compat jpeg-turbo ffmpeg uv
 ./build/perth 1280 720 4 432 432 build/first 1 --still
 ```
 
-The smoke test exercises the launcher and both native windows. Run `./build/perth` to choose a mode, `./build/perth flight` to start the aerial viewer, or `./build/perth drive` to start driving. The original `view` command is an alias for `flight`. The still should show Elizabeth Quay with the skyline across the water. The current SDL2 compatibility formula and an existing SDL2 2.x installation are recognised. The production binary was built with SDL 2.32.10. The full renderer also needs a Metal device with ray tracing support.
+The smoke test exercises the launcher and both native windows. Run `./build/perth` to choose a mode, `./build/perth aerial` to fly over the live city, or `./build/perth drive` to start in the street. `./build/perth flight` opens the original film's timeline, and `view` is an alias for it. The still should show Elizabeth Quay with the skyline across the water. The current SDL2 compatibility formula and an existing SDL2 2.x installation are recognised. The production binary was built with SDL 2.32.10. The full renderer also needs a Metal device with ray tracing support.
 
 | Release asset | Contents | When to use it |
 | --- | --- | --- |
@@ -28,32 +28,50 @@ Both ZIPs supplement the Git checkout. The installer verifies [archive hashes](.
 
 ## Drive the city
 
-**Apple silicon Mac.** If you have `Perth.app`, open it in Finder and choose **Drive through Perth**. It contains the city, Metal source, driving data, libraries and licences. The packaged scene works offline. To run from source, install Apple's Command Line Tools, Homebrew, `sdl2-compat` and `jpeg-turbo`. Double-click `Drive Perth.command` to compile and fetch the scene if needed. From a terminal with [the scene installed](#get-the-scene), run `./build.sh && ./build/perth drive`.
+**Apple silicon Mac.** If you have `Perth.app`, open it in Finder and choose **Street** or **Aerial**. It contains the city, Metal source, driving data, libraries and licences. The packaged scene works offline. To run from source, install Apple's Command Line Tools, Homebrew, `sdl2-compat` and `jpeg-turbo`. Double-click `Drive Perth.command` to compile and fetch the scene if needed. From a terminal with [the scene installed](#get-the-scene), run `./build.sh && ./build/perth drive` or `./build/perth aerial`.
 
-| Input | Action |
-| --- | --- |
-| V | Follow the 4.85 km foreshore route from Plain Street to the western map boundary. Any driving input takes over. |
-| B | Start in the left-turn pocket for Barrack Square. Steer left to enter the one-way loop past the DoubleTree and jetty. |
-| W or ↑ · S or ↓ | Accelerate · brake and reverse |
-| A / D or ← / → · Space | Steer · handbrake |
-| C · hold and drag the mouse | Switch cockpit and chase views · look around |
-| M | Pause on the map, choose a road or place name, or open a landmark in 3D |
-| G | Open Street View near the active camera in your browser |
-| N · Q | Fade between sunset and night · toggle 1080p and 720p |
-| Tab · F · H | Hide instruments overlay · full screen · control guide and frame rate |
-| P · R · Esc | Pause or resume · return to Riverside Drive · close panels or quit |
+Both modes share one live city at the current time in Perth. Buses, traffic, lights and people carry on around you in either.
 
-From the right-hand driver's seat, hold the left mouse button and drag to either side to see the wing mirrors. Look farther left to see the passenger seat or drag up to see the visors and roof. Release to face forward. Press **C** and drag sideways for a view of the car from outside. Press **M**, click **Elizabeth Quay**, then **N** to drive towards the lit offices. Losing focus pauses the simulation. Press **P** to resume.
+| Where | Input | Action |
+| --- | --- | --- |
+| In the car | WASD or arrows · Space | Drive and steer · handbrake |
+| | E | Brake to a stop, open the door and step out |
+| | C · V · R | Change camera · hand over to the autopilot · put the car back on the road |
+| On foot | WASD · Shift · Space · mouse | Walk · run · jump · look around |
+| | E | Get in the car, board a bus with its doors open, or step off one |
+| | C | See through your eyes or over the shoulder |
+| In the air | T | Take off from anywhere, or come back to where you were |
+| | WASD · Space and X · Shift | Fly · up and down · faster |
+| | V · Return | Guided flight · land in the street below |
+| Everywhere | M | Map to jump to any street or named place, photo guide and the next buses |
+| | N · [ and ] | Now, noon, golden hour, night · 15 minutes back or on |
+| | B · G | Go to the Barrack Square jetty · open Street View near the camera |
+| | P · Q · F · Tab · H · Esc | Pause · detail · full screen · hide the display · help · close or quit |
 
-The **Photo guide** contains eleven [licensed photographs](../references/ATTRIBUTION.md). Use the arrows to pick one. Select **View in 3D and drive nearby** to see that site in the renderer. The camera can sit over water or in a pedestrian area for this view. Press **W** to drive from the nearby lane or **C** to return to the car. Ordinary map clicks go straight to the car. Use **N** at Elizabeth Quay Bridge to compare the evening lighting.
+### What to try
+
+- **Catch a bus.** Walk to a stop. The sign lists the next departures from the published timetable. When the doors open, stand by the front door and press **E**. You get a window seat and can look around until you press **E** at a later stop.
+- **Cross at the lights.** Pedestrians wait for the green figure and drivers give way when they turn. Your own car is bound by nothing but physics.
+- **Drive under Northbridge.** Open the map (**M**), click Graham Farmer Freeway east of the city and head west. The road drops into the Northbridge Tunnel and comes up near the Mitchell Freeway 1.6 km later. The lamps by the entrance are brighter than those farther in, as your eyes need time to get used to the dark.
+- **Walk up to somebody.** Clothes and faces sharpen as you come close. People keep out of your way, so choose somebody who waits for a bus or stands talking.
+- **Leave the car in the way.** Drivers wait, sound the horn, then steer round it if there is room.
+- **Hit something.** Panels crumple where they are struck, glass and sparks fly, tyres leave marks, and light poles, signs and small signals fall. **R** returns an undamaged car.
+- **Climb the DNA Tower.** It stands just off Forrest Drive in Kings Park, and the map (**M**) takes you to the nearest street. Take either stair. The upper one reaches the lookout above the Broadwalk.
+- **Watch the evening.** Shop windows, offices and street lights come on as the sun goes down, and offices empty later at night.
+
+The [physics](../src/street_physics.hpp) runs at 240 steps a second. Each wheel has a spring, a damper and a tyre that loses grip progressively and rolls over a kerb or a seam in the road, and the engine drives through gears. The test sedan reaches 100 km/h in 8.5 seconds and stops from there in 42 metres. The [traffic](../src/street_traffic.hpp), [bus](../src/street_transit.hpp), [signal](../src/street_signals.hpp) and [crowd](../src/street_life.hpp) code each have a short description at the top. The [data guide](../streets/README.md) lists sources and says what is estimated.
+
+From the right-hand driver's seat, hold the left mouse button and drag to either side to see the wing mirrors. Look farther left to see the passenger seat or drag up to see the visors and roof. Release to face forward. Losing focus pauses the simulation. Press **P** to resume.
+
+The **Photo guide** contains eleven [licensed photographs](../references/ATTRIBUTION.md). Use the arrows to pick one. Select **View in 3D and drive nearby** to see that site in the renderer. The camera can sit over water or in a pedestrian area for this view. Press **W** to drive from the nearby lane or **C** to return to the car. Ordinary map clicks go straight to the car.
 
 **G** and the map's **Street View** button open a [Google Maps panorama URL](https://developers.google.com/maps/documentation/urls/get-started#street-view-action). This shares the active camera’s position, heading, pitch and field of view with Google when requested. To compare a photo location, use **View in 3D and drive nearby** first. Browsing photos alone leaves the 3D camera in place. It needs internet access and sends no device GPS reading. The nearest available panorama may be offset or missing. Google imagery stays in the browser. The simulation, map and photo guide work offline.
 
-The [native simulation](../src/motor_world.hpp) reads the same data as [PR #1](https://github.com/elcronos/perth-synthetic-reality/pull/1). The native map traces 19,572 drivable segments over 182.6 km, including the 309 m Barrack Square loop. It omits three impassable spans from the shared data. The simulation runs left-hand traffic with 160 moving cars, 1,404 parked off the road and 268 in mapped kerbside bays in this snapshot. The vehicle stays within the mapped carriageways, with extra room to steer at junctions. The Narrows crossing distinguishes the upper and lower roads. Kerbside cars block the player and traffic. Off-street cars, trees and street furniture are decorative.
+The films, the foreshore cruise and the proof stills still use the [first native simulation](../src/motor_world.hpp), which reads the same data as [PR #1](https://github.com/elcronos/perth-synthetic-reality/pull/1). Its map traces 19,572 drivable segments over 182.6 km, including the 309 m Barrack Square loop, with 160 moving cars. In the live modes the [street layer](../streets/README.md) takes over inside its region: physics on every surface, not just the mapped carriageways, up to 260 vehicles within 430 metres, and parked cars that can be pushed.
 
 ![A sedan and crossover staged side by side on Riverside Drive](images/riverside-fleet.jpg)
 
-The [street layer](../geo/README.md) uses OpenStreetMap features and [City of Perth tree records](https://catalogue.data.wa.gov.au/dataset/perth-trees-in-the-city). The renderer matches ground materials to land use, adds kerbs and pavements, and places shop names near mapped businesses. The [architectural studies](../src/motor_heritage.hpp) use measured map footprints and photo references for Perth Station, Parliament House, Perth Mint, the Brass Monkey, the State War Memorial and [Wellington Buildings](../src/motor_wellington.hpp). The renderer omits pedestrian models. Some source photos contain people. The open data spans different dates, and the scene estimates lane widths, facade details, building heights, tree sizes, traffic and lighting. The map is for exploring the model.
+The [street layer](../geo/README.md) uses OpenStreetMap features and [City of Perth tree records](https://catalogue.data.wa.gov.au/dataset/perth-trees-in-the-city). The renderer matches ground materials to land use, adds kerbs and pavements, and places shop names near mapped businesses. The [architectural studies](../src/motor_heritage.hpp) use measured map footprints and photo references for Perth Station, Parliament House, Perth Mint, the Brass Monkey, the State War Memorial and [Wellington Buildings](../src/motor_wellington.hpp). Some source photos contain people. The open data spans different dates, and the scene estimates lane widths, facade details, building heights, tree sizes, traffic and lighting. The map is for exploring the model.
 
 The [3D interior](../src/motor_interior.hpp) rotates the wheel with the steering rack. The [cockpit camera](../src/motor_ride.hpp) follows the road grade and damps short bumps and braking motion. Each visible mirror uses a separate live view of the street and traffic behind the car. Mirror angles approximate the view from the driver's seat. Low sunlight catches the windscreen and side glass as you turn. Wet asphalt and cabin reflections use the current frame and can lose detail at the screen edges. The [4K Riverside Drive film](#drive-into-perth-at-sunset) uses this same cabin.
 
@@ -100,14 +118,14 @@ Run the following checks from the repository root. The app tests open temporary 
 | --- | --- |
 | Compile both modes and open the launcher | `./build.sh && ./build/perth` |
 | Exercise both launcher buttons, the flight timeline and the driving window | `./build/perth test` |
-| Run CPU geometry, traffic, signal, cruise and cabin tests | `./scripts/test-foreshore.sh` |
+| Run CPU geometry, traffic, signal, cruise, cabin and street-layer tests | `./scripts/test-foreshore.sh` |
 | Check the browser simulation with Node.js | `node --test tests/js/*.mjs` |
 | Check baked roads, collisions, signs and photo data | `.venv/bin/python -m pytest -q tests` |
 | Check the kerb survey with the [geography environment](../geo/README.md) | `geo/.venv/bin/python -m unittest geo.test_road_widths` |
 
 Install pytest in the [production environment](#prepare-the-production-tools) with `uv pip install --python .venv/bin/python pytest` before running the Python suite. The native and browser tests use the small data files in the checkout. The launcher, proof stills and films also need the [full scene](#get-the-scene).
 
-The [signal plan](../src/motor_signals.hpp) controls both directions at Riverside Drive and Barrack Street, Barrack Street and The Esplanade, and The Esplanade and William Street. The cruise and AI traffic read the same phases as the Metal renderer. The timing is illustrative. Other heads remain fixed, and a human driver retains control of the pedals. The [route test](../tests/foreshore.mm) checks the stop and release at three update rates. The [geometry test](../tests/road_signals.mm) checks the lens order, visible direction and circular sign outlines.
+The [signal plan](../src/motor_signals.hpp) controls both directions at Riverside Drive and Barrack Street, Barrack Street and The Esplanade, and The Esplanade and William Street. The cruise and AI traffic read the same phases as the Metal renderer. The timing is illustrative. This plan drives the films and the cruise. In the live modes every mapped signal runs from the [street layer's plan](../src/street_signals.hpp), and a human driver retains control of the pedals. The [route test](../tests/foreshore.mm) checks the stop and release at three update rates. The [geometry test](../tests/road_signals.mm) checks the lens order, visible direction and circular sign outlines. The [street test](../tests/street_life.mm) measures the car's performance and crashes, checks every signal for conflicting greens, runs traffic in three districts, drives the car on its springs through the Northbridge Tunnel both ways and along 88 random routes to find any step that would kick it, compares bus numbers by hour, climbs the DNA Tower, and drives, walks, flies and rides a bus.
 
 After `./build/perth drive proof`, compare `build/motor/barrack-red.jpg` with `barrack-green.jpg` and `barrack-stop-line.jpg`. To render just the [24-second junction clip](https://elcronos.github.io/perth-synthetic-reality/films/barrack-street/), run `./scripts/drive-demo.sh junction`. It replays the first 116 seconds of physics, records the next 24 seconds and briefly switches to a chase view to show the car behind the line. The output is `film/Perth - Barrack Street.mp4`.
 
