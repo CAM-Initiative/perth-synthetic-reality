@@ -425,6 +425,7 @@ fragment Surface materials(Interpolants in [[stage_in]],texture2d<float> map [[t
         inhabited*=mix(.66,officeLight,resolvable);
         emission=glass*inhabited*(.015+1.28*night*night)*mix(.35,1.62,pane);
         if(f.driveInfo.x>0.) emission+=.44*glass*inhabited*step(.58,suite)*pane;
+        if(f.live.x>.5)emission*=.04+.96*saturate(f.bounce.w*1.6); // room lights hardly show against the sun outside
         N=unit(N+float3(pane-.5,level-.5,suite-.5)*.012*resolvable);
     }else if(m==3){
         if(param>=40. && uv.x<0.){
@@ -457,11 +458,12 @@ fragment Surface materials(Interpolants in [[stage_in]],texture2d<float> map [[t
             float3 surface;
             if(tag==2 || tag==3 || tag==9){
                 surface=parkGrass(p.xz,N,turf,turfNormal);
-                if(f.live.x>.5)surface=mix(float3(dot(surface,float3(.33))),surface,.80)*float3(.57,.58,1.08);
+                if(f.live.x>.5)surface=mix(float3(dot(surface,float3(.33))),surface,.80)*float3(.72,.57,.85);
                 if(tag==3)surface*=.52;
                 if(tag==9)surface=mix(surface,c,.56);
             }else if(tag==6){
                 surface=redPath(p.xz,N,aggregate,relief,cracks,float3(.245,.058,.032));
+                if(f.live.x>.5)surface=mix(float3(dot(surface,float3(.3,.6,.1))),surface,.62);
             }else if(tag==4||tag==8){
                 surface=float3(.073,.075,.079)*(.83+.48*grit+.34*patches);
             }else if(tag==7){
@@ -493,6 +495,7 @@ fragment Surface materials(Interpolants in [[stage_in]],texture2d<float> map [[t
             if(detail<.36&&abs(dot(N,unit(p-f.eye.xyz)))<.75)pierce();
         }
         c*=mix(.47,1.48,detail)*(.82+.36*noise(seed*.61));
+        if(f.live.x>.5)c=mix(float3(dot(c,float3(.3,.6,.1))),c,.80)*float3(1.02,.80,.92); // olive, like the street trees
         N=unit(N+float3(detail-.5,.16,noise(seed*1.6)-.5)*.86);
     }else if(m==42){
         // The driver, traffic and all heads share the CPU signal plan.
@@ -563,9 +566,10 @@ fragment Surface materials(Interpolants in [[stage_in]],texture2d<float> map [[t
         N=unit(float3(.235*slope.x,1.,-.235*slope.y));
     }else if(m==27){
         c=parkGrass(p.xz,N,turf,turfNormal);
-        if(f.live.x>.5)c=mix(float3(dot(c,float3(.33))),c,.80)*float3(.57,.58,1.08);
+        if(f.live.x>.5)c=mix(float3(dot(c,float3(.33))),c,.80)*float3(.72,.57,.85);
     }else if(m==38){
         c=redPath(p.xz,N,aggregate,relief,cracks,c);
+        if(f.live.x>.5)c=mix(float3(dot(c,float3(.3,.6,.1))),c,.62);
     }else if(m==39){
         // Exposed flecks of quartz and mica in the station's polished stone.
         float fleck=noise(seed*127.);
@@ -789,6 +793,8 @@ fragment Surface materials(Interpolants in [[stage_in]],texture2d<float> map [[t
         c*=1.-.68*amount;
         if(m==27)c=mix(c,float3(.052,.031,.018),amount*.55);
     }
+    // The older models were painted for an amber sunset. In white daylight the same paint looks stronger than it is.
+    if(f.live.x>.5&&m!=5&&m!=6&&m!=7&&m!=14&&m!=27&&m!=38&&(m<18||m>22))c=mix(float3(dot(c,float3(.3,.6,.1))),c,.78);
     Surface result;
     result.base=half4(half3(c),half(glass));
     result.normal=half4(half2(N.xy),half((N.z<0.?-1.:1.)*(m+1)),half(emission));
@@ -1326,8 +1332,10 @@ kernel void highlights(uint2 xy [[thread_position_in_grid]],constant Frame& f [[
        texture2d<half,access::read> hdr [[texture(0)]],texture2d<half,access::write> glow [[texture(1)]]){
     float3 sum=0.;float meter=0.; // alpha carries the average brightness for the exposure
     for(uint i=0;i<4;i++)for(uint j=0;j<4;j++){
-        float3 c=float3(hdr.read(min(4*xy+uint2(i,j),uint2(f.viewport.xy)-1)).rgb);
-        meter+=log2(dot(c,float3(.21,.72,.07))+1.e-4);
+        float4 q=float4(hdr.read(min(4*xy+uint2(i,j),uint2(f.viewport.xy)-1)));
+        float3 c=q.rgb;
+        // Expose for the street: the dark cabin around the driver counts as neither bright nor dark.
+        meter+=log2(q.w<-.01&&f.live.x>.5?mix(.20,.060,f.beam.w)/f.live.y:dot(c,float3(.21,.72,.07))+1.e-4);
         sum+=max(c-(f.live.x>.5?1.1/f.live.y:.61),0.);
     }
     glow.write(half4(half3(sum/16.),half(meter/16.)),xy);
@@ -1523,8 +1531,8 @@ kernel void grade(uint2 xy [[thread_position_in_grid]],constant Frame &f [[buffe
         float seen=exp2(float(glow.sample(tap,float2(.5),level(24.)).a))*f.live.y;
         c*=f.live.y*clamp(pow(mix(.20,.060,f.beam.w)/max(seen,1.e-4f),.58),.5,3.4)*(1.-.36*r2);
         float l=dot(c,float3(.2126,.7152,.0722));
-        // Open the shadows as a camera's own processing does, then keep their colour.
-        c=max(mix(float3(l),c,1.10),float3(0.))*(1.+(.75-.55*f.beam.w)*exp(-7.*l));
+        // Open the shadows as a camera's own processing does.
+        c=max(mix(float3(l),c,1.04),float3(0.))*(1.+(.75-.55*f.beam.w)*exp(-7.*l));
         c=film(c);
         float h=smoothstep(.72,1.15,max(c.r,max(c.g,c.b)));
         c=mix(c,float3(dot(c,float3(.3,.59,.11))),h*.35);

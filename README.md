@@ -102,12 +102,13 @@ The [street layer](streets/README.md) covers 6.2 by 5.1 km of the CBD, Northbrid
 - **Buses.** Transperth services follow their real routes at the published times for the day and hour. Wait at a stop, board through the front door and take a seat by the window.
 - **Traffic and people.** 174 signalised junctions control cars, buses and pedestrians. Volumes start from Main Roads traffic counts.
 - **Kings Park.** The escarpment follows its mapped edge, with Fraser Avenue, the State War Memorial and its lookout above the river. Climb the 101 steps of the DNA Tower or walk the Broadwalk.
+- **Daylight.** The sun and sky follow the clock, balanced to white as in a camera. Lawns, leaves, brick and asphalt were matched to photographs taken under a blue sky.
 - **Trees.** City of Perth survey positions and species, with lemon-scented gums along Fraser Avenue. Leaves shade each other and throw flecks of light on the ground.
 
 | | |
 | --- | --- |
 | ![The city and the river from the lookout in Kings Park](docs/images/street/kings-park.jpg) | ![Shoppers under the plane trees of Hay Street Mall beside London Court](docs/images/street/hay-street-mall.jpg) |
-| ![Driving behind route 935 under the gums of Fraser Avenue](docs/images/street/fraser-avenue.jpg) | ![A red car against a light pole that it has knocked over](docs/images/street/crash.jpg) |
+| ![Fraser Avenue and its lemon-scented gums from the driver's seat](docs/images/street/fraser-avenue.jpg) | ![A red car against a light pole that it has knocked over](docs/images/street/crash.jpg) |
 | ![Traffic on the Kwinana Freeway beside South Perth](docs/images/street/narrows.jpg) | ![The State War Memorial above the river](docs/images/street/war-memorial.jpg) |
 
 <sub>Rendered off-screen from the app's own scene and shaders by a software stand-in for the GPU, not captured on a Mac.</sub>

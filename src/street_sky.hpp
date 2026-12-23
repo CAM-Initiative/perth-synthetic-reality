@@ -39,7 +39,7 @@ class Atmosphere {
     static constexpr float ground = 6360, top = 6460;
     static constexpr int TW = 128, TH = 48, MS = 20;
     const V ray{5.802e-3f, 13.558e-3f, 33.1e-3f}, ozone{.650e-3f, 1.881e-3f, .085e-3f};
-    const float mie = 3.4e-3f, mieExt = 3.9e-3f, G = .8f;
+    const float mie = 6.0e-3f, mieExt = 6.7e-3f, G = .8f; // a little dust and sea haze, as on most summer days
     std::vector<V> trans, multi;
 
     static V layers(float h) {

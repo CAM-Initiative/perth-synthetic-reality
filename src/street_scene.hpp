@@ -298,6 +298,16 @@ inline Daylight daylight(const Atmosphere &air, double unixSeconds, float cloud)
     float night = smooth01((-s.y + .02f) / .13f);
     V glow = V{.026f, .026f, .033f} * (.075f * night);
     auto a = air.ambient(d.table, s.y, beam, glow);
+    // White balance, as in any camera: a white card half turned to the sun comes out neutral in the middle of the day
+    // and keeps most of the warmth of a low sun.
+    const V luma{.2126f, .7152f, .0722f}, card = a.down * .6f + beam * std::max(.35f, s.y);
+    const float settled = .96f * smooth01((s.y - .02f) / .50f);
+    V white;
+    for (int k = 0; k < 3; ++k) white[k] = powf(simd_dot(card, luma) / std::max(card[k], 1e-6f), settled);
+    for (auto &q : d.table) q *= simd_float4{white.x, white.y, white.z, 1};
+    for (auto &q : a.sh) q *= white;
+    a.down *= white;
+    beam *= white;
     for (int k = 0; k < 9; ++k) d.sh[k] = simd_float4{a.sh[k].x, a.sh[k].y, a.sh[k].z, 0};
     // Street canyons are lit by walls and paving that see part of the sun.
     V lit = V{.24f, .215f, .18f} / pi * (a.down * .55f + beam * (std::max(0.f, s.y) * .34f + .06f * (s.y > 0)));

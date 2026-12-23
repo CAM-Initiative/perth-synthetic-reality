@@ -582,6 +582,8 @@ struct Engine {
         cout << "Streets " << solid.size() / 3 << " + " << marks.size() / 3 << " + " << fine.size() / 3 << " triangles\n";
         if (world) {
             streets->survey((const street::Vert *)all.contents, cursor / 64);
+            if (grove->clearDecks(streets->ground, streets->floor, streets->obstacles))
+                grove->finish(streets->ground);
             street::LampMap m(streets->ground, lights, streets->floor);
             lampMap = image(m.columns, m.rows, MTLPixelFormatR8Unorm, m.bytes.data(), 1);
         }

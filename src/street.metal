@@ -118,10 +118,13 @@ float3 room(float2 at,float2 size,float2 ray,float deep,float id,float style,flo
     }
     float fall=exp(-t*.32);
     float3 glow=mix(float3(1.,.80,.56),float3(.96,.97,1.),step(.42,h.z))*mix(.7,1.25,h.x);
-    float3 light=day*(.10+.55*fall)+glow*lit*mix(.16,.085,night);
-    return c*light+lamp*glow*lit*mix(.9,.62,night);
+    // Room lights hardly show against the sun outside.
+    float3 light=day*(.10+.55*fall)+glow*lit*mix(.025,.085,night);
+    return c*light+lamp*glow*lit*mix(.22,.62,night);
 }
 
+// Perth's bricks are browner than the picture of them, as measured on the photographs.
+float3 fired(float3 c){return mix(float3(dot(c,float3(.21,.72,.07))),c,.84)*float3(.95,1.08,.99);}
 // The wall shader: one quad per wall becomes floors of windows with recessed glass, frames, blinds,
 // furnished rooms and shopfronts. Rays are traced into each opening, so depth and shadow are right
 // from any angle without extra triangles.
@@ -164,6 +167,7 @@ Skin facade(float3 P,float3 N,float2 vuv,float4 wallData,float code,constant Fra
     float3 tex=colour.sample(tiled,tuv,uint(layer)).rgb;
     float3 det=detail.sample(tiled,tuv,uint(layer)).rgb;
     float dirt=noises.sample(tiled,float2(uv.x*.021+vary.z,uv.y*.034)).r,streak=noises.sample(tiled,float2(uv.x*.16,uv.y*.006+vary.x)).g;
+    if(layer==12)tex=fired(tex);
     float3 wall=tex*tint*tint;
     wall*=mix(1.,.74+.5*dirt,.55)*mix(1.,.80+.4*streak,.4);
     wall*=1.-.28*exp(-max(vuv.y,0.)*1.6)*(.5+dirt);
@@ -305,11 +309,11 @@ Skin facade(float3 P,float3 N,float2 vuv,float4 wallData,float code,constant Fra
                 float slat=curtain||ribbon?.92+.08*sin(p.y*90.)*saturate(1.-px.y*30.):.85+.15*sin(rx*26.+3.*sin(p.y*.7));
                 float hang=edgeAA(p.y-(y1-drop*(y1-y0)),px.y);
                 float3 cloth=mix(float3(.62,.60,.55),float3(.46,.44,.40),pane.z)*slat;
-                inner=mix(inner,cloth*(shine*.55+sunWhite(f)*lit*sunHere*max(dot(N,f.sun.xyz),0.)*.5+mix(float3(1.,.78,.52),float3(.95,.97,1.),step(.42,hash32(float2(rid,seed*3.7+1.3)).z))*on*mix(.16,.024,night)*(.55+.8*saturate((p.y-y0)/(y1-y0)))),hang);
+                inner=mix(inner,cloth*(shine*.55+sunWhite(f)*lit*sunHere*max(dot(N,f.sun.xyz),0.)*.5+mix(float3(1.,.78,.52),float3(.95,.97,1.),step(.42,hash32(float2(rid,seed*3.7+1.3)).z))*on*mix(.018,.024,night)*(.55+.8*saturate((p.y-y0)/(y1-y0)))),hang);
             }
             Skin g=plainSkin(float3(0.),gn,.03);
             g.f0=s4.w;g.sun=lit;g.ao=mix(sky,1.,.55);
-            g.emit=open?inner*.7:inner*mix(s5.rgb,float3(1.),.35)*(1.-F)*(shop?1.25:1.);
+            g.emit=open?inner*.7:inner*mix(s5.rgb,float3(1.),curtain?.08:.35)*(1.-F)*(shop?1.25:1.);
             if(open){g.f0=0.;g.rough=1.;}
             Skin b=plainSkin(s6.rgb*s6.rgb,N,.42);b.sun=lit;b.ao=.85;
             c=blendSkin(g,b,open?0.:frame);
@@ -339,7 +343,7 @@ Skin facade(float3 P,float3 N,float2 vuv,float4 wallData,float code,constant Fra
         float3 near_=roomGroup(float2(ri,fi),size,often,s5.w,seed,N),group=mix(near_,roomGroup(float2(ri,fi),size*2.,often,s5.w,seed,N),fract(lod));
         Skin g=plainSkin(float3(0.),unit(N+T*(group.z-.5)*.03),.12);
         g.f0=s4.w;g.ao=mix(sky,1.,.55);
-        g.emit=(irradiance(N,f)*sky*(.10*s5.rgb+float3(.31,.30,.27)*group.y)+mix(float3(1.,.78,.52),float3(.95,.97,1.),step(.42,group.z))*group.x*.62*mix(.10,.035,night))*(1.-F);
+        g.emit=(irradiance(N,f)*sky*(.10*s5.rgb+float3(.31,.30,.27)*(curtain?mix(s5.rgb,float3(1.),.08):float3(1.))*group.y)+mix(float3(1.,.78,.52),float3(.95,.97,1.),step(.42,group.z))*group.x*.62*mix(.014,.035,night))*(1.-F);
         Skin b=w;b.normal=N;
         out=blendSkin(out,blendSkin(b,g,share),blurry);
     }
@@ -427,16 +431,17 @@ Skin earth(float3 P,float3 N,int data,constant Frame &f,texture2d_array<float> c
             m.c=mix(m.c,o.c,share);m.d=mix(m.d,o.d,share);
         }
         if(best==11)mul=mix(float3(.30,.48,.50),float3(.72,.40,.30),step(.55,hash21(floor(p/60.))));
-        if(l==5)m.c*=float3(.86,1.,1.6); // watered couch grass, as in the photographs of the foreshore and Kings Park
+        if(l==5)m.c*=float3(1.07,.97,1.22); // watered couch grass, as in the photographs of the foreshore and Kings Park
         if(l==5||l==6)mul=mix(float3(.78,.84,.72),float3(1.16,1.08,.95),broad.g)*(.82+.36*fine.g);
         if(l==0)mul=float3(.86,.87,.89)*(.86+.28*fine.r);
+        if(l==8)mul=float3(.80,.92,1.05); // bark mulch that the sun has greyed
     }else if(k==3||k==4){
         m=layerAt(3,q,colour,detail);
         if(k==3)mul=float3(1.05,1.,.95);
         mul*=.86+.28*broad.r;f0=.05;
     }else if(k==7){m=layerAt(2,q,colour,detail);mul=float3(1.02)*(.84+.3*broad.g);}
     else if(k==2){m=layerAt(1,p,colour,detail);float s=fract(q.x/.34);mul=float3(.72+.36*smoothstep(0.,.12,s)*smoothstep(1.,.9,s));}
-    else if(k==5)m=scattered(22,p,colour,detail,noises);
+    else if(k==5){m=scattered(22,p,colour,detail,noises);mul=float3(.84,1.42,1.75);} // faded by the sun
     else if(k==8){m=layerAt(23,p,colour,detail);mul=float3(1.45,1.46,1.44);f0=.06;}
     else if(k==6){m=scattered(0,p,colour,detail,noises);mul=float3(1.2,1.18,1.15);}
     else if(k==9){m=scattered(0,p,colour,detail,noises);mul=float3(2.35,1.50,.92);} // brown exposed aggregate
@@ -474,6 +479,7 @@ Skin solid(float3 P,float3 N,float2 uv,int data,float3 tint,constant Frame &f,te
             float far=smoothstep(25.,110.,distance(P,f.eye.xyz)),wet=noises.sample(tiled,uv*.021).r,old=noises.sample(tiled,uv*.0073+.37).g;
             m.c=mix(m.c,colour.sample(tiled,uv/layerMetres[20],uint(20),level(8.)).rgb,far*.8)*(.72+.38*smoothstep(.30,.62,wet))*(.86+.28*old);
         }else m=layerAt(layer,uv,colour,detail);
+        if(layer==12)m.c=fired(m.c);
         // The tile picture is red clay. Slate and concrete tiles, painted bluer than red, take only its pattern.
         if(layer==19)m.c=mix(m.c,float3(dot(m.c,float3(.30,.45,.25))),tint.b>tint.r*1.02?1.:.24);
         s.albedo=c*m.c*1.62;s.rough=m.d.z; // a tint of .78 leaves the texture as it is
@@ -823,10 +829,11 @@ vertex Interpolants treeVertex(uint i [[vertex_id]],uint k [[instance_id]],devic
     // both shares were measured on the reference photographs.
     int species=int(t.look.w)/2;
     bool native=species==1||species==2||(species>5&&species<10)||species==11;
-    float3 season=a.uv.w>1.5&&fract(t.look.w)>.25?float3(1.30,.78,2.3):a.p.w<55.5?(native?float3(1.05,.97,1.13):float3(1.02,.99,1.06)):float3(1.);
+    const bool bloom=fract(t.look.w)>.25;
+    float3 season=bloom?a.uv.w>1.5?float3(1.75,.92,7.):float3(.98,1.18,.80):a.p.w<55.5?(native?float3(1.03,.81,.89):float3(.85,.68,.94)):float3(1.);
     o.albedo=float4(tone*season*float3(1.+.05*sin(t.at.x*3.1),1.,1.+.06*sin(t.at.z*2.3)),a.uv.z);
     float layer=a.n.w;
-    if(a.p.w<55.5&&fract(t.look.w)>.25&&a.uv.w<1.5)layer+=9.; // a jacaranda in flower: the last spray and clump
+    if(a.p.w<55.5&&bloom&&a.uv.w<1.5)layer+=9.; // a jacaranda in flower: the last spray and clump
     o.uv=a.uv.xy;o.kind=a.p.w;o.code=layer;
     o.wall=float4(t.look.z,a.uv.w>1.5?1.:0.,t.look.x,t.at.w);
     return o;
@@ -851,7 +858,7 @@ Skin leaves(float3 p,float3 N,float2 uv,int layer,float4 paint,float4 info,float
     else if(grain<=1.+info.x||grain>keep)pierce();
     if(cover<.5)pierce();
     float3 c=t.rgb*paint.rgb*mix(.45,.78,paint.w);
-    if(info.y>.5)c=mix(float3(dot(c,float3(.3,.6,.1))),c,1.18)*.74; // the picture already holds its own shadows
+    if(info.y>.5)c*=.74; // the picture already holds its own shadows
     // Each card stands for many leaves at many angles, so its shine is spread wide.
     Skin s=plainSkin(max(c,0.),unit(N),info.y>.5?.92:.84);
     s.ao=info.y>.5?.8:paint.w;s.f0=.012;
@@ -896,9 +903,9 @@ float3 smokeOver(float3 c,float3 d,float dist,constant Frame &f){
         float curl=noise(at.xz*2.1+at.y*float2(1.7,-1.1)+float(i)*7.3)*.65+noise(at.xz*6.3-at.y*float2(2.9,3.7))*.35;
         // Ragged, feathered edges, or a dense puff would show its sphere.
         float edge=saturate(1.-miss/(r*r)*(.70+.62*curl));
-        float a=1.-exp(-dense*5.5*(to-from)/(2.*r)*edge*edge*(.30+1.4*curl));
+        float a=.82*(1.-exp(-dense*3.6*(to-from)/(2.*r)*edge*edge*edge*(.25+1.5*curl)));
         float3 light=irradiance(float3(0.,1.,0.),f)*.8+sunWhite(f)*f.sun.w*.30+float3(.020,.016,.012)*f.beam.w;
-        c=mix(c,light*.72,a);
+        c=mix(c,light*.60,a);
     }
     return c;
 }
@@ -975,7 +982,7 @@ Skin person(float3 N,float2 uv,float part,float4 info,float height,texture2d_arr
         float3 k=float3(.57735),v=float3(x,y,z);
         v=v*ca+cross(k,v)*sa+k*dot(k,v)*(1.-ca);
         float tone=mix(.62,1.18,fract(info.y*7.31));
-        float3 cloth=max(float3(1.)+v,0.)*light*tone;
+        float3 cloth=max(float3(1.)+v*.82,0.)*light*tone;
         s=mix(cloth,s,skin);
         c=pow(max(s,0.),float3(2.2));
     }

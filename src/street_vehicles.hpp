@@ -824,8 +824,8 @@ inline Model buildModel(int type) {
 // Colours in the proportions seen on Australian roads: mostly white, then greys, blue and red.
 inline V carPaint(int seed) {
     static const struct { float share; V colour; } table[] = {
-        {.36f, {.93f, .93f, .92f}}, {.13f, {.70f, .72f, .74f}}, {.12f, {.36f, .38f, .40f}}, {.13f, {.14f, .145f, .155f}}, {.08f, {.16f, .29f, .52f}},
-        {.07f, {.66f, .10f, .09f}}, {.04f, {.24f, .40f, .56f}}, {.03f, {.52f, .50f, .44f}}, {.02f, {.30f, .36f, .28f}}, {.01f, {.86f, .52f, .10f}}, {.01f, {.80f, .72f, .20f}}};
+        {.36f, {.93f, .93f, .92f}}, {.13f, {.70f, .72f, .74f}}, {.12f, {.36f, .38f, .40f}}, {.13f, {.14f, .145f, .155f}}, {.08f, {.15f, .21f, .32f}},
+        {.07f, {.48f, .11f, .10f}}, {.04f, {.29f, .39f, .49f}}, {.03f, {.52f, .50f, .44f}}, {.02f, {.30f, .36f, .28f}}, {.01f, {.74f, .46f, .16f}}, {.01f, {.74f, .67f, .28f}}};
     Dice d(uint32_t(seed) * 7919u + 3u);
     float u = d(), shade = d.range(.94f, 1.03f);
     for (auto &t : table) if ((u -= t.share) < 0) return t.colour * shade;

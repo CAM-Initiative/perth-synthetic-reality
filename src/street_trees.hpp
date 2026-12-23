@@ -49,7 +49,7 @@ class Grove {
     void add(V foot, float height, int kind, uint32_t seed) {
         Dice d(seed);
         int model = kind * variants + int(seed >> 7) % variants;
-        // Jacarandas flower from late October; by Christmas some still do.
+        // Jacarandas flower from late October; by Christmas a few still do.
         bool bloom = kind == Jacaranda && d() < bloomShare;
         trees.push_back({simd_float4{foot.x, foot.y, foot.z, height / models[size_t(model)].high}, simd_float4{d() * 2 * pi, .84f + .30f * d(), 1, model + (bloom ? .5f : 0)}});
         ++counted;
@@ -57,7 +57,7 @@ class Grove {
     float bloomShare = 0;
     static float bloomOn(int month, int day) { // the share of jacarandas in flower
         float t = month * 31 + day;
-        return std::clamp(std::min((t - (10 * 31 + 12)) / 26, ((12 * 31 + 31) - t) / 34), 0.f, .92f);
+        return std::clamp(std::min((t - (10 * 31 + 12)) / 26, ((12 * 31 + 27) - t) / 34), 0.f, .92f);
     }
     static int kindOf(const std::string &name, uint32_t seed) {
         struct Rule { const char *start; int kind; };
@@ -142,6 +142,25 @@ class Grove {
                     } else put(px, pz, usual(Shrub, a) * .8f, Shrub);
                 } else if (r < .75f && free(px, pz, .5f)) put(px, pz, .6f + .8f * a, Shrub);
             }
+    }
+
+    // Take out whatever the finished city shows to grow through the deck of a bridge, a ramp or a jetty.
+    size_t clearDecks(const Ground &g, const Floor &floor, Obstacles &things) {
+        return std::erase_if(trees, [&](const Tree &t) {
+            const auto &m = models[size_t(t.look.w)];
+            const bool little = int(t.look.w) / variants >= Shrub;
+            const float top = t.at.y + m.high * t.at.w, reach = little ? 0 : m.half * t.at.w * .5f;
+            bool through = false;
+            for (P d : {P{0, 0}, P{reach, 0}, P{-reach, 0}, P{0, reach}, P{0, -reach}}) {
+                float x = t.at.x + d.x, z = t.at.z + d.y;
+                auto h = floor.under(x, z, top, 0);
+                through |= h.found && h.y > std::max(t.at.y, g.surface(x, z)) + 1.f;
+                if (through || little) break;
+            }
+            // Its trunk goes with it, or it would stand on the deck unseen.
+            if (through && !little) things.near(P{t.at.x, t.at.z}, .05f, [](const Obstacles::Wall &, int) {}, [&](const Obstacles::Post &p, int k) { if (simd_distance(p.at, P{t.at.x, t.at.z}) < .01f) things.posts[size_t(k)].high = p.low; });
+            return through;
+        });
     }
 
     // Sort into squares for the camera. Call after the last tree.

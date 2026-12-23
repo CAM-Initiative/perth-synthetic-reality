@@ -515,9 +515,19 @@ static void checkTower(Scene &s) {
     assert(best > 14 && best < 15.2f); // above the lawn, which falls away from the foot
 }
 
+// Daylight is balanced as in a camera: white in the middle of the day, and warm when the sun is low.
+static void checkDaylight() {
+    Atmosphere air;
+    auto warmth = [&](float hour) { auto d = street::daylight(air, day + hour * 3600, 0); return d.beam.x / d.beam.z; };
+    float noon = warmth(12.2f), morning = warmth(9), evening = warmth(18.9f);
+    printf("red over blue in the sunlight: %.2f at noon, %.2f at 9 am, %.2f before sunset\n", noon, morning, evening);
+    assert(noon > 1 && noon < 1.2f && morning < 1.25f && evening > 3);
+}
+
 int main() {
     checkPhysics();
     checkSteering();
+    checkDaylight();
     Scene s;
     Mesh solid, marks, fine;
     s.build(solid, marks, fine, {});
