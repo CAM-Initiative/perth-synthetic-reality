@@ -180,6 +180,27 @@ class Network:
             if (divided and length < (34 if lit else 17)) or length < 7 or (lit and length < 16):
                 inside.add(i)
                 parent[find(a)] = find(b)
+        # A piece that leaves a junction and comes straight back belongs to it, and so does a stub between it and a
+        # point where the map merely splits a street in two.
+        size = [float(np.hypot(*np.diff(e["p"], axis=0).T).sum()) for e in edges]
+        changed = True
+        while changed:
+            changed = False
+            for n in ends:
+                near = defaultdict(list)
+                for i in ends[n]:
+                    e = edges[i]
+                    m = e["ids"][0] if e["ids"][-1] == n else e["ids"][-1]
+                    if i not in inside and m != n and e["cls"] != "motorway" and e["rank"] >= 1 and size[i] < 14:
+                        near[find(m)].append((i, m))
+                for g, pieces in near.items():
+                    back = g == find(n) or len(pieces) > 1
+                    stub = len(ends[n]) == 2 and size[pieces[0][0]] < 7 and len(ends[pieces[0][1]]) > 2
+                    if back or stub:
+                        inside.update(i for i, m in pieces)
+                        parent[find(n)] = g
+                        changed = True
+                        break
         groups = defaultdict(list)
         for n in ends:
             groups[find(n)].append(n)

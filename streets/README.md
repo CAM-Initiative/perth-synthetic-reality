@@ -6,7 +6,7 @@ These files hold everything that the Mac app draws and simulates at street level
 | --- | --- | --- |
 | `ground.gz` | Carriageways, kerbs, medians, footpaths, a 1 m land-cover map, terrain, grass avenues | OpenStreetMap, City of Perth kerb survey, Copernicus terrain |
 | `buildings.gz` | 14,064 footprints with height, use, facade family, roof form and frontages | OpenStreetMap, Microsoft building footprints |
-| `network.gz` | 8,680 street links, one for each direction of travel, with lanes, turns, crossings, signals and daily volumes | OpenStreetMap, Main Roads WA traffic counts |
+| `network.gz` | 8,444 street links, one for each direction of travel, with lanes, turns, crossings, signals and daily volumes | OpenStreetMap, Main Roads WA traffic counts |
 | `timetable.gz` | Transperth trips from 15 December 2026 to 15 March 2027, matched to the streets | Transperth |
 | `footways.gz` | Footpaths, their width, doorways and crossings | OpenStreetMap |
 | `people.gz`, `people-*.jpg` | 24 people and 24 movements | Microsoft Rocketbox |
@@ -21,7 +21,7 @@ These files hold everything that the Mac app draws and simulates at street level
 - **Buses** run the published trips for the date and time shown in the app. They keep to the mapped streets of their route and wait at the lights, so they can run late as real ones do. The feed has no passenger numbers, so the number of people on board is a guess from the hour.
 - **Traffic** starts from the weekday counts in Main Roads' Metropolitan Traffic Digest and a daily pattern. Streets without a count use a typical figure for their class. Each driver then follows lanes, gives way and obeys the signals.
 - **Junctions.** The map draws each street to the middle of a junction. `pack_network.py` works out where its lanes really end, and the stop lines, arrows and signals stand there. Where two roads merge or part, `network.py` gives each its own lanes.
-- **Signals** stand where OpenStreetMap maps them: 174 junctions and 43 crossings between junctions. The phases and timing are designed for the shape of each junction. They are not Main Roads' own timings.
+- **Signals** stand where OpenStreetMap maps them: 171 junctions and 39 crossings between junctions. The phases and timing are designed for the shape of each junction. They are not Main Roads' own timings.
 - **People** follow mapped footpaths. How many there are is estimated from the street, the hour and the day.
 - **Terrain** comes from a 30 metre surface model, which turns the cliffs of Kings Park into a long slope. `levels.py` carries the level of the park out to the edge that OpenStreetMap maps and drops from there. Heights near that edge are therefore estimates.
 - **Bridges** are mapped without heights. `levels.py` gives each one room for whatever passes beneath it and lays every junction in one plane, and `footbridges.py` brings streets, ramps and stairs down to the ground from there. Their slopes are therefore estimates.

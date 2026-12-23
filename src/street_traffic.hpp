@@ -86,6 +86,25 @@ class Traffic {
     Traffic(Network &n, Signals &s, const Floor &f) : net(n), signals(s), floor(f), dice(2026), onLink(n.links.size()), onTurn(n.turns.size()) {
         walkers.assign(n.crossings.size(), 0);
         for (size_t i = 0; i < n.crossings.size(); ++i) crossingsOf[n.crossings[i].link].push_back(int(i));
+        // Streets that lead on: round in circles or off the map. Nobody drives to a dead end just to turn round there.
+        P lo{1e9f, 1e9f}, hi{-1e9f, -1e9f};
+        for (auto &j : n.joints) { lo = simd_min(lo, j.at); hi = simd_max(hi, j.at); }
+        for (int bus : {0, 1}) {
+            auto &on = onward[bus];
+            on.resize(n.links.size());
+            for (size_t i = 0; i < n.links.size(); ++i) on[i] = allowed(n.links[i], bus);
+            for (bool changed = true; changed;) {
+                changed = false;
+                for (size_t i = 0; i < n.links.size(); ++i) {
+                    if (!on[i]) continue;
+                    P at = n.joints[size_t(n.links[i].b)].at;
+                    if (std::min({at.x - lo.x, at.y - lo.y, hi.x - at.x, hi.y - at.y}) < 40) continue;
+                    bool out = false;
+                    for (int k : n.links[i].out) out |= n.turns[size_t(k)].kind != Network::Around && on[size_t(n.turns[size_t(k)].to)];
+                    if (!out) { on[i] = false; changed = true; }
+                }
+            }
+        }
     }
 
     // Share of a day's traffic in each hour, from the shape of metropolitan counts.
@@ -221,7 +240,9 @@ class Traffic {
         p.at += V{p.dir.x, p.grade, p.dir.y} * (s < 0 ? s : std::max(0.f, s - l.length));
         return p;
     }
-    static bool eligible(const Network::Link &l, bool bus = false) { return !(l.flags & (Network::Tunnel | (bus ? 0 : Network::BusOnly))) && l.length > 7; }
+    std::vector<uint8_t> onward[2]; // for cars and for buses: streets that lead on
+    static bool allowed(const Network::Link &l, bool bus) { return !(l.flags & (Network::Tunnel | (bus ? 0 : Network::BusOnly))); }
+    static bool eligible(const Network::Link &l) { return allowed(l, false) && l.length > 7; }
     void index() {
         for (int k : usedLinks) onLink[size_t(k)].clear();
         for (int k : usedTurns) onTurn[size_t(k)].clear();
@@ -283,6 +304,7 @@ class Traffic {
             remain = t->length - a.s;
             inTurn(a, *t, t->leave + a.s, nose, see);
             crossing(a, *t, a.s, nose, see);
+            if (t->length > 20) zip(a, *t, -a.s, see); // a long slip road
             // Give way to people who are already on the crossing being turned across.
             if (t->kind != Network::Through) {
                 float d = remain + people(t->to, true, t->into) - nose - 1.2f;
@@ -456,8 +478,10 @@ class Traffic {
         for (auto &c : t.conflicts) {
             const int k = c.turn;
             const auto &o = net.turns[size_t(k)];
-            if (o.to != t.to || o.lb != t.lb || net.links[size_t(o.from)].signal >= 0) continue;
             const auto &from = net.links[size_t(o.from)];
+            // Into one lane, or side by side on a freeway where a slip road closes in on the lane beside it.
+            const bool beside = abs(o.lb - t.lb) == 1 && (from.flags & net.links[size_t(t.from)].flags & Network::Motorway);
+            if (o.to != t.to || (o.lb != t.lb && !beside) || from.signal >= 0) continue;
             if (from.yields && !net.links[size_t(t.from)].yields && !(from.flags & Network::Motorway)) continue;
             float mine = remain + t.length;
             for (auto *b : onTurn[size_t(k)]) { float d = o.length - b->s; if (d < mine && !(idle(*b) && b->s + reachOf(*b) < c.from)) see(mine - d - reachOf(a) - reachOf(*b), b->v); }
@@ -503,8 +527,13 @@ class Traffic {
                 if (net.turns[size_t(k)].to == t.to && net.turns[size_t(k)].lb == t.lb) for (auto *b : onTurn[size_t(k)]) room -= 2 * reachOf(*b) + 2.2f;
             if (room < 2 * reachOf(a) && room < to.stop - t.into - 1) return false;
         }
-        if (signalled && t.kind == Network::Through) return true;
-        if (signalled && t.kind == Network::RightTurn && arrow < .5f) return true;
+        if (signalled && (t.kind == Network::Through || (t.kind == Network::RightTurn && arrow < .5f))) {
+            // Green, but nobody drives up to a vehicle that is stuck across the way.
+            for (auto &c : t.conflicts)
+                for (auto *b : onTurn[size_t(c.turn)])
+                    if (b->v < 1.5f && b->s + reachOf(*b) > c.from - 1 && b->s - reachOf(*b) - (b->joined ? 5.2f : 0) < c.to) return false;
+            return true;
+        }
         bool yields = l.yields || t.kind == Network::RightTurn || t.kind == Network::Around;
         if (!signalled && l.yields && line > 2 && a.v > 5 && !(l.flags & Network::Motorway)) return false; // slow down and look first
         if (!yields && !signalled) return true;
@@ -515,7 +544,7 @@ class Traffic {
             const auto &o = net.turns[size_t(c.turn)];
             const auto &from = net.links[size_t(o.from)];
             const bool joins = o.to == t.to && o.lb == t.lb;
-            if (!signalled && joins && (l.flags & Network::Motorway)) continue; // merges zip instead
+            if (!signalled && (l.flags & Network::Motorway) && (joins || (from.flags & Network::Motorway))) continue; // streams on a freeway zip, or run on side by side
             bool first = signalled ? o.kind == Network::Through || (o.kind == Network::LeftTurn && t.kind == Network::RightTurn) : (!from.yields && l.yields) || (from.yields == l.yields && o.kind == Network::Through && t.kind != Network::Through);
             for (auto *b : onTurn[size_t(c.turn)])
                 if (b->s - reachOf(*b) < c.to && (first || b->v > .5f || b->s > 2) && !(idle(*b) && b->s + reachOf(*b) < c.from)) return false;
@@ -565,13 +594,7 @@ class Traffic {
         for (int t : l.out) if (open(net.turns[size_t(t)], bus)) return t;
         return -1;
     }
-    // A movement leads somewhere if its street has a way on, or leaves the map far from the viewer. Nobody drives
-    // to the end of a street just to turn round there.
-    bool open(const Network::Turn &t, bool bus = false) const { return t.kind != Network::Around && eligible(net.links[size_t(t.to)], bus) && leads(net.links[size_t(t.to)], bus); }
-    bool leads(const Network::Link &l, bool bus = false) const {
-        for (int k : l.out) if (net.turns[size_t(k)].kind != Network::Around && eligible(net.links[size_t(net.turns[size_t(k)].to)], bus)) return true;
-        return simd_distance(net.joints[size_t(l.b)].at, viewer) > reach * .9f;
-    }
+    bool open(const Network::Turn &t, bool bus = false) const { return t.kind != Network::Around && onward[bus][size_t(t.to)]; }
     void changeLanes(Agent &a, const Network::Link &l, const Network::Turn *t, float gap, float lead, float want, float dt) {
         a.dwell = std::max(0.f, a.dwell - dt);
         if (l.lanes < 2 || fabsf(a.side) > .15f || a.dwell > 0 || a.v < .8f) return;
@@ -593,6 +616,13 @@ class Traffic {
             float d = b->s - a.s, room = reachOf(a) + reachOf(*b) + (must ? 1.6f : 4);
             float back = d < 0 ? std::max(0.f, (b->v - a.v)) * 1.6f : std::max(0.f, (a.v - b->v)) * 1.4f;
             if (fabsf(d) < room + back) return;
+        }
+        // Nor behind something that stands there, such as a parked or wrecked car.
+        const auto here = net.on(l, a.s, net.laneOffset(l, target));
+        for (auto &h : hazards) {
+            P d = h.at - P{here.at.x, here.at.z};
+            float along = simd_dot(d, here.dir);
+            if (h.owner != a.id && along > -reachOf(a) - h.length / 2 - 2 && along < 18 + a.v * 3 && fabsf(simd_dot(d, leftOf(here.dir))) < a.machine().width / 2 + h.half + .5f) return;
         }
         // Nor into somebody who is just coming round the corner into that lane.
         if (a.s < l.from + 40)
@@ -837,7 +867,7 @@ class Traffic {
             if (a->wrecked) return a->wreckedFor > 45 && a->v < .5f && !visible(p);
             const auto &l = net.links[size_t(a->link)];
             bool stuck = a->turn < 0 && a->next < 0 && l.end - a->s < reachOf(*a) + 4;
-            return (stuck || a->blocked > 90) && (d > 90 || !visible(p));
+            return (stuck || a->blocked > (a->turn >= 0 ? 40 : 90)) && (d > 90 || !visible(p));
         });
     }
     void supply(float dt) {
@@ -875,7 +905,7 @@ class Traffic {
 
     void spawn(int link, float s, bool hidden) {
         const auto &l = net.links[size_t(link)];
-        if (!leads(l)) return;
+        if (!onward[0][size_t(link)]) return;
         int lane = dice.below(l.lanes);
         auto q = net.on(l, s, net.laneOffset(l, lane));
         P p{q.at.x, q.at.z};
