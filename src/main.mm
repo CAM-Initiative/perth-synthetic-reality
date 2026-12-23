@@ -541,7 +541,8 @@ struct Engine {
             lights.insert(lights.end(), streets->lights.begin(), streets->lights.end());
             staticVertexCount += solid.size() + marks.size() + fine.size();
         }
-        auto all = [dev newBufferWithLength:staticVertexCount * 64 options:MTLResourceStorageModeShared];
+        const size_t spare = world ? 900000 : 0; // for the ramps that level the streets
+        auto all = [dev newBufferWithLength:(staticVertexCount + spare) * 64 options:MTLResourceStorageModeShared];
         size_t cursor = 0;
         for (auto &path : files) {
             auto n = fs::file_size(path);
@@ -562,31 +563,47 @@ struct Engine {
             if (world && path == "data/geo.bin") {
                 world->fitBridge((float *)bytes, n / 64);
                 n = motor::Streets::removeReplacedBlocks((float *)bytes, n);
-                n = streets->strip3((street::Vert *)bytes, n / 64) * 64;
+                n = streets->strip3((street::Vert *)bytes, n / 64, street) * 64;
             }
             cout << path << " " << n / 192 << " triangles\n";
             cursor += n;
         }
         if (driving) {
+            if (world)
+                streets->clearDecks((const street::Vert *)all.contents, cursor / 64, street);
             memcpy((char *)all.contents + cursor, street.data(), street.size() * sizeof(float));
             cursor += street.size() * sizeof(float);
         }
-        const size_t marksFrom = cursor / 64 + solid.size();
+        size_t marksFrom = cursor / 64 + solid.size();
+        const size_t streetFrom = cursor / 64 - street.size() / 16;
+        cout << "Streets " << solid.size() / 3 << " + " << marks.size() / 3 << " + " << fine.size() / 3 << " triangles\n";
+        size_t fineFrom = marksFrom + marks.size();
         for (auto *part : {&solid, &marks, &fine}) {
             memcpy((char *)all.contents + cursor, part->data(), part->size() * 64);
             cursor += part->size() * 64;
+            street::Mesh().swap(*part); // hundreds of megabytes
         }
-        const size_t fineFrom = cursor / 64 - fine.size();
-        sheets[0] = marksFrom;
-        sheets[1] = fineFrom;
-        cout << "Streets " << solid.size() / 3 << " + " << marks.size() / 3 << " + " << fine.size() / 3 << " triangles\n";
         if (world) {
-            streets->survey((const street::Vert *)all.contents, cursor / 64);
-            if (grove->clearDecks(streets->ground, streets->floor, streets->obstacles))
+            auto v = (street::Vert *)all.contents;
+            streets->survey(v, cursor / 64);
+            // Ramps go between what is always drawn and what is drawn near by.
+            street::Levelling levelling(streets->network, streets->ground, streets->ways, streets->floor);
+            const size_t ramps = min(levelling.wedges.size(), spare);
+            memmove(v + marksFrom + ramps, v + marksFrom, cursor - marksFrom * 64);
+            memcpy(v + marksFrom, levelling.wedges.data(), ramps * 64);
+            marksFrom += ramps;
+            fineFrom += ramps;
+            cursor += ramps * 64;
+            levelling.lift(v + streetFrom, fineFrom - streetFrom);
+            cout << "Levelling " << ramps / 3 << " triangles, up to " << levelling.highest << " m\n";
+            if (grove->clearWays(streets->ground, streets->floor, streets->ways, streets->obstacles))
                 grove->finish(streets->ground);
+            streets->ways = {};
             street::LampMap m(streets->ground, lights, streets->floor);
             lampMap = image(m.columns, m.rows, MTLPixelFormatR8Unorm, m.bytes.data(), 1);
         }
+        sheets[0] = marksFrom;
+        sheets[1] = fineFrom;
         staticVertexCount = cursor / 64;
         meshes.push_back({all, one, int(staticVertexCount), 1});
         if (world) {

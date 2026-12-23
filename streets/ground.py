@@ -243,7 +243,11 @@ if __name__ == "__main__":
     road = shapely.union_all([road, flush(lines, build)])
     islands = [g for g, t in feat["other"] if t.get("area:highway") == "traffic_island"]
     road = road.difference(shapely.union_all(islands)).difference(water.buffer(-.2)).intersection(REGION)
+    road = road.buffer(.35, quad_segs=2).buffer(-.35, quad_segs=2)  # no strip of kerb is thinner than that
     road = clean(shapely.set_precision(road.simplify(.07), .01), 3, 1.2)
+    # A gap of a few square metres between two carriageways is an accident of their widths, unless an island is mapped there.
+    mapped = shapely.STRtree(islands)
+    road = MultiPolygon([Polygon(q.exterior, [r for r in q.interiors if Polygon(r).area > 5 or len(mapped.query(Polygon(r), predicate="intersects"))]) for q in road.geoms])
     print("road", len(road.geoms), round(road.area), "m2", shapely.get_num_coordinates(road), "points")
     closed = road.buffer(5.2, quad_segs=3).buffer(-5.2, quad_segs=3).difference(road.buffer(.05))
     solids = [g for g, t in feat["building"] if g.intersects(REGION)]

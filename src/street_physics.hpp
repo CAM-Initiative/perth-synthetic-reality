@@ -76,7 +76,7 @@ struct Body {
 };
 
 struct Wheel {
-    float spin = 0, angle = 0, squash = 0, load = 0, slipX = 0, slipY = 0, skid = 0;
+    float spin = 0, angle = 0, squash = 0, load = 0, slipX = 0, slipY = 0, skid = 0, road = 0;
     bool grounded = false;
     int surface = 0;
 };
@@ -175,6 +175,7 @@ class Physics {
         float depth, bounce, friction, jn = 0, jt = 0, ju = 0, mass = 0, target = 0, approach = 0;
         int post = -1;
         bool soft = false;
+        float ease = 2.2f; // how fast it may push apart what already overlaps
     };
     std::vector<Contact> contacts;
 
@@ -188,7 +189,8 @@ class Physics {
         const float base = m.hubs.back().at.z - m.hubs.front().at.z, firm = atanf(6.6f * base * (1 / std::max(1.f, vf * vf) + 1 / 1800.f));
         float want = std::clamp(c.steer, -1.f, 1.f) * std::min(m.lock, firm) + c.pull * std::min(1.f, speed / 8);
         const bool back = c.steer == 0 || want * c.wheelAngle < 0;
-        const float pace = back ? 6 : 5, most = (c.steer == 0 ? std::min(6.8f, 1.2f + .9f * speed) : 6.8f) / m.steering, start = 46 / m.steering;
+        const float pace = (back ? 6 : 5) * (1 + .4f * std::max(0.f, 1 - speed / 14)); // quicker in a slow corner
+        const float most = (c.steer == 0 ? std::min(9.6f, 1.2f + 1.5f * speed) : 7.9f) / m.steering, start = 80 / m.steering;
         c.wheelRate += std::clamp(pace * pace * (want - c.wheelAngle) - 2 * pace * c.wheelRate, -start, start) * tick;
         c.wheelRate = std::clamp(c.wheelRate, -most, most);
         c.wheelAngle = std::clamp(c.wheelAngle + c.wheelRate * tick, -m.lock, m.lock);
@@ -223,6 +225,15 @@ class Physics {
             const Hub &h = m.hubs[i];
             V top = c.world(h.at + V{0, m.travel, 0});
             auto hit = floor->under(top.x, top.z, top.y - h.radius + .45f, .02f);
+            if (hit.found && t.grounded && fabsf(hit.y - t.road) < .5f) {
+                // Follow the slope. A tyre rolls up or down a sudden step, over a metre or so where one piece of
+                // road meets the next, and more sharply at a kerb.
+                const V go = c.velocity(V{top.x, hit.y, top.z}) * tick;
+                t.road -= (hit.normal.x * go.x + hit.normal.z * go.z) / std::max(.3f, hit.normal.y);
+                const float most = hypotf(go.x, go.z) * (hit.road ? .12f : .45f) + tick * .05f;
+                hit.y = t.road + std::clamp(hit.y - t.road, -most, most);
+            }
+            t.road = hit.y;
             float gap = hit.found ? (top.y - hit.y) / std::max(.3f, up.y) - h.radius : 1e3f; // hub drop to touch the ground
             float squash = m.travel - gap; // zero at rest height
             float before = t.squash;
@@ -231,7 +242,8 @@ class Physics {
             normal[i] = hit.normal;
             at[i] = V{top.x, hit.y, top.z};
             float rest = m.mass * gravity / n / m.rate; // sag that carries the car's own weight
-            float force = t.grounded ? m.rate * (t.squash + rest) + m.damp * std::clamp((t.squash - before) / tick, -3.f, 3.f) : 0;
+            const float sink = std::clamp((t.squash - before) / tick, -3.f, 3.f); // dampers give way to a sharp blow
+            float force = t.grounded ? m.rate * (t.squash + rest) + m.damp * sink / (1 + .6f * fabsf(sink)) : 0;
             if (squash > .11f && t.grounded) force += 160000 * (squash - .11f); // bump stop
             t.load = std::max(0.f, force);
         }
@@ -384,12 +396,13 @@ class Physics {
         const Machine &m = *c.machine;
         for (auto &b : m.boxes) {
             Shape s = shape(c, b);
-            // The ground, under each corner of the shell.
+            // The ground, under each corner of the shell. What stands higher than its sill is not underneath.
             for (int k = 0; k < 8; ++k) {
                 V p = s.c;
                 for (int i = 0; i < 3; ++i) p += s.x[i] * (((k >> i) & 1) ? s.e[i] : -s.e[i]);
-                auto h = floor->under(p.x, p.z, p.y + .9f, 0);
-                if (h.found && p.y < h.y) add(&c, nullptr, p, h.normal, h.y - p.y, .55f, .05f);
+                if (!(k & 2) && s.x[1].y > .5f) p += s.x[1] * .12f; // bumpers curve up in front and behind
+                auto h = floor->under(p.x, p.z, p.y + .28f, 0);
+                if (h.found && p.y < h.y) { add(&c, nullptr, p, h.normal, h.y - p.y, .45f, .02f); contacts.back().ease = .6f; }
             }
         }
         if (!things) return;
@@ -452,7 +465,7 @@ class Physics {
             c.approach = simd_dot(u, c.n);
             float r = c.a->resistance(c.at, c.n) + (c.b ? c.b->resistance(c.at, c.n) : 0);
             c.mass = r > 0 ? 1 / r : 0;
-            c.target = std::max(0.f, -c.approach - 1.f) * c.bounce + std::min(2.2f, std::max(0.f, c.depth - .008f) * .16f / tick * .25f);
+            c.target = std::max(0.f, -c.approach - 1.f) * c.bounce + std::min(c.ease, std::max(0.f, c.depth - .008f) * .16f / tick * .25f);
         }
         for (int k = 0; k < 10; ++k) {
             for (auto &j : joints) {

@@ -55,6 +55,7 @@ struct Scene {
     std::vector<Building> buildings = loadBuildings(buildingPack, shops);
     Font font;
     std::vector<uint8_t> taken; // 1 m cells: 1 a building drawn here, 2 one that keeps its own model
+    Ways ways{network, ground}; // only while the scene is put together
     std::vector<simd_float4> lights;
 
     static constexpr int strip = 128; // cover bit: the hand-made foreshore
@@ -79,6 +80,12 @@ struct Scene {
         float x = (t[0].x + t[1].x + t[2].x) / 3, z = (t[0].z + t[1].z + t[2].z) / 3;
         if (!ground.inside(x, z)) return false;
         int kind = int(t[0].kind + .5f);
+        if (kind == 12) return true; // lane lines on its bridges
+        if (kind == 0 || kind == 9) {
+            // Parapets and rails of its bridges that stand in a lane.
+            const float top = std::max({t[0].y, t[1].y, t[2].y});
+            if (top > ground.surface(x, z) + .4f && ways.beside(P{x, z}, top - 1.6f, top - .05f, 1.35f) < 1.35f) return true;
+        }
         if (kind == 5) {
             // Terrain goes unless some of it lies under the foreshore strip.
             for (int k = 0; k < 3; ++k) {
@@ -100,11 +107,13 @@ struct Scene {
         // The baked scene simplified its outlines, so a wall of it can stand a little off the mapped one.
         return near(1, 1) || (kind == 2 && !near(1, 2) && near(3, 1));
     }
-    // Remove replaced triangles in place. Returns the number of vertices left.
-    size_t strip3(Vert *v, size_t count) {
+    // Remove replaced triangles in place. Returns the number of vertices left. Terrain at the rim of the strip is cut
+    // to fit: `more` takes the pieces.
+    size_t strip3(Vert *v, size_t count, std::vector<float> &more) {
         size_t out = 0;
         for (size_t i = 0; i + 2 < count; i += 3)
             if (fencing(v + i) ? trim(v + i) : !replaces(v + i)) {
+                if (v[i].kind == 5 && hem(v[i], v[i + 1], v[i + 2], more)) continue;
                 if (out != i) std::copy_n(v + i, 3, v + out);
                 out += 3;
             }
@@ -115,9 +124,14 @@ struct Scene {
     // known: posts placed by the older street layer, and the lamps among them.
     void build(Mesh &solid, Mesh &marks, Mesh &fine, const std::vector<P> &known, const std::vector<P> &lit = {}) {
         auto outside = [&](float x, float z) { return !corridor(x, z); };
-        auto skip = [&](float x, float z) { return corridor(x, z) || !ground.inside(x, z, 3); };
+        struct Skip {
+            const Scene &s;
+            bool operator()(float x, float z) const { return s.corridor(x, z) || !s.ground.inside(x, z, 3); }
+            // The strip has no bridges of its own.
+            bool operator()(float x, float z, float y) const { return (*this)(x, z) && !(s.corridor(x, z) && y > s.ground.surface(x, z) + 2); }
+        } skip{*this};
         ground.build(groundPack, solid, outside);
-        Furniture extras{ground, network, signals, font, floor, obstacles, {}};
+        Furniture extras{ground, network, signals, font, floor, obstacles, ways, {}};
         extras.decks(solid);
         survey(solid.data(), solid.size());
         CityBuilder city(ground, font, solid, fine);
@@ -135,7 +149,6 @@ struct Scene {
         obstacles.walls.insert(obstacles.walls.end(), landmarks.rails.begin(), landmarks.rails.end());
         obstacles.posts.insert(obstacles.posts.end(), landmarks.posts.begin(), landmarks.posts.end());
         extras.markings(marks, skip);
-        extras.markPaths();
         extras.streetLights(marks, lit, skip);
         extras.signalPosts(marks, skip);
         extras.namePlates(fine, skip);
@@ -144,6 +157,22 @@ struct Scene {
         lights.insert(lights.end(), landmarks.lights.begin(), landmarks.lights.end());
         for (P p : known) obstacles.posts.push_back({p, .16f, -5, 60, 0});
         obstacles.finish(ground.x0, ground.z0, ground.x1, ground.z1);
+    }
+    // The strip brings its own streets along, also where a bridge of the baked scene passes over it at their height.
+    // Takes them out of a mesh of 16 numbers a vertex. city: the baked scene.
+    void clearDecks(const Vert *city, size_t count, std::vector<float> &street) const {
+        Floor decks;
+        decks.build(city, count, ground.x0, ground.z0, ground.x1, ground.z1, [&](const Vert *t) { return int(t->kind + .5f) == 8 && t->y > ground.surface(t->x, t->z) + 2; });
+        size_t out = 0;
+        for (size_t i = 0; i + 48 <= street.size(); i += 48) {
+            const float *p = &street[i];
+            const int kind = int(p[3] + .5f);
+            const float x = (p[0] + p[16] + p[32]) / 3, y = (p[1] + p[17] + p[33]) / 3, z = (p[2] + p[18] + p[34]) / 3;
+            if ((kind == 17 || kind == 12 || kind == 0) && y > ground.surface(x, z) + 2 && fabsf(p[5]) > .5f && decks.near(x, z, y, .6f).found) continue;
+            if (out != i) std::copy_n(p, 48, &street[out]);
+            out += 48;
+        }
+        street.resize(out);
     }
     // Index every surface that can be stood on, including the strip and the bridges of the baked scene.
     void survey(const Vert *v, size_t count) {
@@ -230,6 +259,39 @@ struct Scene {
             t[k].y = ground.paving(w.x, w.y) - .35f + (top ? high - .10f : 0);
         }
         if (first) obstacles.addWall({p, q, ground.paving(p.x, p.y) - 1, ground.paving(p.x, p.y) + high - .45f});
+        return true;
+    }
+    // Cut a triangle of terrain that is partly under the strip down to that part. False if it can stay as it is.
+    bool hem(const Vert &a, const Vert &b, const Vert &c, std::vector<float> &more) const {
+        for (auto *q : {&a, &b, &c}) if (!ground.inside(q->x, q->z, 2)) return false;
+        const float size = std::max({hypotf(a.x - b.x, a.z - b.z), hypotf(b.x - c.x, b.z - c.z), hypotf(c.x - a.x, c.z - a.z)});
+        const int n = std::max(1, int(ceilf(size / 1.5f)));
+        int in = 0, all = 0;
+        for (int i = 0; i <= n; ++i)
+            for (int j = 0; i + j <= n; ++j, ++all) {
+                const float u = float(i) / n, w = float(j) / n;
+                in += corridor(a.x + (b.x - a.x) * u + (c.x - a.x) * w, a.z + (b.z - a.z) * u + (c.z - a.z) * w);
+            }
+        if (in == all) return false;
+        if (!in) return true;
+        auto half = [](const Vert &p, const Vert &q) {
+            Vert m = p;
+            m.x = (p.x + q.x) / 2; m.y = (p.y + q.y) / 2; m.z = (p.z + q.z) / 2;
+            m.nx = (p.nx + q.nx) / 2; m.ny = (p.ny + q.ny) / 2; m.nz = (p.nz + q.nz) / 2;
+            m.u = (p.u + q.u) / 2; m.v = (p.v + q.v) / 2;
+            return m;
+        };
+        auto keep = [&](Vert p, Vert q, Vert r) {
+            for (Vert *k : {&p, &q, &r}) {
+                if (!corridor(k->x, k->z)) k->y = std::min(k->y, ground.surface(k->x, k->z) - .05f);
+                const float *f = &k->x;
+                more.insert(more.end(), f, f + 16);
+            }
+        };
+        if (size < 1.6f) { keep(a, b, c); return true; }
+        const Vert p = half(a, b), q = half(b, c), r = half(c, a);
+        const Vert *parts[4][3] = {{&a, &p, &r}, {&p, &b, &q}, {&r, &q, &c}, {&p, &q, &r}};
+        for (auto &t : parts) if (!hem(*t[0], *t[1], *t[2], more)) keep(*t[0], *t[1], *t[2]);
         return true;
     }
     bool nearStrip(float x, float z) const {

@@ -135,7 +135,8 @@ class Network:
             w = wide if surveyed and wide >= total * 2.75 else need
             e.update(oneway=oneway, fwd=fwd, bwd=bwd, w=float(min(w, total * 3.7 + 7.5)), surveyed=surveyed,
                      cls=h, rank=RANK[h], name=t.get("name", ""), bridge=t.get("bridge", "no") != "no",
-                     tunnel=t.get("tunnel", "no") not in ("no", ""), limit=LIMIT[h])
+                     tunnel=t.get("tunnel", "no") not in ("no", ""), limit=LIMIT[h],
+                     buses=h == "busway" or t.get("access") == "no")  # stations and ramps for buses only
             if h not in ("motorway", "motorway_link", "trunk") and CORE.contains(mid):
                 e["limit"] = min(40, e["limit"])
             if PARK.contains(mid) and h not in ("motorway", "motorway_link", "trunk", "primary", "secondary"):
@@ -230,7 +231,7 @@ class Network:
                 a, b = node_of[ids[0]], node_of[ids[-1]]
                 self.links.append(dict(id=k, a=a, b=b, edge=i, way=way, p=np.array(p), ids=ids, lanes=int(lanes),
                                        w=e["w"], oneway=e["oneway"], cls=e["cls"], rank=e["rank"], name=e["name"],
-                                       limit=e["limit"], bridge=e["bridge"], tunnel=e["tunnel"], twin=None))
+                                       limit=e["limit"], bridge=e["bridge"], tunnel=e["tunnel"], buses=e["buses"], twin=None))
                 self.junctions[a]["out"].append(k)
                 self.junctions[b]["into"].append(k)
             if not e["oneway"]:

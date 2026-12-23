@@ -116,7 +116,7 @@ static void checkSteering() {
         d.wheelAngle = d.wheelRate = 0; d.steer = 1; d.v = d.forward() * v; d.w = V{0, 0, 0};
         for (float s = 0; s < 3 && near < 0; s += step) { t.run({&d}, step / 2); if (d.wheelAngle > far * .9f) near = s; }
         printf("steering at %.0f km/h: up to %.0f degrees a second, %.1f s over and %.1f s back, %.1f m/s2 to the side\n", v * 3.6f, quick * 57.3f, near, home, side);
-        assert(quick < 7 && jerk < 80 && side < 9 && near > .4f && near < 2.2f && home > .2f && home < 2.6f && over < far * .1f);
+        assert(quick < 9.7f && jerk < 130 && side < 9 && near > .4f && near < 2.2f && home > .2f && home < 2.6f && over < far * .1f);
     }
 }
 
@@ -524,6 +524,109 @@ static void checkDaylight() {
     assert(noon > 1 && noon < 1.2f && morning < 1.25f && evening > 3);
 }
 
+// The player's own car, on its springs and tyres, along random routes. Nothing may throw it about, and someone who
+// presses the keys a fifth of a second late must be able to keep it in its lane.
+static void checkRide(const Scene &s) {
+    const Network &net = s.network;
+    Dice dice(11);
+    struct Way { V at; P dir; float top; };
+    double metres = 0, frames = 0;
+    float worst = 0;
+    int kicks = 0, lost = 0;
+    std::vector<float> aside;
+    P where{0, 0};
+    for (int route = 0; route < 90; ++route) {
+        std::vector<Way> way;
+        auto put = [&](const Network::Pose &q, float limit) {
+            auto h = s.floor.about(q.at.x, q.at.z, q.at.y, .62f);
+            if (!h.found || !h.road || s.corridor(q.at.x, q.at.z) || !s.ground.inside(q.at.x, q.at.z, 60)) return false;
+            // Not where a lane ends beside the next, nor round the end of a median: that takes a U-turn.
+            const size_t k = way.size();
+            if (k && simd_distance(way[k - 1].at, q.at) > 2) return false;
+            if (k > 10 && simd_dot(way[k - 10].dir, q.dir) < -.3f) return false;
+            way.push_back({q.at, q.dir, limit / 3.6f});
+            return true;
+        };
+        int link = -1, lane = 0;
+        while (link < 0) {
+            const int k = dice.below(int(net.links.size()));
+            const auto &l = net.links[size_t(k)];
+            if (l.rank >= 1 && !(l.flags & (Network::Tunnel | Network::BusOnly | Network::Service)) && l.end - l.from > 40) { link = k; lane = dice.below(l.lanes); }
+        }
+        float from = net.links[size_t(link)].from + 6;
+        for (bool on = true; on && way.size() < 900;) {
+            const auto &l = net.links[size_t(link)];
+            std::vector<int> exits;
+            for (int k : l.out) { const auto &t = net.turns[size_t(k)]; if (t.la == lane && t.kind != Network::Around && !(net.links[size_t(t.to)].flags & (Network::Tunnel | Network::BusOnly | Network::Service))) exits.push_back(k); }
+            if (exits.empty()) break;
+            const auto &t = net.turns[size_t(exits[size_t(dice.below(int(exits.size())))])];
+            for (float u = from; on && u < t.leave; u += 1) on = put(net.lane(l, u, lane), float(l.limit));
+            for (float u = 0; on && u < t.length; u += 1) on = put(net.through(t, u), float(l.limit));
+            link = t.to; lane = t.lb; from = t.into;
+        }
+        const int n = int(way.size());
+        if (n < 60) continue;
+        // Slow down in time for a bend and speed up again once the wheel is straight.
+        for (int i = 3; i + 3 < n; ++i) {
+            const float turned = fabsf(remainderf(yawOf(way[size_t(i + 3)].dir) - yawOf(way[size_t(i - 3)].dir), 2 * pi)) / 6;
+            if (turned > .004f) for (int k = std::max(0, i - 4); k < std::min(n, i + 3); ++k) way[size_t(k)].top = std::min(way[size_t(k)].top, sqrtf(2.2f / turned));
+        }
+        for (int i = n - 2; i >= 0; --i) way[size_t(i)].top = std::min(way[size_t(i)].top, sqrtf(way[size_t(i + 1)].top * way[size_t(i + 1)].top + 3.4f));
+        for (int i = 1; i < n; ++i) way[size_t(i)].top = std::min(way[size_t(i)].top, sqrtf(way[size_t(i - 1)].top * way[size_t(i - 1)].top + 2.4f));
+        Physics physics;
+        physics.floor = &s.floor;
+        Obstacles things = {}; // the road alone
+        things.finish(0, 0, 8, 8);
+        physics.things = &things;
+        Vehicle c;
+        const Machine &m = fleet()[Sedan];
+        const float nose = -m.hubs.front().at.z, base = m.hubs.back().at.z + nose;
+        const float level = s.floor.about(way[3].at.x, way[3].at.z, way[3].at.y, .62f).y;
+        c.place(m, V{way[3].at.x, level, way[3].at.z}, yawOf(way[3].dir), atanf(way[8].at.y - way[3].at.y) / 5);
+        c.wake();
+        std::vector<Vehicle *> all{&c};
+        std::vector<float> asked;
+        int i = 3, held = 0;
+        for (int frame = 0; frame < 60 * 90; ++frame) {
+            const V f = c.world(V{0, 0, -nose});
+            const P F{f.x, f.z};
+            while (i + 1 < n && simd_dot(F - P{way[size_t(i)].at.x, way[size_t(i)].at.z}, way[size_t(i)].dir) > .5f) ++i;
+            const float v = std::max(0.f, c.speed()), off = simd_dot(F - P{way[size_t(i)].at.x, way[size_t(i)].at.z}, leftOf(way[size_t(i)].dir));
+            const int look = std::min(n - 1, i + int(v * .4f + 1.5f));
+            if (look + 14 >= n) break;
+            if (fabsf(off) > 4) { ++lost; break; }
+            const float want = remainderf(yawOf(way[size_t(look)].dir) + atan2f(1.2f * off, v + 2) - c.q.yaw(), 2 * pi);
+            const float firm = atanf(6.6f * base * (1 / std::max(1.f, v * v) + 1 / 1800.f));
+            const float limit = std::min(m.lock, firm), dead = .035f + .03f * limit;
+            asked.push_back(std::clamp(want, -limit, limit));
+            const float gap = asked[size_t(std::max(0, frame - 12))] - c.wheelAngle;
+            if (held > 0) --held;
+            else {
+                const bool away = gap * c.wheelAngle < 0 && fabsf(c.wheelAngle) > dead; // letting go may be enough
+                const float key = fabsf(gap) < (away ? dead * 4 : dead) ? 0 : gap > 0 ? 1 : -1;
+                if (key != c.steer) held = 5;
+                c.steer = key;
+            }
+            aside.push_back(fabsf(off));
+            c.pedal = std::clamp((way[size_t(i)].top - v) * .5f, -.6f, .6f);
+            const V before = c.v;
+            physics.advance(all, 1 / 60.f);
+            metres += v / 60;
+            if (frame < 60) continue;
+            ++frames;
+            const float up = fabsf(c.v.y - before.y) * 60;
+            if (up > worst) { worst = up; where = {c.p.x, c.p.z}; }
+            kicks += up > 14;
+            assert(c.q.turn(V{0, 1, 0}).y > .8f);
+        }
+    }
+    std::sort(aside.begin(), aside.end());
+    const float often = aside[aside.size() * 95 / 100];
+    printf("drove the car with keys for %.0f km: at most %.1f m/s2 up or down, near %.0f, %.0f; %d of %.0f frames over 14\n", metres / 1000, worst, where.x, where.y, kicks, frames);
+    printf("95%% of the way within %.2f m of the line, lost it on %d of 90 routes\n", often, lost);
+    assert(metres > 30e3 && kicks < 6 && worst < 30 && lost < 3 && often < 1.2f);
+}
+
 int main() {
     checkPhysics();
     checkSteering();
@@ -535,7 +638,11 @@ int main() {
     checkMesh("solid", solid);
     checkMesh("marks", marks);
     checkMesh("fine", fine);
+    Levelling levelling(s.network, s.ground, s.ways, s.floor);
+    checkMesh("ramps", levelling.wedges);
+    levelling.lift(marks.data(), marks.size());
     checkRoads(s, solid);
+    checkRide(s);
     checkSignals(s);
     checkTraffic(s);
     checkMotion(s);

@@ -2,6 +2,7 @@
 #include "street_ground.hpp"
 #include "street_floor.hpp"
 #include <array>
+#include <unordered_map>
 
 namespace street {
 inline P leftOf(P d) { return P{d.y, -d.x}; }
@@ -17,7 +18,7 @@ struct Network {
         int a, b, lanes, limit, rank, flags, first, count, twin, name, offsets, flow, edge;
         float width, lane, length = 0;
         float from = 0, end = 0; // the part between its junctions, metres along
-        bool tapers = false;     // see `verge`
+        int room = -1;           // where its row in `verge` starts
         std::vector<int> out;    // movements that leave from its end
         int signal = -1, approach = -1;
         float stop = 0;       // where vehicles wait, metres along the link
@@ -33,6 +34,7 @@ struct Network {
         std::array<float, 17> rise{}; // height of the ground over the straight line between the ends, at even steps
         float shift = 0;        // how far left of the path's end its new lane begins
         float radius = 1e3f;    // of its tightest four metres
+        bool tight = false;     // a car would end up on the kerb, as on the way back round the end of a median
         std::array<float, 17> along{}; // metres from the start at even steps of the curve
         // Another movement whose path crosses or joins this one: from where to where along this path, and along the other.
         struct Conflict { int turn; float near, past, from, to; };
@@ -48,7 +50,8 @@ struct Network {
     std::vector<Crossing> crossings;
     std::vector<V> points;
     std::vector<float> along, offset, ease; // ease: metres before and after a point in which its bend is rounded
-    std::vector<float> verge;   // the furthest right that lanes may lie here, where the other carriageway comes close
+    std::vector<float> verge;   // the furthest right that lanes may lie every few metres where the other carriageway comes close
+    static constexpr float spacing = 3;
     std::vector<std::string> names;
     // Bridges and what joins them to the ground. open: 1 no parapet on the left as far as the next point, 2 on the right.
     enum DeckKind { RoadDeck, RailDeck, FootDeck, Stairs, Barrier };
@@ -67,7 +70,6 @@ struct Network {
         points.resize(q.rows);
         along.resize(q.rows);
         ease.assign(q.rows, 0);
-        verge.assign(q.rows, -99);
         for (size_t i = 0; i < q.rows; ++i) points[i] = V{q[i][0], q[i][1] + Ground::roadLift, q[i][2]};
         links.resize(l.rows);
         for (size_t i = 0; i < l.rows; ++i) {
@@ -96,6 +98,7 @@ struct Network {
         for (size_t i = 0; i < j.rows; ++i) { joints[i].at = P{at[i][0], at[i][1]}; joints[i].signal = j[i][0]; }
         for (size_t i = 0; i < links.size(); ++i) { joints[size_t(links[i].b)].in.push_back(int(i)); joints[size_t(links[i].a)].exits.push_back(int(i)); }
         for (auto &r : joints) part(r);
+        keepSides();
         turns.resize(t.rows);
         for (size_t i = 0; i < t.rows; ++i) {
             Turn &r = turns[i];
@@ -198,26 +201,81 @@ struct Network {
     }
 
     // The middle of a lane.
-    Pose lane(const Link &l, float s, int k) const { return on(l, s, std::max(laneOffset(l, k), limit(l, s))); }
+    // How far left of the mapped line a lane runs at a place. Where the other carriageway comes close they all move over.
+    float laneAt(const Link &l, float s, int k) const {
+        const float usual = laneOffset(l, k);
+        if (l.room < 0) return usual;
+        const float over = limit(l, s) + float(l.lanes - 1 - std::clamp(k, 0, l.lanes - 1)) * 2.6f, kerb = l.width / 2 - 1.2f;
+        return std::max(usual, std::min(over, kerb));
+    }
+    Pose lane(const Link &l, float s, int k) const { return on(l, s, laneAt(l, s, k)); }
     // How far right of the mapped line a lane may lie at a place.
     float limit(const Link &l, float s) const {
-        if (!l.tapers) return -99;
-        int lo = l.first, hi = l.first + l.count - 1;
-        while (hi - lo > 1) { int m = (lo + hi) / 2; (along[size_t(m)] <= s ? lo : hi) = m; }
-        float u = std::clamp((s - along[size_t(lo)]) / std::max(1e-3f, along[size_t(hi)] - along[size_t(lo)]), 0.f, 1.f);
-        return verge[size_t(lo)] + (verge[size_t(hi)] - verge[size_t(lo)]) * u;
+        if (l.room < 0) return -99;
+        const float u = std::clamp(s, 0.f, l.length) / spacing;
+        const size_t k = size_t(l.room) + size_t(u);
+        return verge[k] + (verge[k + 1] - verge[k]) * (u - floorf(u));
     }
 
   private:
-    // Distance from a point to a link's mapped line, and on which side of the link the point lies.
-    float apart(P at, const Link &l, float &side) const {
+    // Distance from a point to a link's mapped line, on which side of the link the point lies, and where along the points.
+    float apart(P at, const Link &l, float &side, int *piece = nullptr) const {
         float best = 1e9f;
         for (int k = l.first; k + 1 < l.first + l.count; ++k) {
             P a{points[size_t(k)].x, points[size_t(k)].z}, e = P{points[size_t(k + 1)].x, points[size_t(k + 1)].z} - a;
             float u = std::clamp(simd_dot(at - a, e) / std::max(1e-4f, simd_length_squared(e)), 0.f, 1.f), d = simd_distance(a + e * u, at);
-            if (d < best) { best = d; side = simd_dot(at - a - e * u, leftOf(simd_normalize(e + P{1e-6f, 0}))); }
+            if (d < best) { best = d; side = simd_dot(at - a - e * u, leftOf(simd_normalize(e + P{1e-6f, 0}))); if (piece) *piece = k; }
         }
         return best;
+    }
+    // The two directions of a divided road keep to their own side wherever the map draws them close together.
+    void keepSides() {
+        constexpr float size = 14; // from middle to middle, with four lanes each
+        auto key = [](P p, int i, int j) { return uint64_t(uint32_t(int(floorf(p.x / size)) + i)) << 32 | uint32_t(int(floorf(p.y / size)) + j); };
+        std::unordered_map<uint64_t, std::vector<int>> cells;
+        for (size_t i = 0; i < links.size(); ++i) {
+            const Link &l = links[i];
+            if (!(l.flags & OneWay) || (l.flags & Tunnel)) continue;
+            for (float s = 0; s < l.length; s += size / 2) {
+                const auto q = on(l, s, 0);
+                auto &here = cells[key(P{q.at.x, q.at.z}, 0, 0)];
+                if (here.empty() || here.back() != int(i)) here.push_back(int(i));
+            }
+        }
+        std::vector<int> others;
+        std::vector<float> room;
+        for (Link &l : links) {
+            if (!(l.flags & OneWay) || (l.flags & Tunnel)) continue;
+            room.assign(size_t(l.length / spacing) + 2, -99);
+            bool close = false;
+            for (size_t n = 0; n < room.size(); ++n) {
+                const auto q = on(l, float(n) * spacing, 0);
+                const P at{q.at.x, q.at.z};
+                others.clear();
+                for (int i = -1; i < 2; ++i)
+                    for (int j = -1; j < 2; ++j)
+                        if (auto it = cells.find(key(at, i, j)); it != cells.end()) others.insert(others.end(), it->second.begin(), it->second.end());
+                std::sort(others.begin(), others.end());
+                others.erase(std::unique(others.begin(), others.end()), others.end());
+                for (int k : others) {
+                    const Link &o = links[size_t(k)];
+                    if (o.edge == l.edge) continue;
+                    float where = 0;
+                    int m = o.first;
+                    const float far = apart(at, o, where, &m);
+                    if (far > size || where > .5f || fabsf(points[size_t(m)].y - q.at.y) > 2) continue; // or it runs on the right, or above
+                    if (simd_dot(q.dir, way(points[size_t(m)], points[size_t(m + 1)])) > -.6f) continue;
+                    room[n] = std::max(room[n], 1.35f - far / 2);
+                    close = true;
+                }
+            }
+            if (!close) continue;
+            // They move over and back again on a long slant.
+            for (size_t n = 1; n < room.size(); ++n) room[n] = std::max(room[n], room[n - 1] - .08f * spacing);
+            for (size_t n = room.size() - 1; n > 0; --n) room[n - 1] = std::max(room[n - 1], room[n] - .08f * spacing);
+            l.room = int(verge.size());
+            verge.insert(verge.end(), room.begin(), room.end());
+        }
     }
     // Where roads meet at a narrow angle the map draws them into one line. Let each run beside the other instead.
     void part(Joint &j) {
@@ -244,21 +302,6 @@ struct Network {
                     (end ? a.end : a.from) = cut;
                     a.stop = a.end;
                 }
-        // The two carriageways of a divided road keep to their own side as they come together.
-        for (int i : j.in)
-            for (int k : j.exits) {
-                Link &a = links[size_t(i)], &b = links[size_t(k)];
-                if (a.edge == b.edge || !(a.flags & b.flags & OneWay) || simd_dot(side(a, true), side(b, false)) > -.6f) continue;
-                for (Link *l : {&a, &b}) {
-                    const Link &o = l == &a ? b : a;
-                    for (int n = l->first; n < l->first + l->count; ++n) {
-                        float where = 0, far = apart(P{points[size_t(n)].x, points[size_t(n)].z}, o, where), from = l == &a ? l->length - along[size_t(n)] : along[size_t(n)];
-                        if (from > 90 || where > .5f) continue; // the other one runs on the right
-                        verge[size_t(n)] = std::max(verge[size_t(n)], 1.35f - far / 2);
-                        l->tapers = true;
-                    }
-                }
-            }
     }
     // Lay the path of a movement from one lane to the next, as wide as the kerbs allow and no tighter than it has to be.
     void shape(Turn &t) {
@@ -351,6 +394,24 @@ struct Network {
             P in = through(t, s).dir, out = through(t, s + 4).dir;
             t.radius = std::min(t.radius, std::max(1.f, std::min(4.f, t.length - s)) / std::max(.004f, acosf(std::clamp(simd_dot(in, out), -1.f, 1.f))));
         }
+        t.tight = t.radius < 5 && swing(t) > 1.6f;
+    }
+    // How far from the path a car gets that follows it at walking pace with its wheels on full lock.
+    float swing(const Turn &t) const {
+        constexpr float base = 3.2f, lock = .62f, step = .15f; // the longest of them
+        P front = t.p0;
+        float yaw = yawOf(t.t0), wheel = 0, wide = 0;
+        for (float s = 0; s < t.length + 7; s += step) { // and into the next street
+            const auto here = through(t, std::min(t.length, s));
+            const P line = here.dir, ahead = through(t, std::min(t.length, s + 1.2f)).dir, at = P{here.at.x, here.at.z} + line * std::max(0.f, s - t.length);
+            const float aside = simd_dot(front - at, leftOf(line));
+            const float want = std::clamp(remainderf(yawOf(ahead) + atan2f(1.2f * aside, 3) - yaw, 2 * pi), -lock, lock);
+            wheel += std::clamp(want - wheel, -.05f, .05f);
+            front += heading(yaw + wheel) * step;
+            yaw += step * sinf(wheel) / base;
+            wide = std::max(wide, fabsf(aside));
+        }
+        return wide;
     }
     // The tightest curvature of a path, one over the radius.
     static float sharpest(const Turn &t) {

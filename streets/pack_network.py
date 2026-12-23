@@ -163,7 +163,7 @@ if __name__ == "__main__":
             both = float(w @ [v for *_, v in spots] / w.sum())
         # Freeway carriageways are mapped one way each; their counts cover both directions.
         flow = both if l["oneway"] and not l["cls"].startswith("motorway") and l["cls"] != "trunk" else both / 2
-        flags = 1 * l["oneway"] + 2 * bool(raised) + 4 * bool(l["tunnel"]) + 8 * (l["cls"] == "service") + 16 * (l["cls"] == "busway") + 32 * l["cls"].startswith("motorway")
+        flags = 1 * l["oneway"] + 2 * bool(raised) + 4 * bool(l["tunnel"]) + 8 * (l["cls"] == "service") + 16 * l["buses"] + 32 * l["cls"].startswith("motorway")
         link.append((l["a"], l["b"], l["lanes"], l["limit"], l["rank"], flags, len(pts), len(p), ids.get(l["twin"], -1) if l["twin"] is not None else -1,
                      names.setdefault(name, len(names)), len(off), round(flow), l["edge"]))
         dims.append((l["w"], l["lane"]))

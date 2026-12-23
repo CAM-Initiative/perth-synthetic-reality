@@ -117,7 +117,7 @@ class Transit {
             float s;
             if (!place(p, along, leg, s)) return;
             const auto &l = net.links[size_t(legs[size_t(p.leg) + leg])];
-            auto pose = net.on(l, s, net.laneOffset(l, 0));
+            auto pose = net.lane(l, s, 0);
             P at{pose.at.x, pose.at.z};
             float d = simd_distance(at, traffic.viewer);
             if (d > traffic.reach + 90) return;
@@ -156,7 +156,7 @@ class Transit {
         float s;
         if (!place(p, where(trip, elapsed), leg, s)) return false;
         const auto &l = net.links[size_t(legs[size_t(p.leg) + leg])];
-        at = net.on(l, s, net.laneOffset(l, 0)).at;
+        at = net.lane(l, s, 0).at;
         return true;
     }
     // The next departures from a stop, for the sign and the HUD.
@@ -258,7 +258,7 @@ class Transit {
         const std::string &no = numbers[size_t(t.head)];
         int type = no == "950" || no == "960" || no == "910" || (no.size() == 3 && no[0] == '9' && trip % 3 == 0) ? Bendy : BusClass;
         s = std::clamp(s, l.from, std::max(l.from, l.stop - 9));
-        auto pose = net.on(l, s, net.laneOffset(l, 0));
+        auto pose = net.lane(l, s, 0);
         if (!traffic.room(P{pose.at.x, pose.at.z}, pose.dir, type == Bendy ? 9.2f : fleet()[size_t(type)].length / 2)) return; // wait for the space
         Agent *a = traffic.add(type, link, 0, s);
         a->trip = trip;

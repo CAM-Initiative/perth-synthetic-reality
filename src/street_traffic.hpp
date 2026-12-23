@@ -100,7 +100,7 @@ class Traffic {
                     P at = n.joints[size_t(n.links[i].b)].at;
                     if (std::min({at.x - lo.x, at.y - lo.y, hi.x - at.x, hi.y - at.y}) < 40) continue;
                     bool out = false;
-                    for (int k : n.links[i].out) out |= n.turns[size_t(k)].kind != Network::Around && on[size_t(n.turns[size_t(k)].to)];
+                    for (int k : n.links[i].out) out |= possible(n.turns[size_t(k)], bus) && on[size_t(n.turns[size_t(k)].to)];
                     if (!out) { on[i] = false; changed = true; }
                 }
             }
@@ -175,7 +175,7 @@ class Traffic {
         for (;;) {
             if (turn < 0) {
                 const auto &l = net.links[size_t(link)];
-                if (next < 0 || s <= net.turns[size_t(next)].leave) return beside(l, s, net.laneOffset(l, lane) + side);
+                if (next < 0 || s <= net.turns[size_t(next)].leave) return beside(l, s, net.laneAt(l, s, lane) + side);
                 const auto &t = net.turns[size_t(next)];
                 side = across(l, lane, side, t);
                 s -= t.leave;
@@ -183,7 +183,7 @@ class Traffic {
                 next = next == a.next ? a.later : -1;
             }
             const auto &t = net.turns[size_t(turn)];
-            if (s < 0) { const auto &l = net.links[size_t(t.from)]; return beside(l, t.leave + s, net.laneOffset(l, t.la) + side); }
+            if (s < 0) { const auto &l = net.links[size_t(t.from)]; return beside(l, t.leave + s, net.laneAt(l, t.leave + s, t.la) + side); }
             if (s <= t.length) {
                 auto p = net.through(t, s);
                 P n = leftOf(p.dir) * side;
@@ -231,12 +231,11 @@ class Traffic {
 
     // Metres left of a movement's path for a vehicle that comes to it from a lane, side metres left of its middle.
     float across(const Network::Link &l, int lane, float side, const Network::Turn &t) const {
-        float most = net.limit(l, t.leave);
-        return std::max(net.laneOffset(l, lane) + side, most) - std::max(net.laneOffset(l, t.la), most);
+        return net.laneAt(l, t.leave, lane) + side - net.laneAt(l, t.leave, t.la);
     }
     // A place on a link, or straight on past either end of it.
     Network::Pose beside(const Network::Link &l, float s, float side) const {
-        auto p = net.on(l, s, std::max(side, net.limit(l, s)));
+        auto p = net.on(l, s, side);
         p.at += V{p.dir.x, p.grade, p.dir.y} * (s < 0 ? s : std::max(0.f, s - l.length));
         return p;
     }
@@ -384,7 +383,8 @@ class Traffic {
             across += a.side - (a.turn >= 0 && a.s + far > t->length ? t->shift : 0); // from the middle of the lane there
             if (still && a.round != 0) { // steer a little wider if it would be a close shave
                 float half = a.machine().width / 2, to = across + (a.round < 0 ? -1 : 1) * (wide + half + .4f);
-                float kerb = net.links[size_t(street)].width / 2 - half - .1f, lane = net.laneOffset(net.links[size_t(street)], streetLane);
+                const auto &way = net.links[size_t(street)];
+                float kerb = way.width / 2 - half - .1f, lane = net.laneAt(way, a.turn < 0 ? a.s : way.from, streetLane);
                 a.round = a.round < 0 ? std::min(a.round, std::max(to, -kerb - lane)) : std::max(a.round, std::min(to, kerb - lane));
             }
             see(still && a.round == 0 ? space - 6 : space, moving); // leave enough road to steer round it
@@ -586,6 +586,10 @@ class Traffic {
             if (to.flags & Network::Service) w *= .15f;
             if (t.la == lane) w *= 1.8f; else if (abs(t.la - lane) > 1 && l.end - s < 60) w *= .1f;
             if (t.radius < (a.type >= Truck ? 7 : 3)) w *= .01f;
+            if (a.type == Truck && to.rank < 3) w *= .1f;
+            // Nor one that comes too soon to slow down for.
+            const float far = legs == 0 ? t.leave - s : a.turn >= 0 ? net.turns[size_t(a.turn)].length - a.s + t.leave - s : 1e9f, slow = cornerSpeed(t);
+            if (legs < 2 && a.v * a.v - slow * slow > 5 * std::max(.5f, far - reachOf(a))) w *= .003f;
             if (to.out.empty() && simd_distance(net.joints[size_t(to.b)].at, viewer) < reach * .8f) w *= .02f;
             total += weight[i] = w;
         }
@@ -594,7 +598,8 @@ class Traffic {
         for (int t : l.out) if (open(net.turns[size_t(t)], bus)) return t;
         return -1;
     }
-    bool open(const Network::Turn &t, bool bus = false) const { return t.kind != Network::Around && onward[bus][size_t(t.to)]; }
+    static bool possible(const Network::Turn &t, bool bus) { return t.kind != Network::Around && (bus || !t.tight); }
+    bool open(const Network::Turn &t, bool bus = false) const { return possible(t, bus) && onward[bus][size_t(t.to)]; }
     void changeLanes(Agent &a, const Network::Link &l, const Network::Turn *t, float gap, float lead, float want, float dt) {
         a.dwell = std::max(0.f, a.dwell - dt);
         if (l.lanes < 2 || fabsf(a.side) > .15f || a.dwell > 0 || a.v < .8f) return;
@@ -618,7 +623,7 @@ class Traffic {
             if (fabsf(d) < room + back) return;
         }
         // Nor behind something that stands there, such as a parked or wrecked car.
-        const auto here = net.on(l, a.s, net.laneOffset(l, target));
+        const auto here = net.lane(l, a.s, target);
         for (auto &h : hazards) {
             P d = h.at - P{here.at.x, here.at.z};
             float along = simd_dot(d, here.dir);
@@ -631,7 +636,7 @@ class Traffic {
                 if (o.to != a.link || o.lb != target) continue;
                 for (auto *b : onTurn[size_t(k)]) if (a.s - o.into + o.length - b->s < reachOf(a) + reachOf(*b) + 3 + std::max(0.f, b->v - a.v) * 1.6f) return;
             }
-        a.side += net.laneOffset(l, a.lane) - net.laneOffset(l, target);
+        a.side += net.laneAt(l, a.s, a.lane) - net.laneAt(l, a.s, target);
         a.lane = target;
         if (a.next >= 0 && !must) a.next = a.later = -1; // the way on from here may differ
         a.dwell = 5;
@@ -640,24 +645,24 @@ class Traffic {
     // Steer past something that stands in the lane, between the kerbs, once there is nobody to meet.
     void goRound(Agent &a, int link, int lane_, float at, float far, float across, float wide, float deep, float nose) {
         const auto &l = net.links[size_t(link)];
-        float half = a.machine().width / 2, lane = net.laneOffset(l, lane_), span = far + deep + nose + 2;
+        float half = a.machine().width / 2, lane = net.laneAt(l, at, lane_), span = far + deep + nose + 2;
         if (at + span + 4 > l.end) return;
         // A queue at a red light is not an obstacle.
         if (l.signal >= 0 && l.stop - at < 110 && l.stop > at && signals.at(l.signal, l.approach, Signals::Main) > .5f) return;
         for (float way : {-1.f, 1.f}) { // on its right if possible
             float to = across + way * (wide + half + .5f), middle = lane + to;
-            if (fabsf(middle) + half > l.width / 2 - .1f) continue;
+            if (fabsf(middle) + half > l.width / 2 - .1f || middle - half < net.limit(l, at) - 1.2f) continue; // over the kerb or the middle of the road
             bool clear = true;
             for (auto *b : onLink[size_t(link)]) {
                 float d = b->s - at, r = reachOf(*b);
-                if (b == &a || fabsf(net.laneOffset(l, b->lane) + b->side - middle) > half + b->machine().width / 2 + .3f) continue;
+                if (b == &a || fabsf(net.laneAt(l, b->s, b->lane) + b->side - middle) > half + b->machine().width / 2 + .3f) continue;
                 if (d + r > -nose - 2 - std::max(0.f, b->v - 2) * 2.4f && d - r < span) { clear = false; break; }
             }
             if (clear && l.twin >= 0 && middle - half < .2f) {
                 const auto &m = net.links[size_t(l.twin)];
                 for (auto *b : onLink[size_t(l.twin)]) {
                     float d = l.length - b->s - at;
-                    if (d > -8 && d < span + 14 + (b->v + 2) * span / 3.4f && fabsf(net.laneOffset(m, b->lane) + b->side + middle) < half + b->machine().width / 2 + .3f) { clear = false; break; }
+                    if (d > -8 && d < span + 14 + (b->v + 2) * span / 3.4f && fabsf(net.laneAt(m, b->s, b->lane) + b->side + middle) < half + b->machine().width / 2 + .3f) { clear = false; break; }
                 }
             }
             if (!clear) continue;
@@ -727,7 +732,9 @@ class Traffic {
         a.guide = line.at.y;
         a.grade = line.grade;
         float way = yawOf(line.dir) - atanf(a.slope) + atan2f(1.6f * aside, fabsf(a.v) + 1.2f);
-        float want = a.v < 0 ? 0 : std::clamp(remainderf(way - a.yaw, 2 * pi), -m.lock, m.lock);
+        // No further than the tyres could follow, or a vehicle that gets off its line at speed would swing wider and wider.
+        const float most = std::min(m.lock, atanf(base * (heavy ? 5.f : 8.f) / std::max(1.f, a.v * a.v)));
+        float want = a.v < 0 ? 0 : std::clamp(remainderf(way - a.yaw, 2 * pi), -most, most);
         float quick = (heavy ? .75f : 1.1f) / (1 + fabsf(a.v) / 14) * std::min(1.f, fabsf(a.v) * 2);
         steer += std::clamp(want - steer, -quick * dt, quick * dt);
         if (a.joined) { // the back half hangs from the turntable and follows its own axle
@@ -784,10 +791,9 @@ class Traffic {
         P h = heading(a.yaw), n = leftOf(h), bp = a.axle, fp = bp + h * base, c = bp + h * b;
         bool close = simd_distance_squared(fp, viewer) < 170 * 170;
         float yf = a.guide, yb = a.guide - a.grade * base, tilt = 0;
-        // The drawn road nearest to its line, met over a metre or so where they part. Between two bridges there is
-        // only the line.
+        // The drawn road at its line, met over a metre or so where they part.
         auto road = [&](P at, float &over, float line) {
-            auto g = floor.near(at.x, at.y, line, .9f);
+            auto g = floor.about(at.x, at.y, line, .62f);
             float to = g.found ? g.y - line : 0, most = fabsf(a.v) * dt * .16f;
             over = a.standing ? over + std::clamp(to - over, -most, most) : to;
             return line + over;
@@ -796,7 +802,7 @@ class Traffic {
             yf = road(fp, a.over[0], yf);
             yb = road(bp, a.over[1], yb);
             P w = n * (m.width * .4f);
-            auto left = floor.near(fp.x + w.x, fp.y + w.y, yf, .25f), right = floor.near(fp.x - w.x, fp.y - w.y, yf, .25f);
+            auto left = floor.about(fp.x + w.x, fp.y + w.y, yf, .25f), right = floor.about(fp.x - w.x, fp.y - w.y, yf, .25f);
             if (left.found && right.found) tilt = (left.y - right.y) / (m.width * .8f);
         }
         float slope = (yf - yb) / base, middle = yb + slope * b, across = atanf(tilt), up = atanf(slope), rise = slope * a.v;
@@ -826,7 +832,7 @@ class Traffic {
             const Machine &r = fleet()[Trailer];
             P j = jointOf(a), e = a.tail, k = simd_normalize(j - e + P{1e-5f, 0});
             float len = std::max(1.f, simd_distance(j, e)), yj = middle - slope * (m.length / 2 + .15f), yt = yj - a.grade * len;
-            if (close) { auto g = floor.near(e.x, e.y, yt, .5f); if (g.found) yt = g.y; }
+            if (close) { auto g = floor.about(e.x, e.y, yt, .5f); if (g.found) yt = g.y; }
             P mid = j - k * (r.length / 2);
             a.rear.q = Quat::pose(yawOf(k), atanf((yj - yt) / len));
             a.rear.p = V{mid.x, yj + (yt - yj) * (r.length / 2) / len, mid.y} + a.rear.q.turn(V{0, r.cg, 0});
@@ -907,13 +913,13 @@ class Traffic {
         const auto &l = net.links[size_t(link)];
         if (!onward[0][size_t(link)]) return;
         int lane = dice.below(l.lanes);
-        auto q = net.on(l, s, net.laneOffset(l, lane));
+        auto q = net.lane(l, s, lane);
         P p{q.at.x, q.at.z};
         if (hidden && visible(p)) return;
         for (auto &a : agents) if (simd_distance_squared(P{a->body.p.x, a->body.p.z}, p) < 11 * 11 || (a->joined && simd_distance_squared(P{a->rear.p.x, a->rear.p.z}, p) < 11 * 11)) return;
         for (auto &h : hazards) if (simd_distance_squared(h.at, p) < 12 * 12) return;
         float r = dice();
-        int type = r < .33f ? Sedan : r < .62f ? Crossover : r < .74f ? Wagon : r < .87f ? Ute : r < .95f ? Van : l.rank >= 2 ? int(Truck) : int(Van);
+        int type = r < .33f ? Sedan : r < .62f ? Crossover : r < .74f ? Wagon : r < .87f ? Ute : r < .95f ? Van : l.rank >= 3 ? int(Truck) : int(Van);
         Agent *a = add(type, link, lane, s);
         a->v = std::min(l.limit / 3.6f * .6f, 11.f);
         settleIn(*a);

@@ -93,7 +93,7 @@ class Life {
             float ends = std::min(7.f, l.length * .35f), extra = l.flags & (Network::BusOnly | Network::Motorway) ? 14 : l.flags & (Network::Service | Network::Bridge) ? 6 : 0;
             for (float shift : {0.f, 7.f, -7.f, 14.f, -14.f})
                 for (int lane = 0; lane < std::max(1, l.lanes); ++lane) {
-                    auto pose = net.on(l, std::clamp(near + shift, ends, l.length - ends), net.laneOffset(l, lane));
+                    auto pose = net.lane(l, std::clamp(near + shift, ends, l.length - ends), lane);
                     float score = simd_distance(P{pose.at.x, pose.at.z}, want) + (1 - simd_dot(pose.dir, face)) * 5 + extra;
                     if (score >= best || !scene.ground.inside(pose.at.x, pose.at.z, 12) || !clear(pose)) continue;
                     best = score;
@@ -392,14 +392,14 @@ class Life {
         if (n.link < 0) return false;
         const auto &l = scene.network.links[size_t(n.link)];
         int lane = 0;
-        for (int k = 1; k < l.lanes; ++k) if (fabsf(scene.network.laneOffset(l, k) - n.side) < fabsf(scene.network.laneOffset(l, lane) - n.side)) lane = k;
+        for (int k = 1; k < l.lanes; ++k) if (fabsf(scene.network.laneAt(l, n.s, k) - n.side) < fabsf(scene.network.laneAt(l, n.s, lane) - n.side)) lane = k;
         Agent *a = traffic.add(carModel, n.link, lane, n.s);
         a->own = true;
         a->body.id = 0;
         a->keen = 1;
         a->headway = 1.5f;
         a->v = std::max(0.f, car.speed());
-        a->side = n.side - scene.network.laneOffset(l, lane);
+        a->side = n.side - scene.network.laneAt(l, n.s, lane);
         a->body.wheels = car.wheels;
         // Take over exactly where and how the car is, and ease onto the lane from there.
         const Machine &m = *car.machine;

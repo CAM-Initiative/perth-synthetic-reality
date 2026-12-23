@@ -27,6 +27,7 @@ from osm import X0, X1, Z0, Z1  # noqa: E402
 STEP, CELL, PAD = 8.0, 2.0, 240
 ROAD = .175  # a carriageway lies this far above the terrain grid
 RIM = .092   # the road of the hand-made foreshore strip lies this much lower
+TILT = .12   # the steepest that a junction lies on a hill
 APART = 1.5  # metres between streets on different levels; less than that is a slope or a junction on a hill
 GX0, GZ0 = X0 - PAD, Z0 - PAD
 COLS, ROWS = int((X1 - X0 + 2 * PAD) / CELL), int((Z1 - Z0 + 2 * PAD) / CELL)
@@ -151,7 +152,7 @@ class Baked:
 
 @nb.njit(cache=True)
 def flat(y, at, first, member, fixed, much):
-    """Move the points of each junction towards the plane that fits them best, tilted by 7% at most."""
+    """Move the points of each junction towards the plane that fits them best, tilted by no more than TILT."""
     for c in range(len(first) - 1):
         a, b = first[c], first[c + 1]
         n = b - a
@@ -176,8 +177,8 @@ def flat(y, at, first, member, fixed, much):
         d = xx * zz - xz * xz
         gx, gz = (xy * zz - zy * xz) / d, (zy * xx - xy * xz) / d
         tilt = np.sqrt(gx * gx + gz * gz)
-        if tilt > .07:
-            gx, gz = gx * .07 / tilt, gz * .07 / tilt
+        if tilt > TILT:
+            gx, gz = gx * TILT / tilt, gz * TILT / tilt
         for k in range(a, b):
             i = member[k]
             if not fixed[i]:
@@ -185,7 +186,7 @@ def flat(y, at, first, member, fixed, much):
 
 
 @nb.njit(cache=True)
-def relax(y, dem, wd, start, neighbour, up, low, along, gap, ease, fixed, tied, share, at, first, member, bend, most, rounds):
+def relax(y, dem, wd, start, neighbour, up, low, along, gap, ease, fixed, tied, share, at, first, member, bend, most, piece, climb, rounds):
     n = len(y)
     for r in range(rounds + 60):
         last = r >= rounds  # the street stays as it is while bridges, forks and junctions settle
@@ -224,6 +225,15 @@ def relax(y, dem, wd, start, neighbour, up, low, along, gap, ease, fixed, tied, 
                 y[i] += over * free
                 y[a] -= over * left
                 y[b] -= over * right
+        for c in range(len(piece)):  # and no piece climbs more than a street does
+            a, b = piece[c]
+            d = y[b] - y[a]
+            over = d - climb[c] if d > climb[c] else d + climb[c] if d < -climb[c] else 0.0
+            if over != 0.0:
+                left, right = 0.0 if fixed[a] else 1.0, 0.0 if fixed[b] else 1.0
+                if left + right > 0:
+                    y[a] += over * left / (left + right)
+                    y[b] -= over * right / (left + right)
         for c in range(len(tied)):  # side by side on one carriageway
             i, a, b = tied[c]
             u = share[c]
@@ -270,6 +280,22 @@ def bends(lines, xy):
                     best = (c, b, min(pa, pb))
             if best:
                 add(a, i, best[1], best[2])
+    return np.array(row, np.int64), np.array(most)
+
+
+# The steepest that each class of street climbs. The hills of Perth reach about an eighth on the main streets.
+CLIMB = {"motorway": .06, "trunk": .07, "motorway_link": .08, "trunk_link": .08, "rail": .04, "primary": .125, "secondary": .125, "tertiary": .135, "service": .19}
+
+
+def climbs(lines, xy):
+    """Every piece of street in the open with the most that it may rise or fall."""
+    row, most = [], []
+    for l in lines:
+        if l["tunnel"]:
+            continue
+        for a, b in zip(l["nodes"], l["nodes"][1:]):
+            row.append((a, b))
+            most.append(np.hypot(*(xy[b] - xy[a])) * CLIMB.get(l["cls"], .15))
     return np.array(row, np.int64), np.array(most)
 
 
@@ -338,6 +364,41 @@ def siblings(lines, xy):
                     tied.append((i, nb_[j - 1], nb_[j]))
                     share.append(float(np.clip((line.project(p) - s[j - 1]) / max(s[j] - s[j - 1], .01), 0, 1)))
     print(len(tied), "points level with the street they leave")
+    return np.array(tied, np.int64).reshape(-1, 3), np.array(share)
+
+
+def twins(lines, xy, apart=2.5):
+    """The two directions of a street with little between them lie level with each other, as on one bridge.
+
+    Returns the points of each direction like `siblings`.
+    """
+    names = defaultdict(list)
+    for k, l in enumerate(lines):
+        if l["kind"] == "road" and l["oneway"] and l["name"] and not l["tunnel"]:
+            names[l["name"]].append(k)
+    tied, share = [], []
+    for group in names.values():
+        paths = {k: LineString(xy[lines[k]["nodes"]]) for k in group}
+        for k in group:
+            nodes = lines[k]["nodes"]
+            ways = np.gradient(xy[nodes], axis=0)
+            for j in group:
+                other = lines[j]["nodes"]
+                reach = (lines[k]["w"] + lines[j]["w"]) / 2 + apart
+                if j == k or paths[k].distance(paths[j]) > reach:
+                    continue
+                s = np.r_[0, np.cumsum(np.hypot(*np.diff(xy[other], axis=0).T))]
+                for i, way in zip(nodes, ways):
+                    p = shapely.Point(xy[i])
+                    u = paths[j].project(p)
+                    if i in other or not .01 < u < s[-1] - .01 or paths[j].distance(p) > reach:
+                        continue
+                    q = min(max(1, int(np.searchsorted(s, u))), len(s) - 1)
+                    t = xy[other[q]] - xy[other[q - 1]]
+                    if t @ way < -.9 * np.hypot(*t) * np.hypot(*way):
+                        tied.append((i, other[q - 1], other[q]))
+                        share.append(float(np.clip((u - s[q - 1]) / max(s[q] - s[q - 1], .01), 0, 1)))
+    print(len(tied), "points level with the other direction")
     return np.array(tied, np.int64).reshape(-1, 3), np.array(share)
 
 
@@ -414,7 +475,7 @@ def polyline(p, step=STEP):
 def solve(net, osm, terrain, river, baked, strip):
     lines = []  # roads, then railways
     for e in net["edges"]:
-        lines.append(dict(kind="road", ids=e["ids"], p=e["p"], bridge=e["bridge"], tunnel=e["tunnel"], rank=e["rank"], w=e["w"], cls=e["cls"]))
+        lines.append(dict(kind="road", ids=e["ids"], p=e["p"], bridge=e["bridge"], tunnel=e["tunnel"], rank=e["rank"], w=e["w"], cls=e["cls"], name=e["name"], oneway=e["oneway"]))
     for wid, nodes, t in osm["rails"]:
         if t["railway"] not in ("rail", "light_rail", "subway"):
             continue
@@ -532,9 +593,9 @@ def solve(net, osm, terrain, river, baked, strip):
     for i in range(len(y)):
         ring += sorted(near[i])
         start[i + 1] = len(ring)
-    tied, share = siblings(lines, xy)
+    tied, share = (np.concatenate(both) for both in zip(siblings(lines, xy), twins(lines, xy)))
     first, member = junctions(lines, xy, near)
-    args = (dem, wd, start, np.array(ring, np.int64), np.array(up, np.int64), np.array(low, np.int64), np.array(along), np.array(gap), np.array(ease), fixed, tied, share, xy, first, member, *bends(lines, xy))
+    args = (dem, wd, start, np.array(ring, np.int64), np.array(up, np.int64), np.array(low, np.int64), np.array(along), np.array(gap), np.array(ease), fixed, tied, share, xy, first, member, *bends(lines, xy), *climbs(lines, xy))
     y = relax(y, *args, 2500)
     y[~under] = np.maximum(y[~under], 1.2)
     lean(lines, xy, y, first, member)
@@ -573,7 +634,7 @@ def lean(lines, xy, y, first, member):
         i = member[a:b]
         p, h = xy[i] - xy[i].mean(0), y[i] - y[i].mean()
         g = np.linalg.solve(p.T @ p + 20 * np.eye(2), p.T @ h)
-        slope[i], inside[i] = g * min(1, .07 / max(np.hypot(*g), 1e-9)), True
+        slope[i], inside[i] = g * min(1, TILT / max(np.hypot(*g), 1e-9)), True
     for l in lines:
         if l["kind"] != "road" or l["tunnel"]:
             continue

@@ -1,20 +1,58 @@
 #pragma once
 #include "street_pack.hpp"
+#include <iterator>
+#include <unordered_map>
 
 namespace street {
 // Exact heights of everything that can be stood or driven on, bridges and all. Tyres, feet and paint
 // read the same triangles the renderer draws, so nothing floats or sinks.
 class Floor {
-    struct Face { float x, z, ux, uz, vx, vz, y, dy, dz, ny; };
+    struct Face { float x, z, ux, uz, vx, vz, y, dy, dz; bool road; };
     std::vector<Face> faces;
     std::vector<uint32_t> start, items;
+    std::unordered_map<uint32_t, std::vector<uint32_t>> late; // faces added since the index was built, by cell
+    std::vector<uint32_t> patched, fresh;           // cells that got such faces so far and at the last count, in order
     static constexpr float cell = 4;
     float x0 = 0, z0 = 0;
     int columns = 0, rows = 0;
 
+    bool enter(const Vert *t) {
+        float ax = t[1].x - t[0].x, az = t[1].z - t[0].z, bx = t[2].x - t[0].x, bz = t[2].z - t[0].z, d = ax * bz - az * bx;
+        if (fabsf(d) < 1e-6f) return false;
+        V n = simd_normalize(simd_cross(V{ax, t[1].y - t[0].y, az}, V{bx, t[2].y - t[0].y, bz}));
+        if (fabsf(n.y) < .35f) return false;
+        float k = 1 / d;
+        faces.push_back({t[0].x, t[0].z, bz * k, -bx * k, -az * k, ax * k, t[0].y, t[1].y - t[0].y, t[2].y - t[0].y, road(*t)});
+        return true;
+    }
+    template <class Each> void cells(const Face &f, Each fn) const {
+        // Recover the corners from the inverse to bound the face.
+        float d = f.ux * f.vz - f.uz * f.vx, ax = f.vz / d, az = -f.vx / d, bx = -f.uz / d, bz = f.ux / d;
+        float lx = std::min({0.f, ax, bx}) + f.x, hx = std::max({0.f, ax, bx}) + f.x;
+        float lz = std::min({0.f, az, bz}) + f.z, hz = std::max({0.f, az, bz}) + f.z;
+        int i0 = std::max(0, int(floorf((lx - x0) / cell))), i1 = std::min(columns - 1, int(floorf((hx - x0) / cell)));
+        int j0 = std::max(0, int(floorf((lz - z0) / cell))), j1 = std::min(rows - 1, int(floorf((hz - z0) / cell)));
+        for (int j = j0; j <= j1; ++j)
+            for (int i = i0; i <= i1; ++i) fn(size_t(j) * columns + i);
+    }
+    void index() {
+        // Count, then fill, one list per cell.
+        start.assign(size_t(columns) * rows + 1, 0);
+        for (auto &f : faces) cells(f, [&](size_t c) { ++start[c + 1]; });
+        for (size_t i = 1; i < start.size(); ++i) start[i] += start[i - 1];
+        items.resize(start.back());
+        auto at = start;
+        for (size_t k = 0; k < faces.size(); ++k) cells(faces[k], [&](size_t c) { items[at[c]++] = uint32_t(k); });
+    }
+
   public:
-    struct Hit { float y; V normal; bool found; };
+    struct Hit { float y; V normal; bool found, road = false; };
     Floor() = default;
+    // Asphalt for vehicles: in the streets and on their bridges, in the foreshore strip and on the baked bridges.
+    static bool road(const Vert &v) {
+        const int kind = int(v.kind + .5f);
+        return (kind == Earth && int(v.param + .5f) % 16 == 1) || kind == 17 || (kind == 8 && v.r < .45f);
+    }
     static bool walkable(int kind) {
         switch (kind) {
         case 5: case 8: case 15: case 16: case 17: case 23: case 26: case 27: case 31: case 34: case 38:
@@ -26,35 +64,37 @@ class Floor {
         x0 = west; z0 = north;
         columns = int(ceilf((east - west) / cell)); rows = int(ceilf((south - north) / cell));
         faces.clear();
+        late.clear();
+        patched.clear();
+        fresh.clear();
         for (size_t i = 0; i + 2 < count; i += 3) {
             const Vert *t = v + i;
-            if (t[0].x < west - 40 || t[0].x > east + 40 || t[0].z < north - 40 || t[0].z > south + 40 || !use(t)) continue;
-            float ax = t[1].x - t[0].x, az = t[1].z - t[0].z, bx = t[2].x - t[0].x, bz = t[2].z - t[0].z, d = ax * bz - az * bx;
-            if (fabsf(d) < 1e-6f) continue;
-            V n = simd_normalize(simd_cross(V{ax, t[1].y - t[0].y, az}, V{bx, t[2].y - t[0].y, bz}));
-            if (fabsf(n.y) < .35f) continue;
-            float k = 1 / d;
-            faces.push_back({t[0].x, t[0].z, bz * k, -bx * k, -az * k, ax * k, t[0].y, t[1].y - t[0].y, t[2].y - t[0].y, fabsf(n.y)});
+            if (t[0].x >= west - 40 && t[0].x <= east + 40 && t[0].z >= north - 40 && t[0].z <= south + 40 && use(t)) enter(t);
         }
-        // Count, then fill, one list per cell.
-        auto cells = [&](const Face &f, auto fn) {
-            // Recover the corners from the inverse to bound the face.
-            float d = f.ux * f.vz - f.uz * f.vx, ax = f.vz / d, az = -f.vx / d, bx = -f.uz / d, bz = f.ux / d;
-            float lx = std::min({0.f, ax, bx}) + f.x, hx = std::max({0.f, ax, bx}) + f.x;
-            float lz = std::min({0.f, az, bz}) + f.z, hz = std::max({0.f, az, bz}) + f.z;
-            int i0 = std::max(0, int(floorf((lx - x0) / cell))), i1 = std::min(columns - 1, int(floorf((hx - x0) / cell)));
-            int j0 = std::max(0, int(floorf((lz - z0) / cell))), j1 = std::min(rows - 1, int(floorf((hz - z0) / cell)));
-            for (int j = j0; j <= j1; ++j)
-                for (int i = i0; i <= i1; ++i) fn(size_t(j) * columns + i);
-        };
-        start.assign(size_t(columns) * rows + 1, 0);
-        for (auto &f : faces) cells(f, [&](size_t c) { ++start[c + 1]; });
-        for (size_t i = 1; i < start.size(); ++i) start[i] += start[i - 1];
-        items.resize(start.back());
-        auto at = start;
-        for (size_t k = 0; k < faces.size(); ++k) cells(faces[k], [&](size_t c) { items[at[c]++] = uint32_t(k); });
+        index();
     }
     size_t size() const { return faces.size(); }
+    // More surfaces, known at once. Call `settle` after the last of them.
+    void add(const Vert *v, size_t count) {
+        for (size_t i = 0; i + 2 < count; i += 3)
+            if (walkable(int(v[i].kind + .5f)) && enter(v + i)) cells(faces.back(), [&](size_t c) { late[uint32_t(c)].push_back(uint32_t(faces.size() - 1)); });
+    }
+    void settle() {
+        fresh.clear();
+        for (auto &c : late) fresh.push_back(c.first);
+        std::sort(fresh.begin(), fresh.end());
+        std::vector<uint32_t> both;
+        std::set_union(patched.begin(), patched.end(), fresh.begin(), fresh.end(), std::back_inserter(both));
+        patched = std::move(both);
+        late.clear();
+        index();
+    }
+    // True near a surface that was added after the first ones, or just before the last call of `settle`.
+    bool covered(float x, float z, bool lately = false) const {
+        const auto &list = lately ? fresh : patched;
+        int i = int(floorf((x - x0) / cell)), j = int(floorf((z - z0) / cell));
+        return i >= 0 && j >= 0 && i < columns && j < rows && std::binary_search(list.begin(), list.end(), uint32_t(size_t(j) * columns + i));
+    }
     // The highest surface no more than `step` above `from`.
     Hit under(float x, float z, float from, float step = .6f) const {
         Hit h{-1e9f, {0, 1, 0}, false};
@@ -62,18 +102,27 @@ class Floor {
         if (i < 0 || j < 0 || i >= columns || j >= rows) return h;
         size_t c = size_t(j) * columns + i;
         const Face *best = nullptr;
-        for (uint32_t k = start[c]; k < start[c + 1]; ++k) {
-            const Face &f = faces[items[k]];
+        auto test = [&](const Face &f) {
             float dx = x - f.x, dz = z - f.z, u = dx * f.ux + dz * f.uz, v = dx * f.vx + dz * f.vz;
-            if (u < -1e-4f || v < -1e-4f || u + v > 1.0001f) continue;
+            if (u < -1e-4f || v < -1e-4f || u + v > 1.0001f) return;
             float y = f.y + u * f.dy + v * f.dz;
             if (y > h.y && y <= from + step) { h.y = y; best = &f; }
-        }
+        };
+        for (uint32_t k = start[c]; k < start[c + 1]; ++k) test(faces[items[k]]);
+        if (!late.empty())
+            if (auto more = late.find(uint32_t(c)); more != late.end()) for (uint32_t k : more->second) test(faces[k]);
         if (best) {
             h.found = true;
+            h.road = best->road;
             float gx = best->ux * best->dy + best->vx * best->dz, gz = best->uz * best->dy + best->vz * best->dz;
             h.normal = simd_normalize(V{-gx, 1, -gz});
         }
+        return h;
+    }
+    // The highest surface that is no further than `reach` from a height.
+    Hit about(float x, float z, float y, float reach) const {
+        Hit h = under(x, z, y + reach, 0);
+        if (h.y < y - reach) h.found = false;
         return h;
     }
     // The surface nearest to a height, no further from it than `reach`.

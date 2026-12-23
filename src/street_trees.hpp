@@ -1,6 +1,7 @@
 #pragma once
 #include "street_network.hpp"
 #include "street_floor.hpp"
+#include "street_ways.hpp"
 #include <array>
 #include <unordered_map>
 
@@ -144,13 +145,14 @@ class Grove {
             }
     }
 
-    // Take out whatever the finished city shows to grow through the deck of a bridge, a ramp or a jetty.
-    size_t clearDecks(const Ground &g, const Floor &floor, Obstacles &things) {
+    // Take out whatever the finished city shows to grow through the deck of a bridge, a ramp or a jetty, or in a lane.
+    size_t clearWays(const Ground &g, const Floor &floor, const Ways &ways, Obstacles &things) {
         return std::erase_if(trees, [&](const Tree &t) {
             const auto &m = models[size_t(t.look.w)];
             const bool little = int(t.look.w) / variants >= Shrub;
             const float top = t.at.y + m.high * t.at.w, reach = little ? 0 : m.half * t.at.w * .5f;
-            bool through = false;
+            const float room = little ? .9f : 1.f + m.trunk * t.at.w;
+            bool through = ways.beside(P{t.at.x, t.at.z}, t.at.y - 1, t.at.y + 1.2f, room) < room;
             for (P d : {P{0, 0}, P{reach, 0}, P{-reach, 0}, P{0, reach}, P{0, -reach}}) {
                 float x = t.at.x + d.x, z = t.at.z + d.y;
                 auto h = floor.under(x, z, top, 0);
