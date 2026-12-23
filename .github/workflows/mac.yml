@@ -1,10 +1,8 @@
 # Build the Mac app and its shaders, run the native tests and, where the runner's GPU can trace rays, the app itself.
 name: Mac build
 
+# Only by hand, from the Actions tab: GitHub often has no free Mac, and each run that waits in vain sends an email.
 on:
-  pull_request:
-  push:
-    branches-ignore: [gh-pages]
   workflow_dispatch:
 
 permissions:
