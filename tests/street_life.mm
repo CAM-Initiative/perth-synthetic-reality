@@ -301,6 +301,32 @@ static void checkSignals(Scene &s) {
     printf("%zu signalised junctions and %zu crossings, no conflicting greens\n", junctions, midblock);
 }
 
+// Drivers at a stop line see the front of a signal head.
+static void checkHeads(const Scene &s, const Mesh &marks) {
+    struct Head { P at, look; int state; };
+    std::vector<Head> heads;
+    for (size_t i = 0; i < marks.size(); i += 3)
+        if (int(marks[i].kind + .5f) == Lens) heads.push_back({P{marks[i].x, marks[i].z}, P{marks[i].nx, marks[i].nz}, int(marks[i].param) / 16});
+    int all = 0, none = 0;
+    for (auto &signal : s.signals.list)
+        for (size_t k = 0; k < signal.in.size(); ++k) {
+            const auto &l = s.network.links[size_t(signal.in[k].link)];
+            const auto stop = s.network.on(l, l.stop, 0);
+            const P at{stop.at.x, stop.at.z};
+            if (!s.ground.inside(at.x, at.y, 12) || s.corridor(at.x, at.y)) continue;
+            bool seen = false;
+            for (auto &h : heads)
+                if (h.state == signal.base + int(k) * Signals::Heads + Signals::Main && simd_distance(h.at, at) < 70) {
+                    assert(simd_dot(h.look, stop.dir) < -.5f && "signal heads look back at the traffic");
+                    seen = true;
+                }
+            ++all;
+            none += !seen;
+        }
+    printf("%d approaches to signals, %d of them without a head\n", all, none);
+    assert(all > 500 && none * 40 < all);
+}
+
 static void checkTraffic(Scene &s) {
     for (P where : {P{100, -700}, P{-300, 1400}, P{-1100, -900}}) {
         Traffic t(s.network, s.signals, s.floor);
@@ -761,6 +787,7 @@ int main() {
     checkTunnel(s, drawn, 3);
     checkRide(s);
     checkSignals(s);
+    checkHeads(s, drawn[1]);
     checkTraffic(s);
     checkMotion(s);
     checkBlockage(s);

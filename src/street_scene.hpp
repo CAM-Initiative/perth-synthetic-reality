@@ -278,7 +278,8 @@ struct Scene {
         obstacles.posts.insert(obstacles.posts.end(), landmarks.posts.begin(), landmarks.posts.end());
         extras.markings(marks, skip);
         extras.streetLights(marks, lit, skip);
-        extras.signalPosts(marks, skip);
+        // Barrack Street keeps its hand-made posts on the foreshore. They follow the same plan.
+        extras.signalPosts(marks, [this](float x, float z) { return !ground.inside(x, z, 3) || (corridor(x, z) && x < 400); });
         extras.namePlates(fine, skip);
         lights = std::move(city.lights);
         lights.insert(lights.end(), extras.lights.begin(), extras.lights.end());

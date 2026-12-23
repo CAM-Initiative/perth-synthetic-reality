@@ -502,7 +502,7 @@ inline void birdiya(std::vector<float> &mesh, const World &world, std::vector<F4
     // Yellow signal uprights beyond the freeway turn at 03:48.
     for (float s = 225; s < 242; s += 11) {
         auto signal = frame(s, -4.46f);
-        if (!clear(signal.origin, .56f))
+        if (!clear(signal.origin, .56f) || world.streets)
             continue;
         furniture(mesh, 1, signal.origin, signal.front);
     }

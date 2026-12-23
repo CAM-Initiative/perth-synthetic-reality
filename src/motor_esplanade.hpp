@@ -678,7 +678,7 @@ inline void esplanade(std::vector<float> &mesh, const World &world, std::vector<
     // traffic on William Street. The corresponding OSM stubs are skipped.
     auto signal = [&](Point p, Point d, SignalFace phase = SignalFace::Fixed) {
         auto m = frame(p, d);
-        if (!world.onRoad(p.x, p.y, .43f))
+        if (!world.onRoad(p.x, p.y, .43f) && !world.general(p.x, p.y))
             furniture(mesh, 1, m.origin, m.front, phase);
     };
     signal(Point{372.71f, -313.91f}, north, SignalFace::Esplanade);

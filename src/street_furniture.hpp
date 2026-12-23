@@ -392,16 +392,20 @@ struct Furniture {
                 P dir = net.on(l, stop, 0).dir;
                 bool big = l.lanes >= 3 || l.rank >= 5, arrow = s.in[k].arrow;
                 auto near = net.on(l, stop + .5f, left + .75f), off = net.on(l, stop + .5f, right - .8f);
-                post(out, P{near.at.x, near.at.z}, dir, state, false, big ? 4.6f : 0, made, skip);
-                bool median = ground.coverAt(off.at.x, off.at.z) & Ground::OnRoad ? false : true;
-                if (median) post(out, P{off.at.x, off.at.z}, dir, state, arrow, 0, made, skip);
+                P kerb = beside(P{near.at.x, near.at.z}, dir, 1, 7), island = beside(P{off.at.x, off.at.z}, dir, -1, 2.4f);
+                auto free = [&](P p) { return !ground.onRoad(p.x, p.y) && !inTheWay(p); };
+                if (!free(kerb) && !free(island)) island = beside(P{off.at.x, off.at.z}, dir, -1, 9);
+                post(out, kerb, dir, state, false, big ? 4.6f + simd_distance(kerb, P{near.at.x, near.at.z}) : 0, made, skip);
+                bool median = free(island);
+                if (median) post(out, island, dir, state, arrow, 0, made, skip);
                 // Beyond the junction, where drivers look while they wait.
                 for (int t : l.out) {
                     const auto &q = net.turns[size_t(t)];
                     if (q.kind != Network::Through) continue;
                     const auto &to = net.links[size_t(q.to)];
                     auto far = net.on(to, to.from + .8f, net.laneOffset(to, 0) + to.lane / 2 + .75f);
-                    if (simd_distance(P{far.at.x, far.at.z}, P{near.at.x, near.at.z}) > 6) post(out, P{far.at.x, far.at.z}, dir, state, arrow && !median, 0, made, skip);
+                    P there = beside(P{far.at.x, far.at.z}, far.dir, 1, 6);
+                    if (simd_distance(there, kerb) > 6) post(out, there, dir, state, arrow && !median, 0, made, skip);
                     break;
                 }
             }
@@ -511,6 +515,14 @@ struct Furniture {
                 if (e > 0) { put(d, a, b, c); put(p, tip, tip, q); } else { put(a, d, c, b); put(q, tip, tip, p); }
             }
     }
+    // The first place off the road from here on, to the left of a street or, with side -1, to the right.
+    P beside(P p, P dir, float side, float reach) const {
+        for (float d = 0; d < reach; d += .3f) {
+            const P q = p + leftOf(dir) * (side * d);
+            if (!ground.onRoad(q.x, q.y) && !inTheWay(q)) return q;
+        }
+        return p;
+    }
     static bool used(std::vector<P> &made, P p) {
         for (P q : made) if (simd_distance_squared(p, q) < 1.1f * 1.1f) return true;
         made.push_back(p);
@@ -518,31 +530,31 @@ struct Furniture {
     }
     template <class Skip> void post(Mesh &out, P p, P travel, int state, bool arrow, float arm, std::vector<P> &made, Skip skip) {
         if (skip(p.x, p.y) || ground.onRoad(p.x, p.y) || inTheWay(p)) return;
-        float g = floor.height(p.x, p.y, ground.paving(p.x, p.y) + .3f);
+        const auto foot = floor.under(p.x, p.y, ground.paving(p.x, p.y) + .3f, 0);
+        const float g = foot.found ? foot.y : ground.paving(p.x, p.y); // the hand-made foreshore is not part of the floor yet
         const size_t from = out.size();
         Builder m(out);
-        P right = -leftOf(travel); // seen from the approach
-        m.along({p.x, g, p.y}, right); // local x: the driver's right, local z: away from the driver... facing -travel
+        m.along({p.x, g, p.y}, leftOf(travel)); // local +z: where the traffic goes. The driver's right is local -x.
         bool shared = used(made, p);
         if (!shared) {
-            m.paint({.66f, .68f, .69f}, Metal).tube({0, -.1f, 0}, {0, arm > 0 ? 6.1f : 4.35f, 0}, .062f, .05f, 9);
+            m.paint({.66f, .68f, .69f}, Metal).tube({0, -.6f, 0}, {0, arm > 0 ? 6.1f : 4.35f, 0}, .062f, .05f, 9);
             m.paint({.60f, .62f, .63f}, Satin).box(0, -.02f, 0, .34f, .05f, .34f);
             things.posts.push_back({p, .075f, g - 1, g + 4.3f, 1});
         }
         float turn = shared ? .32f : 0;
-        lantern(m, travel, turn, 2.75f, state + Signals::Main, 0, 3);
-        if (arrow) lantern(m, travel, turn + .42f, 2.75f, state + Signals::Arrow, 3, 3);
+        lantern(m, -turn, 2.75f, state + Signals::Main, 0, 3);
+        if (arrow) lantern(m, -turn - .42f, 2.75f, state + Signals::Arrow, 3, 3);
         if (arm > 0 && !shared) {
             m.paint({.66f, .68f, .69f}, Metal);
-            m.tube({0, 5.6f, 0}, {arm, 6.05f, 0}, .055f, .04f, 8);
-            m.tube({0, 6.1f, 0}, {arm * .5f, 5.86f, 0}, .02f, .02f, 5);
-            lantern(m, travel, arm - .25f, 5.05f, state + Signals::Main, 0, 3);
+            m.tube({0, 5.6f, 0}, {-arm, 6.05f, 0}, .055f, .04f, 8);
+            m.tube({0, 6.1f, 0}, {-arm * .5f, 5.86f, 0}, .02f, .02f, 5);
+            lantern(m, .25f - arm, 5.05f, state + Signals::Main, 0, 3);
         }
         belongs(p, 1, from, out);
     }
-    // A column of lenses in a black housing with hoods and a target board, facing against the travel direction.
-    void lantern(Builder &m, P travel, float x, float y, int state, int aspect, int count) const {
-        // Local +z of the frame points along the travel direction, so faces look towards -z.
+    // A column of lenses in a black housing with hoods and a target board. Local +z points where the traffic goes, and the
+    // lenses look back at it.
+    void lantern(Builder &m, float x, float y, int state, int aspect, int count) const {
         constexpr float pitch = .30f, r = .10f;
         float h = pitch * count, front = -.16f;
         m.paint({.045f, .047f, .05f}, Satin);
@@ -570,8 +582,7 @@ struct Furniture {
         if (ground.onRoad(p.x, p.y) || inTheWay(p)) return;
         const size_t from = out.size();
         Builder m(out);
-        P travel = -look; // the lantern faces people on the far side
-        m.along({p.x, g, p.y}, -leftOf(travel));
+        m.along({p.x, g, p.y}, -leftOf(look)); // the lantern looks across the road at people on the far side
         if (!used(made, p)) {
             m.paint({.66f, .68f, .69f}, Metal).tube({0, -.1f, 0}, {0, 3.1f, 0}, .055f, .055f, 8);
             things.posts.push_back({p, .07f, g - 1, g + 3, 1});
@@ -584,9 +595,9 @@ struct Furniture {
             auto put = [&](float dx, float dy) { m.vertex({dx * .115f, cy + dy * .115f, front + .018f}, {0, 0, -1}, dx, dy); };
             put(1, -1); put(-1, -1); put(-1, 1); put(1, -1); put(-1, 1); put(1, 1);
         }
-        // Push-button box with its raised arrow.
-        m.paint({.93f, .72f, .10f}, Satin).box(0, .92f, -.075f, .10f, .20f, .05f);
-        m.paint({.75f, .76f, .77f}, Metal).box(0, .96f, -.105f, .045f, .045f, .02f);
+        // Push-button box with its raised arrow, towards those who wait here.
+        m.paint({.93f, .72f, .10f}, Satin).box(0, .92f, .075f, .10f, .20f, .05f);
+        m.paint({.75f, .76f, .77f}, Metal).box(0, .96f, .105f, .045f, .045f, .02f);
         belongs(p, 1, from, out);
     }
 };

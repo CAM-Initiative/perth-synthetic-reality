@@ -224,6 +224,8 @@ struct Streets {
             V p{[row[0] floatValue], 0, [row[1] floatValue]}, n{[row[3] floatValue], 0, [row[4] floatValue]};
             int type = [row[2] intValue];
             if (type == 1) {
+                if (world.streets && world.streets->ground.inside(p.x, p.z, 3))
+                    continue; // street_furniture.hpp places signals that work
                 // Replace inferred heads at the surveyed crossings with
                 // the authored pole positions and approach directions.
                 switch ([row[5] unsignedLongLongValue]) {
@@ -253,8 +255,8 @@ struct Streets {
                 continue;
             p.y = world.height(p.x, p.z) - (world.onPavement(p.x, p.z) ? -.04f : .135f);
             if (world.general(p.x, p.z)) {
-                if (scene->ground.onRoad(p.x, p.z) || type == 1)
-                    continue; // street_signals.hpp places the signal poles
+                if (scene->ground.onRoad(p.x, p.z))
+                    continue;
                 p.y = scene->ground.surface(p.x, p.z) - .02f;
             }
             // The survey vector points from the pole across the kerb.
