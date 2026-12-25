@@ -31,19 +31,19 @@ export function placeCar(out, i, car, ground, paint, crossover = false) {
 
 // Cull using the chase camera's left/right planes. Keep a bounding sphere
 // around cars that straddle a plane. Pack only visible instances for WebGL.
-export function visibleCars(fleet, packed, eye, s, c, a, b, fx) {
+export function visibleCars(fleet, packed, eye, s, c, a, b, fx, driverView = false) {
   const margin = 3.2 * Math.hypot(1, fx);
   // The first car is the player. Ignore a queued car directly between
   // the chase camera and the player while keeping overtaking cars in view.
   const dx = fleet[0] - eye[0], dz = fleet[2] - eye[2];
   const back = Math.hypot(dx, dz);
   let write = 0;
-  for (let i = 0; i < fleet.length; i += CAR_INSTANCE) {
+  for (let i = driverView ? CAR_INSTANCE : 0; i < fleet.length; i += CAR_INSTANCE) {
     const x = fleet[i] - eye[0], y = fleet[i + 1] - eye[1], z = fleet[i + 2] - eye[2];
     const depth = -b * (s * x + c * z) - a * y;
     if (depth < -3.2 || Math.abs(x * c - z * s) * fx > depth + margin) continue;
     const along = x * dx + z * dz;
-    if (i > 0 && along > 0 && along < back * back &&
+    if (!driverView && i > 0 && along > 0 && along < back * back &&
         Math.abs(x * dz - z * dx) < 1.15 * back && Math.abs(y) < 6) continue;
     for (let j = 0; j < CAR_INSTANCE; j++) packed[write++] = fleet[i + j];
   }

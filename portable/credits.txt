@@ -63,3 +63,12 @@ Images are fetched on explicit request from the KartaView CDN, not included in
 the code or bundle. Historic photographs remain subject to their own licence;
 source image, capture date and available contributor names appear in the panel.
 Only simulated coordinates are sent to the imagery API.
+
+
+The Esplanade photographic facade pilot:
+Two unmodified processed KartaView JPEGs are bundled solely for the opt-in
+experimental pilot. © Grab and KartaView Contributors, CC BY-SA 4.0.
+Original photograph links, sequence/photo IDs, dates, file checksums, and
+source terms: portable/pilot-images/README.md. The runtime facade projections
+are photo-derived visual material under the same CC BY-SA 4.0 licence.
+The code remains MIT and the geometry retains its original data licences.

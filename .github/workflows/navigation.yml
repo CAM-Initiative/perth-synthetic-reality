@@ -26,3 +26,9 @@ jobs:
       - run: |
           python -m http.server 8765 --bind 127.0.0.1 --directory build/release &
           python tests/browser/navigation_smoke.py
+      - uses: actions/upload-artifact@v4
+        if: success()
+        with:
+          name: esplanade-pilot-render-evidence
+          path: build/pilot-evidence/
+          retention-days: 7
