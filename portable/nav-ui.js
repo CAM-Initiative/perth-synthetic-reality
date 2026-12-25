@@ -1,12 +1,14 @@
 import { createStreetIndex, lookupPerthAddress, snapToNetwork, routeBetween, routePosition, parseParcelOverlay } from "./navigation.js";
 import { roadNames } from "./road-names.js";
+import { setupStreetPhotos } from "./street-photos.js";
 
 export function setupNavigation(net, api) {
   const el = (id) => document.getElementById(id);
   const panel = el("navigation"), street = el("nav-street"), turn = el("nav-turn"),
     status = el("nav-status"), form = el("nav-form"), query = el("nav-query"),
     mode = el("nav-mode"), results = el("nav-results"), submit = el("nav-submit"),
-    sign = el("nav-sign"), clear = el("nav-clear"), reroute = el("nav-reroute");
+    clear = el("nav-clear"), reroute = el("nav-reroute");
+  const photos = setupStreetPhotos(api);
   const streets = createStreetIndex(roadNames.lines);
   const cache = new Map();
   let destination = null, route = null, progress = 0, nextUpdate = 0,
@@ -90,7 +92,7 @@ export function setupNavigation(net, api) {
     north = !north; e.currentTarget.setAttribute("aria-pressed", String(north)); api.repaint(); e.currentTarget.blur();
   };
   el("nav-signs").onclick = (e) => {
-    signs = !signs; e.currentTarget.setAttribute("aria-pressed", String(signs)); sign.hidden = !signs; e.currentTarget.blur();
+    signs = !signs; e.currentTarget.setAttribute("aria-pressed", String(signs)); api.repaint(); e.currentTarget.blur();
   };
   const parcelFile = el("nav-parcels"), parcelClear = el("nav-parcels-clear");
   parcelFile.onchange = async () => {
@@ -130,7 +132,9 @@ export function setupNavigation(net, api) {
     status.textContent = `${destination.label} · ${remaining >= 1000 ? (remaining / 1000).toFixed(1) + " km" : Math.round(remaining) + " m"} remaining`;
   }
   return {
-    show(active) { panel.hidden = !active; sign.hidden = true; if (!active) pick = false; },
+    show(active) { panel.hidden = !active; if (!active) { pick = false; photos.hide(); } },
+    signs: () => signs,
+    hidePhotos: () => photos.hide(),
     step,
     north: () => north,
     guidance: () => ({ points: route?.points, destination, parcels }),
@@ -141,15 +145,6 @@ export function setupNavigation(net, api) {
       selectDestination({ x, z, label: "Map destination" });
     },
     moved() { if (destination) plan(api.car()); },
-    sign(car, projectToScreen) {
-      if (!signs || !current || !car) { sign.hidden = true; return; }
-      // Virtual guidance sign anchored ahead of the car (not surveyed sign furniture).
-      const x = car.x + Math.sin(car.heading) * 45, z = car.z + Math.cos(car.heading) * 45;
-      const p = projectToScreen(x, z);
-      if (!p) { sign.hidden = true; return; }
-      sign.style.left = p[0] + "px"; sign.style.top = p[1] + "px";
-      sign.textContent = current; sign.hidden = false;
-    },
-    hideSign() { sign.hidden = true; },
+
   };
 }

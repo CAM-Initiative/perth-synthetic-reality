@@ -53,3 +53,13 @@ No address database is bundled. No Landgate parcel data is shipped; local import
 
 Navigation, signage and property lines are educational synthetic overlays, not surveyed
 sign locations, complete real-world traffic restrictions, legal boundaries or road guidance.
+
+Street photographs (online optional reference mode only):
+© Grab and KartaView Contributors; CC BY-SA 4.0.
+https://kartaview.org/terms
+https://creativecommons.org/licenses/by-sa/4.0/
+https://kartaview.org/doc/photos
+Images are fetched on explicit request from the KartaView CDN, not included in
+the code or bundle. Historic photographs remain subject to their own licence;
+source image, capture date and available contributor names appear in the panel.
+Only simulated coordinates are sent to the imagery API.

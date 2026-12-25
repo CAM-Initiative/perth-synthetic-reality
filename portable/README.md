@@ -114,7 +114,7 @@ Choose **Destination** (or **Starting address** to reposition the car), enter a 
 address including WA, press **Find address**, and select the correct matching result.
 The simulator plans a shortest-distance route through its own directed road network.
 A blue route appears on both maps, accompanied by turn guidance, remaining distance,
-virtual signs and current street. A substantial departure from the route triggers replanning.
+3D street signs and current street. A substantial departure from the route triggers replanning.
 Use **Pick map destination** for an offline destination, or enter latitude, longitude.
 **North up**, **Street signs** and **Clear route** are independent controls. The simulation
 does not take over steering. Click the scene to return keyboard focus to driving.
@@ -129,8 +129,33 @@ nearby road, not the door or driveway.
 The checked-in separate street-name snapshot contains 2,166 Main Roads WA lines (CC BY 4.0;
 see Data credits), retrieved 25 December 2026. They are matched spatially and by bearing;
 unmatched streets are labelled unavailable rather than invented. To refresh deliberately,
-run `python portable/fetch_road_names.py`. Named labels are approximate overlays and are
-not surveyed street signs. No names or labels alter the OSM-derived routing graph.
+run `python portable/fetch_road_names.py`. Named labels are approximate and no names or labels alter the OSM-derived routing graph.
+The Street signs switch now toggles real world-space sign geometry rather than a floating
+HUD label. Generic blue-and-white WA-style street blades and posts are inferred at named
+junctions, placed outside paved road envelopes where the terrain is clear. The boards use
+the scene camera and depth buffer, so they scale in perspective and can be occluded by
+buildings. Municipal sign styles and exact placement vary; these are not surveyed signs.
+
+### Open street photographs
+
+Select **Street photos** in Drive mode to load an optional historical street-level reference
+image in the same viewer. **Refresh here** searches around the current simulated car;
+Previous and Next browse nearby privacy-processed frames. The interface shows capture date,
+distance from the lookup point and visible attribution. Images may depict another direction,
+be years old, be unavailable at a given street, or be a flattened panoramic image.
+
+Requests send only the simulated latitude and longitude to KartaView's public photo API
+when the user opens or refreshes this panel; they never request device GPS. No background
+lookups, scraping, image downloads into the project, or user location history. Requests are
+limited client-side, and a network/API failure does not interrupt local driving.
+Only active public frames marked as privacy-blurred and processed are shown from the
+KartaView CDN; they are not used to texture or rebuild the synthetic city.
+
+Photographs: © Grab and KartaView Contributors ·
+[CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/) ·
+[KartaView terms](https://kartaview.org/terms) · [Photo API](https://kartaview.org/doc/photos).
+The original photograph, licence and credits are linked from each frame. No KartaView image
+files are bundled or relicensed with the MIT source code.
 
 Optionally import a locally held, appropriately licensed WGS84 parcel GeoJSON
 (FeatureCollection of Polygon/MultiPolygon; maximum 5 MB and 120,000 vertices). Orange
