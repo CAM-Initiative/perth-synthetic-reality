@@ -16,6 +16,7 @@ import { carMesh, placeCar, visibleCars, CAR_INSTANCE, PAINTS, PLAYER_PAINT } fr
 import { nearestRoad } from "./roads.js";
 import { buildNetwork, recycle, spawnTraffic, stepTraffic, trafficBlocked } from "./traffic.js";
 import { setupNavigation } from "./nav-ui.js";
+import { buildStreetSigns, makeStreetSignRenderer } from "./street-signs.js";
 
 const canvas = document.querySelector("canvas");
 const message = document.querySelector("output");
@@ -242,6 +243,7 @@ async function start() {
     roadCount = 0,
     traffic = null,
     navigatorUI = null,
+    signLayer = null,
     visibleFleet,
     fleet = new Float32Array(CAR_INSTANCE); // the instances: the player, the traffic, the parked cars
   const TRAFFIC = 160; // moving cars. They stay within 700 m of the player.
@@ -312,7 +314,7 @@ async function start() {
     bigmap.canvas.hidden = !open;
     minimap.canvas.hidden = !driving || open;
     if (!open) { navigatorUI?.cancelPick(); return; }
-    navigatorUI?.hideSign();
+    navigatorUI?.hidePhotos();
     const size = Math.round(Math.min(innerWidth, innerHeight) * 0.85);
     bigmap.view = { ...minimap.view, size, metresPerPixel: 4 };
     paint(bigmap, bigmap.view, true);
@@ -398,6 +400,14 @@ async function start() {
     // The moving traffic, then the parked cars. The parked cars do not move, so their
     // instances are written one time.
     const net = buildNetwork(data.roads);
+    // Real roadside geometry, with a graceful fallback on constrained GPUs.
+    try {
+      signLayer = makeStreetSignRenderer(gl, program, buildStreetSigns(net, wall, ground));
+    } catch (error) {
+      console.warn("Street sign renderer unavailable.", error);
+      document.querySelector("#nav-signs").disabled = true;
+    }
+    gl.bindVertexArray(cityMesh);
     traffic = { net, cars: data.roads.length ? spawnTraffic(net, TRAFFIC) : [], clock: 0 };
     const moving = 1 + traffic.cars.length;
     fleet = new Float32Array((moving + data.parked.length) * CAR_INSTANCE);
@@ -430,7 +440,7 @@ async function start() {
     .catch((error) => console.warn("Drive mode is off.", error))
     .finally(() => (cityData = null));
   window.addEventListener("keydown", (event) => {
-    if (event.target.closest("#navigation") || event.target.matches("input,select,textarea,[contenteditable]") || event.isComposing
+    if (event.target.closest("#navigation, #photo-panel") || event.target.matches("input,select,textarea,[contenteditable]") || event.isComposing
         || event.ctrlKey || event.metaKey || event.altKey) return;
     if (driving && event.code === "KeyG") {
       if (!event.isTrusted || event.repeat || event.isComposing ||
@@ -452,7 +462,7 @@ async function start() {
   });
   window.addEventListener("keyup", (event) => keys.delete(event.code));
   window.addEventListener("blur", () => keys.clear());
-  window.__drive = { car: () => car, world: () => world, traffic: () => traffic, keys, toggleDrive }; // for checks from the console
+  window.__drive = { car: () => car, world: () => world, traffic: () => traffic, signs: () => signLayer?.count ?? 0, keys, toggleDrive }; // for checks from the console
   lighting.oninput = () => {
     dirty = true;
   };
@@ -534,15 +544,6 @@ async function start() {
     if (driving) ({ s, c, a, b } = viewAngles((eye = chase.eye), chase.look));
     const fx = Math.min(2.1, (1.82 * height) / width),
       fy = (fx * width) / height;
-    if (driving && !bigmap.open) navigatorUI?.sign(car, (px, pz) => {
-      const dx = px - eye[0], dy = ground(px, pz) + 4.2 - eye[1], dz = pz - eye[2];
-      const depth = -s * b * dx - a * dy - c * b * dz;
-      if (depth < 4) return null;
-      const sx = (c * fx * dx - s * fx * dz) / depth;
-      const sy = (-s * a * fy * dx + b * fy * dy - c * a * fy * dz) / depth;
-      if (Math.abs(sx) > .85 || Math.abs(sy) > .85) return null;
-      return [(1 + sx) * innerWidth / 2, (1 - sy) * innerHeight / 2];
-    });
     // Keep the panorama fixed while the sun descends from 8.8° to civil dusk.
     const night = Number(lighting.value);
     const altitude = ((8.8 - 14.8 * night) * Math.PI) / 180;
@@ -608,6 +609,10 @@ async function start() {
       gl.bufferSubData(gl.ARRAY_BUFFER, 0, visibleFleet, 0, visible * CAR_INSTANCE);
       gl.drawArraysInstanced(gl.TRIANGLES, 0, carData.length / 8, visible);
       gl.uniform1i(gl.getUniformLocation(city, "mobile"), 0);
+      if (navigatorUI?.signs() && signLayer) {
+        signLayer.draw(eye, [c * fx, 0, -s * fx], [-s * a * fy, b * fy, -c * a * fy], [-s * b, -a, -c * b], night);
+      }
+      gl.useProgram(city);
       gl.bindVertexArray(cityMesh);
     }
   }

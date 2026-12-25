@@ -175,12 +175,19 @@
     #nav-results { display: grid; gap: 5px; margin-top: 7px; }
     #nav-results button { height: auto; text-align: left; line-height: 1.3; border-radius: 8px; }
     #nav-credit a { background: none; padding: 0; }
-    #nav-sign { position: fixed; pointer-events: none; z-index: 2; transform: translate(-50%, -50%);
-      background: #165945e8; border: 2px solid #eafff1; color: white; border-radius: 5px;
-      padding: 5px 12px; max-width: 35vw; overflow: hidden; text-overflow: ellipsis; font-weight: 750; font-size: clamp(12px, 1.4vw, 19px); white-space: nowrap;
-      box-shadow: 0 2px 9px #0008; }
+    #photo-panel { position: fixed; z-index: 4; pointer-events: auto; right: clamp(12px, 3vw, 50px);
+      bottom: 105px; width: min(380px, 34vw); max-height: 55vh; overflow: auto;
+      background: #0b1428ed; border: 1px solid #fff4; border-radius: 14px; padding: 12px; box-shadow: 0 8px 24px #0008; }
+    #photo-panel h2 { margin: 0; font-size: 17px; }
+    #photo-panel header { gap: 8px; }
+    #photo-panel button { height: 34px; padding: 6px 10px; border-radius: 8px; font-size: 12px; }
+    #photo-panel img { width: 100%; max-height: 32vh; object-fit: contain; background: #07101c; display: block; border-radius: 6px; }
+    #photo-panel p { margin: 6px 0; font-size: 12px; color: #cfdbeb; }
+    #photo-panel a { background: none; padding: 0; }
+    #photo-actions { display: flex; flex-wrap: wrap; gap: 5px; }
     @media (max-width: 750px) {
       #navigation { top: 88px; width: min(300px, calc(100vw - 154px)); max-height: calc(100vh - 240px); padding: 9px; }
+      #photo-panel { width: min(360px, calc(100vw - 24px)); right: 12px; bottom: 96px; max-height: 52vh; }
       #nav-street { font-size: 15px; }
       #nav-turn { font-size: 13px; }
       #minimap { right: 8px; top: 88px; }
@@ -229,6 +236,7 @@
       <button id="nav-clear" type="button" disabled>Clear route</button>
       <button id="nav-north" type="button" aria-pressed="true">North up</button>
       <button id="nav-signs" type="button" aria-pressed="true">Street signs</button>
+      <button id="nav-photo" type="button" aria-expanded="false" aria-controls="photo-panel">Street photos</button>
     </div>
     <details>
       <summary>Property boundaries (optional)</summary>
@@ -238,7 +246,19 @@
     </details>
     <p id="nav-credit">Simulation only, not real-world navigation. <a href="https://openlandfabric.org/about" target="_blank" rel="noopener">Address: G-NAF via Open Land Fabric</a> · <a href="https://catalogue.data.wa.gov.au/dataset/mrwa-road-network" target="_blank" rel="noopener">Street labels: Main Roads WA</a></p>
   </aside>
-  <div id="nav-sign" aria-hidden="true" hidden></div>
+  <aside id="photo-panel" aria-label="Historical street photographs" hidden>
+    <header><h2>Street photos</h2><button id="photo-close" type="button">Close</button></header>
+    <p id="photo-status" role="status">Historical photos near the simulated car.</p>
+    <img id="photo-image" alt="KartaView street-level historical photograph" hidden referrerpolicy="no-referrer" />
+    <p id="photo-description"></p>
+    <p id="photo-credit" hidden><a href="https://kartaview.org/" target="_blank" rel="noopener noreferrer">© Grab and KartaView Contributors</a><span id="photo-contributor"></span> · <a href="https://creativecommons.org/licenses/by-sa/4.0/" target="_blank" rel="noopener noreferrer">CC BY-SA 4.0</a> · <a id="photo-source" target="_blank" rel="noopener noreferrer">Source photo</a></p>
+    <div id="photo-actions">
+      <button id="photo-refresh" type="button">Refresh here</button>
+      <button id="photo-prev" type="button" disabled>Previous</button>
+      <button id="photo-next" type="button" disabled>Next</button>
+    </div>
+    <p>Requests use simulated coordinates, not GPS. Coverage, date and camera direction vary.</p>
+  </aside>
   <main>
     <header>
       <div>
