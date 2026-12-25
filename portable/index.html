@@ -150,7 +150,41 @@
       padding: 5px 10px;
       border-radius: 6px;
     }
+    [hidden] { display: none !important; }
+    #navigation {
+      position: fixed; left: clamp(12px, 3vw, 50px); top: calc(clamp(16px, 3vw, 50px) + 94px);
+      width: min(350px, calc(100vw - 260px)); max-height: calc(100vh - 235px);
+      z-index: 3; overflow: auto; pointer-events: auto; padding: 14px;
+      background: #0b1428e8; border: 1px solid #fff4; border-radius: 15px;
+      box-shadow: 0 8px 30px #0005; backdrop-filter: blur(12px);
+    }
+    #navigation h2 { margin: 0 0 5px; font-size: 18px; }
+    #nav-street { font-size: 20px; font-weight: 700; margin: 0 0 3px; }
+    #nav-turn { font-size: 17px; color: #9be9ff; font-weight: 650; }
+    #nav-status, #nav-credit { color: #b5c5dc; font-size: 12px; margin: 5px 0; }
+    #navigation details { border-top: 1px solid #ffffff25; margin-top: 9px; padding-top: 9px; }
+    #navigation summary { cursor: pointer; font-weight: 650; font-size: 13px; }
+    #navigation form { display: grid; gap: 7px; margin: 10px 0 0; }
+    #navigation input[type=text], #navigation select {
+      width: 100%; height: 39px; background: #18283c; border: 1px solid #ffffff45;
+      border-radius: 7px; padding: 7px 9px; font-size: 13px; cursor: text;
+    }
+    #navigation button { height: 35px; padding: 6px 10px; border-radius: 8px; font-size: 12px; }
+    #nav-buttons { display: flex; gap: 5px; flex-wrap: wrap; margin-top: 8px; }
+    #nav-buttons button[aria-pressed=true] { background: #28586b; border-color: #9be9ff; }
+    #nav-results { display: grid; gap: 5px; margin-top: 7px; }
+    #nav-results button { height: auto; text-align: left; line-height: 1.3; border-radius: 8px; }
+    #nav-credit a { background: none; padding: 0; }
+    #nav-sign { position: fixed; pointer-events: none; z-index: 2; transform: translate(-50%, -50%);
+      background: #165945e8; border: 2px solid #eafff1; color: white; border-radius: 5px;
+      padding: 5px 12px; max-width: 35vw; overflow: hidden; text-overflow: ellipsis; font-weight: 750; font-size: clamp(12px, 1.4vw, 19px); white-space: nowrap;
+      box-shadow: 0 2px 9px #0008; }
     @media (max-width: 750px) {
+      #navigation { top: 88px; width: min(300px, calc(100vw - 154px)); max-height: calc(100vh - 240px); padding: 9px; }
+      #nav-street { font-size: 15px; }
+      #nav-turn { font-size: 13px; }
+      #minimap { right: 8px; top: 88px; }
+
       header span {
         display: none;
       }
@@ -174,6 +208,37 @@
   ></canvas>
   <canvas id="minimap" aria-label="Map around the car" hidden></canvas>
   <canvas id="bigmap" aria-label="Map of the city" hidden></canvas>
+  <aside id="navigation" aria-label="Navigation" hidden>
+    <h2>Navigation</h2>
+    <p id="nav-street">Finding your street…</p>
+    <div id="nav-turn" aria-live="polite">Choose a destination</div>
+    <p id="nav-status" role="status">Route follows the simulated roads.</p>
+    <details id="nav-search-panel" open>
+      <summary>Plan your drive</summary>
+      <form id="nav-form">
+        <select id="nav-mode" aria-label="Address purpose"><option value="destination">Destination</option><option value="start">Starting address (move car)</option></select>
+        <input id="nav-query" type="text" maxlength="180" placeholder="Street address, suburb WA" aria-label="Search address or coordinates" autocomplete="off" required />
+        <button id="nav-submit" type="submit">Find address</button>
+        <small style="letter-spacing:0;text-transform:none">Search sends the entered address to Open Land Fabric. Or enter latitude, longitude locally.</small>
+      </form>
+      <div id="nav-results"></div>
+    </details>
+    <div id="nav-buttons">
+      <button id="nav-pick" type="button">Pick map destination</button>
+      <button id="nav-reroute" type="button" disabled>Re-route</button>
+      <button id="nav-clear" type="button" disabled>Clear route</button>
+      <button id="nav-north" type="button" aria-pressed="true">North up</button>
+      <button id="nav-signs" type="button" aria-pressed="true">Street signs</button>
+    </div>
+    <details>
+      <summary>Property boundaries (optional)</summary>
+      <p style="font-size:12px">Load a licensed WGS84 GeoJSON parcel file from your device. It stays in this browser.</p>
+      <input id="nav-parcels" type="file" accept=".geojson,.json,application/geo+json" aria-label="Load parcel boundaries" style="width:100%;font-size:12px" />
+      <button id="nav-parcels-clear" type="button" disabled>Remove boundaries</button>
+    </details>
+    <p id="nav-credit">Simulation only, not real-world navigation. <a href="https://openlandfabric.org/about" target="_blank" rel="noopener">Address: G-NAF via Open Land Fabric</a> · <a href="https://catalogue.data.wa.gov.au/dataset/mrwa-road-network" target="_blank" rel="noopener">Street labels: Main Roads WA</a></p>
+  </aside>
+  <div id="nav-sign" aria-hidden="true" hidden></div>
   <main>
     <header>
       <div>

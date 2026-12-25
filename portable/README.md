@@ -106,3 +106,48 @@ The verifier checks the packed materials, both tower elevations and the image di
 ## Credits
 
 Map data © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright). The adapted geographic data are available under [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/). The scene also uses Microsoft Global ML Building Footprints under [CDLA-Permissive 2.0](CDLA-Permissive-2.0.txt), modified Copernicus terrain and the Industrial Sunset panorama from Poly Haven. Keep the [data notices](credits.txt) with the viewer. See the [project credits](../CREDITS.md) for sources and full terms.
+
+## CAM Initiative navigation extension
+
+The fork extends the existing viewer, not the Metal engine. Begin in **Drive** mode.
+Choose **Destination** (or **Starting address** to reposition the car), enter a Perth street
+address including WA, press **Find address**, and select the correct matching result.
+The simulator plans a shortest-distance route through its own directed road network.
+A blue route appears on both maps, accompanied by turn guidance, remaining distance,
+virtual signs and current street. A substantial departure from the route triggers replanning.
+Use **Pick map destination** for an offline destination, or enter latitude, longitude.
+**North up**, **Street signs** and **Clear route** are independent controls. The simulation
+does not take over steering. Click the scene to return keyboard focus to driving.
+
+The address query goes to the public Open Land Fabric G-NAF geocoder only on deliberate
+submission (no typing-time requests, reverse-geocoding or telemetry). A small in-memory
+cache prevents repeat queries in the same session. A network outage does not affect local
+routing, map picks or coordinate search. No private address data is bundled or persisted.
+The search may return candidates: verify the selected address. The arrival target is a
+nearby road, not the door or driveway.
+
+The checked-in separate street-name snapshot contains 2,166 Main Roads WA lines (CC BY 4.0;
+see Data credits), retrieved 25 December 2026. They are matched spatially and by bearing;
+unmatched streets are labelled unavailable rather than invented. To refresh deliberately,
+run `python portable/fetch_road_names.py`. Named labels are approximate overlays and are
+not surveyed street signs. No names or labels alter the OSM-derived routing graph.
+
+Optionally import a locally held, appropriately licensed WGS84 parcel GeoJSON
+(FeatureCollection of Polygon/MultiPolygon; maximum 5 MB and 120,000 vertices). Orange
+boundary rings appear on maps; only geometry is retained in memory. No Landgate parcel
+dataset is redistributed by this fork.
+
+The playable area is the original ~2.4 km radius around central Perth. Routes respect
+one-way edges and cut ends in the current model, but the simulated road graph is not an
+authoritative transport navigation database: turn restrictions, updates, addresses on
+divided roads, access points and road names may be incomplete or inaccurate. Do not
+use it as live guidance while actually driving.
+
+### CAM hosting
+
+The separate GitHub Pages workflow validates the browser bundle and uploads only the static
+single-file viewer. Repository Settings → Pages must use GitHub Actions. After the initial
+deployment, configure a custom subdomain (suggested `perth.cam-initiative.org`) in Pages,
+then set that subdomain's DNS CNAME to `cam-initiative.github.io` and enable HTTPS after
+validation. Do not change the existing CAM site DNS. The subdomain is not provisioned by
+this repository's source files alone.
