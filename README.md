@@ -56,6 +56,8 @@ Both live modes start at the current time in Perth. **N** steps through now, noo
 
 ### Windows and web
 
+**CAM fork navigation:** see [the navigation extension](portable/README.md#cam-initiative-navigation-extension) for address search, driveable routes, street signs, map guidance and local parcel imports. Original project: [elcronos/perth-synthetic-reality](https://github.com/elcronos/perth-synthetic-reality).
+
 **[Open the WebGL viewer](https://elcronos.github.io/perth-synthetic-reality/)** in Chrome or Edge with hardware acceleration enabled. Choose one of five aerial viewpoints, press **C** to drive, **M** to browse the map and **Esc** to return to orbit.
 
 To build the offline browser version on Windows, install Python 3.10 or later, [extract the source ZIP](https://github.com/elcronos/perth-synthetic-reality/archive/refs/heads/main.zip) and run these commands in PowerShell from the project root.

@@ -15,6 +15,7 @@ import {
 import { carMesh, placeCar, visibleCars, CAR_INSTANCE, PAINTS, PLAYER_PAINT } from "./car.js";
 import { nearestRoad } from "./roads.js";
 import { buildNetwork, recycle, spawnTraffic, stepTraffic, trafficBlocked } from "./traffic.js";
+import { setupNavigation } from "./nav-ui.js";
 
 const canvas = document.querySelector("canvas");
 const message = document.querySelector("output");
@@ -240,6 +241,7 @@ async function start() {
     roadLayer = null,
     roadCount = 0,
     traffic = null,
+    navigatorUI = null,
     visibleFleet,
     fleet = new Float32Array(CAR_INSTANCE); // the instances: the player, the traffic, the parked cars
   const TRAFFIC = 160; // moving cars. They stay within 700 m of the player.
@@ -263,7 +265,7 @@ async function start() {
     }
     const context = map.canvas.getContext("2d");
     context.setTransform(ratio, 0, 0, ratio, 0, 0);
-    drawMinimap(context, minimap.image, car, view, [], north);
+    drawMinimap(context, minimap.image, car, view, [], north, navigatorUI?.guidance());
   }
   function updateDrive(dt, snap = false) {
     const pressed = (...codes) => (codes.some((code) => keys.has(code)) ? 1 : 0);
@@ -299,7 +301,9 @@ async function start() {
         };
     chase.eye[1] = Math.max(chase.eye[1], ground(chase.eye[0], chase.eye[2]) + 1.5);
     hint.textContent = `${Math.round(speedOf(car) * 3.6)} km/h  ·  Arrows or WASD to drive  ·  Space handbrake  ·  M map  ·  G Street View ↗  ·  Esc stop`;
-    paint(minimap, minimap.view, false);
+    navigatorUI?.step(car, performance.now());
+    const miniSize = innerWidth <= 750 ? 140 : minimap.size;
+    paint(minimap, { ...minimap.view, size: miniSize }, navigatorUI?.north() ?? false);
   }
   // The full map: north up, centred on the car. The car waits while the map is open.
   function toggleMap(open = !bigmap.open) {
@@ -307,13 +311,20 @@ async function start() {
     keys.clear();
     bigmap.canvas.hidden = !open;
     minimap.canvas.hidden = !driving || open;
-    if (!open) return;
+    if (!open) { navigatorUI?.cancelPick(); return; }
+    navigatorUI?.hideSign();
     const size = Math.round(Math.min(innerWidth, innerHeight) * 0.85);
     bigmap.view = { ...minimap.view, size, metresPerPixel: 4 };
     paint(bigmap, bigmap.view, true);
-    hint.textContent = "Click a street to move the car  ·  G Street View ↗  ·  M or Esc to close";
+    hint.textContent = navigatorUI?.picking() ? "Click a destination on the map · M or Esc to cancel" : "Click a street to move the car · G Street View ↗ · M or Esc to close";
   }
   bigmap.canvas.onclick = (e) => {
+    if (navigatorUI?.picking()) {
+      const [px, pz] = fromMinimap(e.offsetX, e.offsetY, northUp(car), bigmap.view);
+      navigatorUI.mapPick(px, pz);
+      toggleMap(false);
+      return;
+    }
     const spot = roadSpot(
       ...fromMinimap(e.offsetX, e.offsetY, northUp(car), bigmap.view),
       car.heading,
@@ -326,12 +337,14 @@ async function start() {
     car = newCar(...spot);
     gather(60);
     toggleMap(false);
+    navigatorUI?.moved();
     updateDrive(0, true);
   };
   function toggleDrive() {
     if (!world) return;
     if (bigmap.open) toggleMap(false);
     driving = !driving;
+    navigatorUI?.show(driving);
     keys.clear();
     driveButton.textContent = driving ? "Stop driving" : "Drive";
     play.disabled = driving;
@@ -394,12 +407,31 @@ async function start() {
     gl.bindBuffer(gl.ARRAY_BUFFER, carPlaces);
     visibleFleet = new Float32Array(fleet.length);
     gl.bufferData(gl.ARRAY_BUFFER, fleet.byteLength, gl.DYNAMIC_DRAW);
+    navigatorUI = setupNavigation(net, {
+      car: () => car,
+      clearKeys: () => keys.clear(),
+      openMap: () => { document.activeElement.blur(); toggleMap(true); },
+      repaint: () => {
+        dirty = true;
+        if (bigmap.open) paint(bigmap, bigmap.view, true);
+      },
+      move: (px, pz) => {
+        const spot = roadSpot(px, pz, car?.heading ?? 0, 120);
+        if (!spot) return false;
+        car = newCar(...spot);
+        gather(60);
+        updateDrive(0, true);
+        return true;
+      },
+    });
     driveButton.disabled = false;
   }
   loadDrive()
     .catch((error) => console.warn("Drive mode is off.", error))
     .finally(() => (cityData = null));
   window.addEventListener("keydown", (event) => {
+    if (event.target.closest("#navigation") || event.target.matches("input,select,textarea,[contenteditable]") || event.isComposing
+        || event.ctrlKey || event.metaKey || event.altKey) return;
     if (driving && event.code === "KeyG") {
       if (!event.isTrusted || event.repeat || event.isComposing ||
           event.ctrlKey || event.metaKey || event.altKey || event.shiftKey ||
@@ -438,7 +470,7 @@ async function start() {
     }
   });
   canvas.onpointerdown = (e) => {
-    if (driving) return;
+    if (driving) { document.activeElement.blur(); return; }
     canvas.setPointerCapture(e.pointerId);
     pointer = e;
     document.activeElement.blur();
@@ -502,6 +534,15 @@ async function start() {
     if (driving) ({ s, c, a, b } = viewAngles((eye = chase.eye), chase.look));
     const fx = Math.min(2.1, (1.82 * height) / width),
       fy = (fx * width) / height;
+    if (driving && !bigmap.open) navigatorUI?.sign(car, (px, pz) => {
+      const dx = px - eye[0], dy = ground(px, pz) + 4.2 - eye[1], dz = pz - eye[2];
+      const depth = -s * b * dx - a * dy - c * b * dz;
+      if (depth < 4) return null;
+      const sx = (c * fx * dx - s * fx * dz) / depth;
+      const sy = (-s * a * fy * dx + b * fy * dy - c * a * fy * dz) / depth;
+      if (Math.abs(sx) > .85 || Math.abs(sy) > .85) return null;
+      return [(1 + sx) * innerWidth / 2, (1 - sy) * innerHeight / 2];
+    });
     // Keep the panorama fixed while the sun descends from 8.8° to civil dusk.
     const night = Number(lighting.value);
     const altitude = ((8.8 - 14.8 * night) * Math.PI) / 180;

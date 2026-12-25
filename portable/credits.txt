@@ -29,3 +29,27 @@ Jarod Guest, Poly Haven, CC0.
 https://polyhaven.com/a/industrial_sunset_puresky
 
 See CREDITS.md at the repository root for the source asset manifest.
+
+CAM Initiative navigation extension (2026-12-25)
+The original Perth Synthetic Reality project, rendering engine, artwork and geographic
+pipeline remain credited to Camilo (elcronos) and its contributors under their respective terms.
+Upstream: https://github.com/elcronos/perth-synthetic-reality
+
+Street-name overlay (separate from the OSM-derived simulation graph): extracted and
+transformed into the local scene metre grid from Main Roads Western Australia Road Network,
+25 December 2026, central Perth bounding box. The Commissioner of Main Roads is the creator
+and owner of the data and Licenced Material, which is accessed pursuant to a Creative Commons
+(Attribution) Licence, which has a disclaimer of warranties and limitation of liability.
+CC BY 4.0: https://creativecommons.org/licenses/by/4.0/
+https://catalogue.data.wa.gov.au/dataset/mrwa-road-network
+
+Address search is provided by Open Land Fabric https://openlandfabric.org/ and is
+optional: the expressly submitted query is sent to that service. Incorporates or developed
+using G-NAF © Geoscape Australia licensed by the Commonwealth of Australia under the Open
+Geo-coded National Address File (G-NAF) End User Licence Agreement. CC BY 4.0 with the
+additional restriction on using unverified addresses for sending mail.
+https://www.industry.gov.au/publications/geocoded-national-address-file-g-naf-and-administrative-boundaries-ab-data
+No address database is bundled. No Landgate parcel data is shipped; local import only.
+
+Navigation, signage and property lines are educational synthetic overlays, not surveyed
+sign locations, complete real-world traffic restrictions, legal boundaries or road guidance.
