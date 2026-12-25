@@ -176,3 +176,28 @@ deployment, configure a custom subdomain (suggested `perth.cam-initiative.org`) 
 then set that subdomain's DNS CNAME to `cam-initiative.github.io` and enable HTTPS after
 validation. Do not change the existing CAM site DNS. The subdomain is not provisioned by
 this repository's source files alone.
+
+### Experimental photo-textured street: The Esplanade
+
+[Launch the dedicated pilot](https://cam-initiative.github.io/perth-synthetic-reality/?pilot=esplanade).
+The viewer drops the car onto the eastbound lane just before Howard Street, in a
+driver's-eye camera. Use WASD or arrow keys to drive. Photo textures toggles the
+two photographed lower facade patches at 28 and 18 The Esplanade on or off;
+Driver view / Chase view changes camera, Return to start repositions the car,
+and Navigation restores address search and route guidance.
+
+The photographs are original, privacy-processed KartaView captures from 6 August
+2019. They are not projected as a fullscreen picture: the surfaces match two
+existing road-facing building planes in the baked city mesh, with manually chosen
+source-image control points mapped via a projective homography to the 3D facade
+rectangles. Their visible pixel effect is verified against identical WebGL frames
+with the layer enabled and disabled. No moving cars, pedestrians or entire street
+scenes are used as facade control regions. The source photographs, camera/geometry
+calibration, road surfaces, foliage and historic appearance may differ from reality.
+Only two lower frontages are textured; the remaining geometry is synthetic.
+The photos are a limited visual experiment, not a photogrammetric/survey-grade
+reconstruction. No runtime KartaView calls are made for the bundled textures.
+
+See [pilot image credits and source photographs](pilot-images/README.md)
+for original files, creator attribution, dates and licence (CC BY-SA 4.0).
+The ordinary viewer is unchanged unless launched with the pilot URL.

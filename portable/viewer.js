@@ -17,6 +17,7 @@ import { nearestRoad } from "./roads.js";
 import { buildNetwork, recycle, spawnTraffic, stepTraffic, trafficBlocked } from "./traffic.js";
 import { setupNavigation } from "./nav-ui.js";
 import { buildStreetSigns, makeStreetSignRenderer } from "./street-signs.js";
+import { esplanadeStart, makeEsplanadePilot } from "./esplanade-pilot.js";
 
 const canvas = document.querySelector("canvas");
 const message = document.querySelector("output");
@@ -25,6 +26,7 @@ const lighting = document.querySelector("#night");
 const view = document.querySelector("#view");
 const gl = canvas.getContext("webgl2", { alpha: false, antialias: true });
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+const pilotRequested = new URLSearchParams(location.search).get("pilot") === "esplanade";
 
 function program(vs, fs) {
   const p = gl.createProgram();
@@ -244,8 +246,46 @@ async function start() {
     traffic = null,
     navigatorUI = null,
     signLayer = null,
+    pilotLayer = null,
+    pilotTextures = pilotRequested,
+    pilotDriverView = pilotRequested,
+    pilotNavigation = false,
     visibleFleet,
     fleet = new Float32Array(CAR_INSTANCE); // the instances: the player, the traffic, the parked cars
+  const pilotPanel = document.querySelector("#pilot-panel");
+  const pilotStatus = document.querySelector("#pilot-status");
+  const pilotTextureButton = document.querySelector("#pilot-textures");
+  const pilotCameraButton = document.querySelector("#pilot-camera");
+  const pilotNavButton = document.querySelector("#pilot-navigation");
+  function pilotStart() {
+    const spot = roadSpot(...esplanadeStart, 30);
+    return spot ?? roadSpot(...world.start,30) ?? world.start;
+  }
+  function resetPilot() {
+    if (!driving || !world) return;
+    keys.clear();
+    car = newCar(...pilotStart());
+    gather(60);
+    navigatorUI?.moved();
+    updateDrive(0,true);
+  }
+  pilotTextureButton.onclick = () => {
+    pilotTextures = !pilotTextures;
+    pilotTextureButton.setAttribute("aria-pressed",String(pilotTextures));
+    dirty = true; pilotTextureButton.blur();
+  };
+  pilotCameraButton.onclick = () => {
+    pilotDriverView = !pilotDriverView;
+    pilotCameraButton.textContent = pilotDriverView ? "Driver view" : "Chase view";
+    pilotCameraButton.blur(); dirty = true;
+  };
+  pilotNavButton.onclick = () => {
+    pilotNavigation = !pilotNavigation;
+    navigatorUI?.show(pilotNavigation && driving);
+    pilotNavButton.setAttribute("aria-pressed", String(pilotNavigation));
+    pilotNavButton.blur();
+  };
+  document.querySelector("#pilot-reset").onclick = (e) => { resetPilot(); e.currentTarget.blur(); };
   const TRAFFIC = 160; // moving cars. They stay within 700 m of the player.
   const wall = (px, pz) => gridBlocked(world.grid, px, pz);
   const ground = (px, pz) => heightAt(world.height, px, pz);
@@ -346,7 +386,8 @@ async function start() {
     if (!world) return;
     if (bigmap.open) toggleMap(false);
     driving = !driving;
-    navigatorUI?.show(driving);
+    navigatorUI?.show(driving && (!pilotRequested || pilotNavigation));
+    pilotPanel.hidden = !driving || !pilotRequested;
     keys.clear();
     driveButton.textContent = driving ? "Stop driving" : "Drive";
     play.disabled = driving;
@@ -355,7 +396,7 @@ async function start() {
     dirty = true;
     shadowElevation = undefined; // the stationary vehicles go from the shadow maps, or come back
     if (driving) {
-      car ??= newCar(...(roadSpot(...world.start, 30) ?? world.start));
+      car ??= newCar(...(pilotRequested ? pilotStart() : (roadSpot(...world.start, 30) ?? world.start)));
       gather(60);
       updateDrive(0, true);
     } else hint.innerHTML = orbitHint;
@@ -434,13 +475,27 @@ async function start() {
         return true;
       },
     });
+    if (pilotRequested) {
+      try {
+        pilotLayer = await makeEsplanadePilot(gl, program, ["pilot-images/aon.jpg","pilot-images/quay.jpg"]);
+        pilotStatus.textContent = "28 & 18 The Esplanade · historical façade textures";
+      } catch (error) {
+        console.warn("Photo facade pilot unavailable.",error);
+        pilotTextures = false;
+        pilotTextureButton.disabled = true;
+        pilotTextureButton.setAttribute("aria-pressed","false");
+        pilotStatus.textContent = "Photo textures unavailable; driving still works.";
+      }
+      gl.bindVertexArray(cityMesh);
+    }
     driveButton.disabled = false;
+    if (pilotRequested) toggleDrive();
   }
   loadDrive()
     .catch((error) => console.warn("Drive mode is off.", error))
     .finally(() => (cityData = null));
   window.addEventListener("keydown", (event) => {
-    if (event.target.closest("#navigation, #photo-panel") || event.target.matches("input,select,textarea,[contenteditable]") || event.isComposing
+    if (event.target.closest("#navigation, #photo-panel, #pilot-panel") || event.target.matches("input,select,textarea,[contenteditable]") || event.isComposing
         || event.ctrlKey || event.metaKey || event.altKey) return;
     if (driving && event.code === "KeyG") {
       if (!event.isTrusted || event.repeat || event.isComposing ||
@@ -462,7 +517,7 @@ async function start() {
   });
   window.addEventListener("keyup", (event) => keys.delete(event.code));
   window.addEventListener("blur", () => keys.clear());
-  window.__drive = { car: () => car, world: () => world, traffic: () => traffic, signs: () => signLayer?.count ?? 0, keys, toggleDrive }; // for checks from the console
+  window.__drive = { car: () => car, world: () => world, traffic: () => traffic, signs: () => signLayer?.count ?? 0, pilot: () => pilotLayer?.count ?? 0, comparePilot, keys, toggleDrive }; // for checks from the console
   lighting.oninput = () => {
     dirty = true;
   };
@@ -541,7 +596,13 @@ async function start() {
     let b = Math.cos(elevation);
     let eye = [x + s * b * r, y + a * r, z + c * b * r];
     // In drive mode the chase camera replaces the orbit.
-    if (driving) ({ s, c, a, b } = viewAngles((eye = chase.eye), chase.look));
+    if (driving) {
+      if (pilotRequested && pilotDriverView) {
+        const fx = Math.sin(car.heading), fz = Math.cos(car.heading);
+        eye = [car.x + fx * 1.1, ground(car.x,car.z) + 1.7, car.z + fz * 1.1];
+        ({s,c,a,b} = viewAngles(eye,[eye[0]+fx*30,eye[1]+.9,eye[2]+fz*30]));
+      } else ({s,c,a,b} = viewAngles((eye=chase.eye),chase.look));
+    }
     const fx = Math.min(2.1, (1.82 * height) / width),
       fy = (fx * width) / height;
     // Keep the panorama fixed while the sun descends from 8.8° to civil dusk.
@@ -592,6 +653,11 @@ async function start() {
     gl.uniform1i(gl.getUniformLocation(city, "pass"), 2);
     gl.drawArrays(gl.TRIANGLES, 0, count);
     if (driving) {
+      if (pilotRequested && pilotTextures && pilotLayer) {
+        pilotLayer.draw(eye,[c*fx,0,-s*fx],[-s*a*fy,b*fy,-c*a*fy],[-s*b,-a,-c*b],night);
+        gl.useProgram(city);
+        gl.bindVertexArray(cityMesh);
+      }
       // The road layer lies on the terrain. It does not write depth, so its layers
       // (kerb, asphalt, paint) cover each other in the order of the buffer.
       gl.bindVertexArray(roadLayer);
@@ -604,7 +670,7 @@ async function start() {
       gl.depthMask(true);
       gl.bindVertexArray(carVertices);
       gl.uniform1i(gl.getUniformLocation(city, "mobile"), 1);
-      const visible = visibleCars(fleet, visibleFleet, eye, s, c, a, b, fx);
+      const visible = visibleCars(fleet, visibleFleet, eye, s, c, a, b, fx, pilotRequested && pilotDriverView);
       gl.bindBuffer(gl.ARRAY_BUFFER, carPlaces);
       gl.bufferSubData(gl.ARRAY_BUFFER, 0, visibleFleet, 0, visible * CAR_INSTANCE);
       gl.drawArraysInstanced(gl.TRIANGLES, 0, carData.length / 8, visible);
@@ -615,6 +681,25 @@ async function start() {
       gl.useProgram(city);
       gl.bindVertexArray(cityMesh);
     }
+  }
+  // Existing debug interface: directly compare two otherwise identical
+  // WebGL frames. Browser CI uses this to prove visible 3D pixels change,
+  // not just that the textures loaded or some text in the UI changed.
+  function comparePilot() {
+    if (!pilotRequested || !pilotLayer || !driving) return null;
+    const was = pilotTextures;
+    const pixels = new Uint8Array(canvas.width * canvas.height * 4);
+    const other = new Uint8Array(pixels.length);
+    pilotTextures=false; draw();
+    gl.readPixels(0,0,canvas.width,canvas.height,gl.RGBA,gl.UNSIGNED_BYTE,pixels);
+    pilotTextures=true; draw();
+    gl.readPixels(0,0,canvas.width,canvas.height,gl.RGBA,gl.UNSIGNED_BYTE,other);
+    let changed=0;
+    for(let i=0;i<pixels.length;i+=4){
+      if(Math.abs(pixels[i]-other[i])+Math.abs(pixels[i+1]-other[i+1])+Math.abs(pixels[i+2]-other[i+2])>20) changed++;
+    }
+    pilotTextures=was;
+    return {changed,total:pixels.length/4,facades:pilotLayer.count,glError:gl.getError()};
   }
   frame(performance.now());
   if (gl.getError() !== gl.NO_ERROR)

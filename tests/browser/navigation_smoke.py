@@ -77,5 +77,32 @@ with sync_playwright() as p:
     page.locator("#drive").click()
     assert page.locator("#navigation").is_hidden()
     assert not errors, errors
-    browser.close()
     print("WebGL viewer, fixed 3D signs, street photograph panel, address selection, route, map, controls and return to orbit passed.")
+    page.close()
+    # Launch the dedicated photo-texture pilot, not the ordinary viewer.
+    pilot = browser.new_page(viewport={"width": 1280, "height": 800})
+    pilot_errors = []
+    pilot.on("pageerror", lambda e: pilot_errors.append(str(e)))
+    pilot.goto(BASE+"?pilot=esplanade", wait_until="domcontentloaded")
+    pilot.wait_for_function("!document.querySelector('#pilot-panel').hidden", timeout=120000)
+    assert pilot.evaluate("window.__drive.pilot()") == 2
+    car = pilot.evaluate("window.__drive.car()")
+    assert 165 < car["x"] < 190 and -440 < car["z"] < -405, car
+    pixels = pilot.evaluate("window.__drive.comparePilot()")
+    print("Pilot actual WebGL pixel comparison:", pixels)
+    assert pixels["glError"] == 0, pixels
+    assert pixels["facades"] == 2 and pixels["changed"] > 500, pixels
+    os.makedirs("build/pilot-evidence", exist_ok=True)
+    pilot.screenshot(path="build/pilot-evidence/textures-on.png")
+    pilot.locator("#pilot-textures").click()
+    assert pilot.locator("#pilot-textures").get_attribute("aria-pressed") == "false"
+    pilot.screenshot(path="build/pilot-evidence/textures-off.png")
+    pilot.locator("#pilot-textures").click()
+    pilot.locator("#pilot-camera").click()
+    assert pilot.locator("#pilot-camera").inner_text() == "Chase view"
+    pilot.locator("#pilot-camera").click()
+    pilot.locator("#pilot-reset").click()
+    assert 165 < pilot.evaluate("window.__drive.car().x") < 190
+    assert not pilot_errors, pilot_errors
+    browser.close()
+    print("Photo-texture pilot, automatic Esplanade spawn, visible framebuffer change and control toggles passed.")

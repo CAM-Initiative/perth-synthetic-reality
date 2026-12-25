@@ -185,8 +185,19 @@
     #photo-panel p { margin: 6px 0; font-size: 12px; color: #cfdbeb; }
     #photo-panel a { background: none; padding: 0; }
     #photo-actions { display: flex; flex-wrap: wrap; gap: 5px; }
+    #pilot-panel { position: fixed; z-index: 5; bottom: 91px; left: 50%; transform: translateX(-50%);
+      width: min(560px, calc(100vw - 24px)); padding: 11px 14px; border-radius: 12px;
+      background: #0a1728ee; border: 1px solid #ffffff45; pointer-events: auto;
+      box-shadow: 0 5px 22px #0009; }
+    #pilot-panel strong { font-size: 16px; }
+    #pilot-panel p { margin: 3px 0 6px; font-size: 12px; color: #cedbed; }
+    #pilot-panel button { height: 34px; border-radius: 7px; padding: 5px 10px; font-size: 12px; }
+    #pilot-panel button[aria-pressed=true] { background: #28586b; border-color: #9be9ff; }
+    #pilot-panel .pilot-actions { display: flex; flex-wrap: wrap; gap: 5px; }
+    #pilot-panel a { background: none; padding: 0; }
     @media (max-width: 750px) {
       #navigation { top: 88px; width: min(300px, calc(100vw - 154px)); max-height: calc(100vh - 240px); padding: 9px; }
+      #pilot-panel { bottom: 115px; }
       #photo-panel { width: min(360px, calc(100vw - 24px)); right: 12px; bottom: 96px; max-height: 52vh; }
       #nav-street { font-size: 15px; }
       #nav-turn { font-size: 13px; }
@@ -258,6 +269,17 @@
       <button id="photo-next" type="button" disabled>Next</button>
     </div>
     <p>Requests use simulated coordinates, not GPS. Coverage, date and camera direction vary.</p>
+  </aside>
+  <aside id="pilot-panel" aria-label="The Esplanade photographic facade pilot" hidden>
+    <strong>The Esplanade · Photo texture pilot</strong>
+    <p id="pilot-status" role="status">Loading historical photo textures…</p>
+    <div class="pilot-actions">
+      <button id="pilot-textures" type="button" aria-pressed="true">Photo textures</button>
+      <button id="pilot-camera" type="button">Driver view</button>
+      <button id="pilot-reset" type="button">Return to start</button>
+      <button id="pilot-navigation" aria-pressed="false" type="button">Navigation</button>
+    </div>
+    <p>Selected 2019 façades · <a href="https://kartaview.org/" target="_blank" rel="noopener noreferrer">© Grab and KartaView Contributors</a> · <a href="https://creativecommons.org/licenses/by-sa/4.0/" target="_blank" rel="noopener noreferrer">CC BY-SA 4.0</a> · <a href="https://github.com/CAM-Initiative/perth-synthetic-reality/tree/main/portable/pilot-images" target="_blank" rel="noopener noreferrer">Photo sources</a></p>
   </aside>
   <main>
     <header>

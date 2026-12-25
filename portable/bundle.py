@@ -45,6 +45,8 @@ def bundle():
         ("ground.jpg", "image/jpeg"),
         ("drive.gz", "application/octet-stream"),
         ("minimap.jpg", "image/jpeg"),
+        ("pilot-images/aon.jpg", "image/jpeg"),
+        ("pilot-images/quay.jpg", "image/jpeg"),
     ]:
         key = f'"{name}"'
         if code.count(key) != 1:
@@ -54,6 +56,7 @@ def bundle():
     notices = "\n\n".join(
         [
             read("credits.txt"),
+            read("pilot-images/README.md"),
             "Source and geographic data: https://github.com/elcronos/perth-synthetic-reality",
             read("../LICENSE"),
             read("CDLA-Permissive-2.0.txt"),
